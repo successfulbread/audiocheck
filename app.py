@@ -1,4 +1,4 @@
-"""AudioCheQ v2.7.3 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.7.4 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,8 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.7.3"
-st.set_page_config(page_title="AudioCheQ v2.7.3 | Find the clues", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.7.4"
+REQUIRED_ENGINE_VERSION = "2.7.3"
+st.set_page_config(page_title="AudioCheQ v2.7.4 | Find the clues", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -20,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.7.3 | Find the clues", page_icon=":m
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.7.3 is missing its audio engine file.")
+    st.error("AudioCheQ v2.7.4 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.7.3 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.7.4 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -31,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.7.3 audio engine.")
+    st.error("AudioCheQ could not load its v2.7.4 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -40,13 +41,13 @@ except Exception as exc:
 _analyzer_loaded = getattr(_engine, "ANALYZER_VERSION", "missing")
 _required_exports = ("MAX_BYTES", "analyze", "analyze_path", "ANALYZER_VERSION")
 _missing_exports = [name for name in _required_exports if not hasattr(_engine, name)]
-if _analyzer_loaded != APP_VERSION or _missing_exports:
-    st.error("The website and its dedicated audio engine have different versions.")
-    st.write(f"Website: **{APP_VERSION}**; engine: **{_analyzer_loaded}**.")
+if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
+    st.error("The website requires a different audio engine version.")
+    st.write(f"Website: **{APP_VERSION}**; required engine: **{REQUIRED_ENGINE_VERSION}**; loaded engine: **{_analyzer_loaded}**.")
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Replace app.py and audiocheq_engine_v270.py together from the v2.7.3 update ZIP, then reboot the app.")
+    st.info("Install the complete v2.7.4 package if your v2.7.3 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -56,6 +57,7 @@ analyze = _engine.analyze
 analyze_path = _engine.analyze_path
 from archive_source import fetch_archive_audio
 from upload_runtime import analysis_slot, AnalysisBusy, save_upload, release_upload, log_memory
+from mobile_upload import mobile_picker, write_mobile_upload
 
 st.markdown("""
 <style>
@@ -282,7 +284,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Professional audio forensics for mystery recordings: source clues from vinyl, cassette, radio, pitch, speed and broadcast filtering.</p><div class="ac-build">v2.7.3 &nbsp;·&nbsp; measured analog wear · detailed evidence</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Professional audio forensics for mystery recordings: source clues from vinyl, cassette, radio, pitch, speed and broadcast filtering.</p><div class="ac-build">v2.7.4 &nbsp;·&nbsp; mobile compatibility upload · detailed evidence</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -290,6 +292,8 @@ if "report_error" not in st.session_state:
     st.session_state.report_error = None
 if "upload_nonce" not in st.session_state:
     st.session_state.upload_nonce = 0
+if "mobile_upload_nonce" not in st.session_state:
+    st.session_state.mobile_upload_nonce = 0
 
 
 def store_report(rows, meta, name, kind):
@@ -960,83 +964,139 @@ def sorted_findings(rows):
 st.markdown('<div class="ac-heading">Check a song</div>', unsafe_allow_html=True)
 file_tab, archive_tab = st.tabs(["Upload audio", "Archive.org link"])
 with file_tab:
-    # Regular Streamlit uploader OUTSIDE a form: the selected filename appears
-    # as soon as the browser has successfully delivered the file to Streamlit.
-    st.markdown('<div class="ac-step">1. Choose an audio file</div>', unsafe_allow_html=True)
-    uploaded = st.file_uploader(
-        "Select MP3, WAV, FLAC, M4A or OGG (max 5 minutes / 100 MB)",
-        type=["mp3", "mpeg", "mpga", "wav", "flac", "ogg", "m4a"],
-        accept_multiple_files=False,
-        max_upload_size=100,
-        key=f"audio_file_{st.session_state.upload_nonce}",
-        help="Pick one file. Its name appears below when it has reached the app.",
-    )
-    if uploaded is not None:
-        token = (st.session_state.upload_nonce, uploaded.name, uploaded.size)
-        if st.session_state.get("received_token") != token:
-            st.session_state.received_token = token
-            LOGGER.warning("Upload received (%s, %s bytes)", Path(uploaded.name).suffix.lower(), uploaded.size)
-        ready_name = html.escape(Path(uploaded.name).name)
-        ready_mb = uploaded.size / (1024 * 1024)
-        st.markdown(
-            f'<div class="ac-file-ready">&#10003; File received: {ready_name} '
-            f'({ready_mb:.1f} MB)</div>', unsafe_allow_html=True)
-    else:
-        st.markdown(
-            '<div class="ac-file-waiting">Your selected filename will appear here. '
-            'Then press Analyze.</div>', unsafe_allow_html=True)
-    st.markdown('<div class="ac-step">2. Analyze</div>', unsafe_allow_html=True)
-    pressed = st.button(
-        "ANALYZE SELECTED AUDIO", key="analyze_upload", type="primary",
-        width="stretch", disabled=uploaded is None,
-    )
-    reset = st.button("Reset upload / clear results", key="reset_upload")
-    if reset:
-        st.session_state.report = None
-        st.session_state.report_error = None
-        st.session_state.pop("received_token", None)
-        release_upload(uploaded)
-        uploaded = None
-        gc.collect()
-        st.session_state.upload_nonce += 1
-        st.rerun()
-    if pressed and uploaded is not None:
-        st.session_state.report_error = None
-        st.session_state.report = None
-        completed = True
-        try:
-            with analysis_slot():
-                with st.spinner("Listening for clues..."):
-                    name = Path(uploaded.name).name
-                    with tempfile.TemporaryDirectory(prefix="audiocheq_upload_") as td:
-                        path = save_upload(uploaded, td, MAX_BYTES)
-                        # Close our local upload handle before decoding begins.
-                        release_upload(uploaded)
-                        rows, meta = analyze_path(path, name, charts=True)
-                    store_report(rows, meta, name, "Upload")
-                    del rows, meta
-        except AnalysisBusy as exc:
-            completed = False
-            st.session_state.report_error = str(exc)
-        except ValueError as exc:
-            st.session_state.report_error = str(exc)
-        except MemoryError:
-            LOGGER.exception("Upload analysis ran out of memory")
-            st.session_state.report_error = "Analysis ran out of server memory. Please try again with a shorter recording."
-        except Exception as exc:
-            LOGGER.exception("Upload analysis failed")
-            st.session_state.report_error = (
-                f"Analysis could not finish. Diagnostic: {type(exc).__name__}. "
-                "Please send the traceback from Manage app > Logs.")
-        # Optional graph errors are handled within the engine. Never re-run
-        # the entire analysis while an exception traceback may retain arrays.
-        if completed:
+    upload_method = st.radio("Upload method", ["Standard upload", "Mobile compatibility upload"], horizontal=True, key="upload_method")
+    if upload_method == "Standard upload":
+        # Regular Streamlit uploader OUTSIDE a form: the selected filename appears
+        # as soon as the browser has successfully delivered the file to Streamlit.
+        st.markdown('<div class="ac-step">1. Choose an audio file</div>', unsafe_allow_html=True)
+        uploaded = st.file_uploader(
+            "Select MP3, WAV, FLAC, M4A or OGG (max 5 minutes / 100 MB)",
+            accept_multiple_files=False,
+            max_upload_size=100,
+            key=f"audio_file_{st.session_state.upload_nonce}",
+            help="Pick one audio file. The file picker accepts all types for compatibility; the server validates audio before analysis.",
+        )
+        if uploaded is not None:
+            token = (st.session_state.upload_nonce, uploaded.name, uploaded.size)
+            if st.session_state.get("received_token") != token:
+                st.session_state.received_token = token
+                LOGGER.warning("Upload received (%s, %s bytes)", Path(uploaded.name).suffix.lower(), uploaded.size)
+            ready_name = html.escape(Path(uploaded.name).name)
+            ready_mb = uploaded.size / (1024 * 1024)
+            st.markdown(
+                f'<div class="ac-file-ready">&#10003; File received: {ready_name} '
+                f'({ready_mb:.1f} MB)</div>', unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<div class="ac-file-waiting">Your selected filename will appear here. '
+                'Then press Analyze. If no filename appears, switch to Mobile compatibility upload above.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ac-step">2. Analyze</div>', unsafe_allow_html=True)
+        pressed = st.button(
+            "ANALYZE SELECTED AUDIO", key="analyze_upload", type="primary",
+            width="stretch", disabled=uploaded is None,
+        )
+        reset = st.button("Reset upload / clear results", key="reset_upload")
+        if reset:
+            st.session_state.report = None
+            st.session_state.report_error = None
+            st.session_state.pop("received_token", None)
             release_upload(uploaded)
             uploaded = None
+            gc.collect()
+            st.session_state.upload_nonce += 1
+            st.rerun()
+        if pressed and uploaded is not None:
+            st.session_state.report_error = None
+            st.session_state.report = None
+            completed = True
+            try:
+                with analysis_slot():
+                    with st.spinner("Listening for clues..."):
+                        name = Path(uploaded.name).name
+                        with tempfile.TemporaryDirectory(prefix="audiocheq_upload_") as td:
+                            path = save_upload(uploaded, td, MAX_BYTES)
+                            # Close our local upload handle before decoding begins.
+                            release_upload(uploaded)
+                            rows, meta = analyze_path(path, name, charts=True)
+                        store_report(rows, meta, name, "Upload")
+                        del rows, meta
+            except AnalysisBusy as exc:
+                completed = False
+                st.session_state.report_error = str(exc)
+            except ValueError as exc:
+                st.session_state.report_error = str(exc)
+            except MemoryError:
+                LOGGER.exception("Upload analysis ran out of memory")
+                st.session_state.report_error = "Analysis ran out of server memory. Please try again with a shorter recording."
+            except Exception as exc:
+                LOGGER.exception("Upload analysis failed")
+                st.session_state.report_error = (
+                    f"Analysis could not finish. Diagnostic: {type(exc).__name__}. "
+                    "Please send the traceback from Manage app > Logs.")
+            # Optional graph errors are handled within the engine. Never re-run
+            # the entire analysis while an exception traceback may retain arrays.
+            if completed:
+                release_upload(uploaded)
+                uploaded = None
+                st.session_state.pop("received_token", None)
+                gc.collect()
+                log_memory("upload handle released; resetting picker")
+                st.session_state.upload_nonce += 1
+                st.rerun()
+    else:
+        st.caption("Alternative for Android / mobile browsers. It uses a separate file picker and session transfer (12 MB maximum).")
+        mobile_status = st.session_state.get("mobile_upload_status")
+        if mobile_status:
+            st.info(mobile_status)
+        payload = None
+        try:
+            payload = mobile_picker(key=f"mobile_audio_{st.session_state.mobile_upload_nonce}")
+        except Exception:
+            LOGGER.exception("Mobile compatibility picker could not initialize")
+            st.warning("Mobile compatibility picker unavailable. Use the standard uploader or check that mobile_uploader/index.html is deployed.")
+        if st.button("Reset mobile upload / clear results", key="reset_mobile_upload"):
+            st.session_state.report = None
+            st.session_state.report_error = None
+            st.session_state.pop("mobile_upload_status", None)
+            st.session_state.mobile_upload_nonce += 1
+            payload = None
+            gc.collect()
+            st.rerun()
+        if payload is not None:
+            # The component value is transient. Rotate its widget key after
+            # every attempted transfer, including rejection or server busy.
+            st.session_state.report_error = None
+            st.session_state.pop("mobile_upload_status", None)
+            try:
+                with analysis_slot():
+                    st.session_state.report = None
+                    with tempfile.TemporaryDirectory(prefix="audiocheq_mobile_") as td:
+                        path, name = write_mobile_upload(payload, td, MAX_BYTES)
+                        LOGGER.warning("Mobile transfer received and validated (%s, %s bytes)", path.suffix, path.stat().st_size)
+                        payload = None
+                        st.info("Mobile transfer received by the server. Audio analysis has started.")
+                        with st.spinner("Analyzing recording..."):
+                            rows, meta = analyze_path(path, name, charts=True)
+                        store_report(rows, meta, name, "Mobile compatibility upload")
+                        del rows, meta
+                    st.session_state.mobile_upload_status = "Mobile upload and analysis completed. Results are below."
+            except AnalysisBusy as exc:
+                st.session_state.report_error = str(exc) + " Select the mobile file again when ready."
+            except ValueError as exc:
+                LOGGER.warning("Mobile transfer or audio validation rejected: %s", type(exc).__name__)
+                st.session_state.report_error = str(exc)
+            except MemoryError:
+                LOGGER.exception("Mobile analysis ran out of memory")
+                st.session_state.report_error = "Server memory limit reached. Try a smaller recording."
+            except Exception as exc:
+                LOGGER.exception("Mobile compatibility analysis failed")
+                st.session_state.report_error = f"Mobile analysis could not finish ({type(exc).__name__}). See Manage app > Logs."
+            payload = None
+            st.session_state.mobile_upload_nonce += 1
+            st.session_state.upload_nonce += 1
             st.session_state.pop("received_token", None)
             gc.collect()
-            log_memory("upload handle released; resetting picker")
-            st.session_state.upload_nonce += 1
+            log_memory("mobile transfer cleared; resetting picker")
             st.rerun()
 with archive_tab:
     with st.form("archive_form", enter_to_submit=False):
@@ -1091,7 +1151,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.3 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.4 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     st.markdown('<div class="ac-grid">' + "".join(

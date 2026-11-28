@@ -1,16 +1,22 @@
-# AudioCheQ v2.7.3 — Detailed analog measurements
+# AudioCheQ v2.7.4 — Mobile upload compatibility
 
-Web-based Streamlit app for lostwave audio investigation. This release keeps the existing 5-minute/100 MB limits, upload cleanup, responsive cards, NDR detector and FM cutoff gate.
+This is a web interface update for the v2.7.3 engine. All analysis modules, detection thresholds, evidence, graphs and prior native validation are unchanged.
 
-## Install this update
+## Install the mobile update
 
-1. Extract `audiocheq-v273-measured-evidence-update.zip`.
-2. Upload **all extracted files** to the root of the existing GitHub repository (replace matching files; add the new modules). Do not upload the ZIP itself.
-3. Commit the changes and reboot the app in Streamlit Cloud. Confirm the title says **v2.7.3**, then upload a fresh recording.
+Extract the update ZIP. Replace `app.py` at the repository root, add `mobile_upload.py`, and create the folder `mobile_uploader` containing `index.html`. Preserve that folder structure. The README and VALIDATION files are optional documentation. Commit the changes and reboot Streamlit. The header should say v2.7.4; fresh reports should still say engine 2.7.3 (intentional). If upgrading from an older release, use the full ZIP instead.
 
-The update assumes the current v2.7.2 installation. Use the full ZIP for a fresh deployment or if any supporting modules are missing. The full ZIP contains requirements, Streamlit configuration and tests. Run locally with `streamlit run app.py` after installing dependencies in `requirements.txt` and `packages.txt`.
+## Android / mobile browsers
 
-## What changed
+On the Upload audio tab, select **Mobile compatibility upload**. Choose a file (preferably stored in Downloads). The compatibility picker shows its filename locally before sending anything. Press **Upload & analyze** inside that picker. It reads the file in the browser, sends a bounded JSON component value to Streamlit rather than using the native file-upload HTTP endpoint, then starts the same analysis after validation. The normal native uploader remains available, with the browser extension filter removed but the existing server checks retained. Mobile mode supports up to 12 MiB; standard mode supports 100 MiB. Both retain the 5-minute limit. No new dependencies or external upload services are needed.
+
+The picker has separate statuses for file selection, local file reading and awaiting server confirmation. The server shows a confirmation when it receives a valid file. If no confirmation appears, wait for an active analysis to complete, or use Reset mobile upload and retry. The alternative still uses Streamlit's session WebSocket. It is not a fix for all connection failures; actual Android Chrome/Firefox and Community Cloud testing is required. The compatibility transport temporarily holds encoded bytes in Streamlit widget state until the widget key is reset. The file is written in bounded blocks to a temporary directory that is removed after analysis. No audio payload is put in the report. The server checks filename, extension, size, base64 integrity and format signature, followed by existing decoder/duration checks; these checks do not make untrusted media inherently safe.
+
+
+---
+
+## Existing v2.7.3 analysis features
+
 
 - One combined Analog wear, tape & disc measurements card: surface clicks/crackle, quiet-band hiss and variation, wow/flutter by modulation band, whole-signal interruptions, treble-only dropouts, changing stereo-delay/azimuth candidates, rumble and faint-copy similarity screening. Open **Why?** to see actual measurements and time locations.
 - Actual matched RPM click times, unmatched click candidates, channel, fitted period and fit error. All timestamps are relative to the uploaded file.
