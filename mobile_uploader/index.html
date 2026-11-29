@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AudioCheQ compatibility uploader</title>
+<title>AudioCheQ audio uploader</title>
 <style>
 :root{color-scheme:dark;font:15px system-ui,sans-serif;color:#eff6ff}
 *{box-sizing:border-box}body{margin:0;background:transparent}
@@ -17,7 +17,7 @@ button:disabled{background:#57677c;color:#dbe4ee}button:focus-visible,input:focu
 </head>
 <body>
 <div class="panel">
-<label for="file">1. Choose audio using the compatibility picker</label>
+<label for="file">1. Choose an audio file</label>
 <input id="file" type="file" aria-describedby="selection status" disabled>
 <p id="selection">No file selected.</p>
 <button id="send" type="button" disabled>2. Upload &amp; analyze</button>
@@ -64,7 +64,7 @@ button:disabled{background:#57677c;color:#dbe4ee}button:focus-visible,input:focu
     else {
       selection.textContent = selected.name + ' (' + (selected.size/1048576).toFixed(2) + ' MB)';
       if (selected.size <= 0) message('This file is empty. Choose another recording.');
-      else if (selected.size > limit) message('File exceeds the 12 MB compatibility limit. Try the standard uploader.');
+      else if (selected.size > limit) message('File exceeds the 12 MB limit. Choose a smaller compressed audio file.');
       else if (!supported.test(selected.name)) message('Unsupported file extension. Choose a supported audio file.');
       else message('File selected on your device. Press Upload & analyze to send it.');
     }
@@ -92,7 +92,7 @@ button:disabled{background:#57677c;color:#dbe4ee}button:focus-visible,input:focu
       message('File read successfully. Sending to AudioCheQ; look below for server confirmation.');
       post('streamlit:setComponentValue',{value:{kind:'audio',name:file.name,size:file.size,data},dataType:'json'});
       timer = setTimeout(() => {
-        message('Still waiting for confirmation. If no analysis is running below, use Reset mobile upload and try again.');
+        message('Still waiting for confirmation. If no analysis is running below, use Reset upload and try again.');
       }, 30000);
     };
     try { reader.readAsDataURL(file); } catch (_) { readFailed(); }
