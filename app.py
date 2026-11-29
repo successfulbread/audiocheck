@@ -1,4 +1,4 @@
-"""AudioCheQ v2.7.5 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.7.6 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.7.5"
-REQUIRED_ENGINE_VERSION = "2.7.5"
-st.set_page_config(page_title="AudioCheQ v2.7.5 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.7.6"
+REQUIRED_ENGINE_VERSION = "2.7.6"
+st.set_page_config(page_title="AudioCheQ v2.7.6 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.7.5 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.7.5 is missing its audio engine file.")
+    st.error("AudioCheQ v2.7.6 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.7.5 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.7.6 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.7.5 audio engine.")
+    st.error("AudioCheQ could not load its v2.7.6 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.7.5 package if your v2.7.5 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.7.6 package if your v2.7.6 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -293,7 +293,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.5</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.6</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -492,7 +492,7 @@ def why(key, item):
                if runner and isinstance(runner_points,(int,float)) and runner_points>0.7 else '')
         gate=(m.get('fm_cutoff_qualifies') is True)
         fm_rule=(' For an FM-origin verdict, AudioCheQ requires a sharp, measurable cutoff near the '
-                 'FM programme band (roughly 13–17.5 kHz), not simply a 19 kHz pilot-like tone or a 10 kHz notch. Broad surviving audio above this range weighs against FM. ')
+                 'FM programme band (roughly 13–17.5 kHz), not simply a 19 kHz pilot-like tone or a 10 kHz notch. Broad surviving audio above this range weighs against FM. Reliable pilot and TV scanning signals receive greater weight than generic analog noise. ')
         fm_status=('That compatible cutoff was measured in this file.' if gate else
                    'That qualifying FM cutoff was not demonstrated, so FM cannot win the source ranking.')
         independent=('Independent clues means different kinds of evidence, such as tape hiss plus flutter, '
@@ -593,8 +593,8 @@ def why(key, item):
             return (f'A narrow signal was measured at {hz} Hz, near the 19,000 Hz FM stereo pilot.'
                     + (f' It rises {prominence} dB above nearby sound.' if prominence else '')
                     + (f' {sections} sampled sections passed the strongest checks.' if isinstance(sections,int) else '')
-                    + ' A pilot is a normally inaudible 19 kHz guide tone that helps FM stereo receivers rebuild the 38 kHz stereo-difference signal. Its prominence in dB measures how far it rises above nearby frequencies, not how loud it sounds. An electronic tone can mimic it, so the overall FM origin score also requires a compatible treble cutoff.')
-        return 'The FM stereo pilot is a narrow, normally inaudible 19,000 Hz guide tone. No sufficiently stable line was found. Tuners commonly remove it, so its absence does not rule out an earlier FM broadcast; the separate audio-cutoff test matters more to this app’s FM ranking.'
+                    + ' A pilot is a normally inaudible 19 kHz guide tone that helps FM stereo receivers rebuild the 38 kHz stereo-difference signal. Its prominence in dB measures how far it rises above nearby frequencies, not how loud it sounds. An electronic tone can mimic it, so a reliable pilot receives substantial weight in the origin assessment when a compatible treble cutoff is also measured.')
+        return 'The FM stereo pilot is a narrow, normally inaudible 19,000 Hz guide tone. No sufficiently stable line was found. Tuners commonly remove it, so its absence does not rule out an earlier FM broadcast; the separate audio-cutoff test can still support FM when the pilot is absent.'
 
     if key == 'Wow and flutter' and 'unreliable' in raw.lower():
         rejected=number('rejected_rms_cents',1)
@@ -1074,7 +1074,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.5 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.6 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     st.markdown('<div class="ac-grid">' + "".join(

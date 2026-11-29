@@ -208,7 +208,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('FM radio', (2.4 if pilot_found or ndr_found or rds_real else 5.0) * (0.8 if fm_cut>17 else 1.0),
             f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline) is compatible with FM filtering; the nominal limit is about 15 kHz, not a universal exact cutoff. A digital low-pass can imitate this.')
         if pilot_found:
-            w = 9.0 if pilot['certainty'] in CONFIRMED else 5.0 if pilot['certainty']=='Possible' else 2.3
+            # A persistent technical reference is much more discriminating than
+            # hiss, generic treble loss, or a plausible low-pass edge alone.
+            w = 18.0 if pilot['certainty'] in CONFIRMED else 9.0 if pilot['certainty']=='Possible' else 2.3
             hz = _number((pilot.get('metrics') or {}).get('measured_hz'))
             add('FM radio', w,
                 f'A repeatable {hz:,.1f} Hz stereo pilot-like tone accompanies the cutoff.' if hz else
@@ -226,7 +228,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 'A 10 kHz-band filter dip supports a radio-processing path, but is not specific to FM.',
                 'support')
         if rds_real:
-            add('FM radio',11.,f'{int(groups)} RDS group(s) actually decoded from raw FM multiplex data.', 'specific')
+            add('FM radio',20.,f'{int(groups)} RDS group(s) actually decoded from raw FM multiplex data.', 'specific')
     else:
         if (bandwidth.get('metrics') or {}).get('broad_high_sections',0):
             context.append('Broadband energy above 18 kHz was measured; without a persistent qualifying FM filter, ordinary FM programme audio is unlikely. Narrow pilots, scan tones and weak residual hiss do not count as broad high-frequency content.')
@@ -240,9 +242,16 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         context.append('The measured cutoff is FM-compatible but not unique to FM; without a pilot or decoded station data this remains a possible broadcast stage, not a confirmed reception.')
 
     tv_result = str(broadcast.get('result','')).lower()
-    if any(name in tv_result for name in ('ntsc', 'pal/secam', 'tv interference')) and broadcast.get('certainty') in USABLE:
-        add('TV / Video signal',4.0 if broadcast.get('certainty') in CONFIRMED else 2.4,
-            'A steady TV scan-frequency tone suggests a television/video stage or nearby-screen interference, not necessarily a televised song.')
+    tv_found = (any(name in tv_result for name in ('ntsc', 'pal/secam', 'tv interference'))
+                and broadcast.get('certainty') in USABLE)
+    tv_strong = tv_found and broadcast.get('certainty') in CONFIRMED
+    if tv_found:
+        # Strong scan-line evidence should outrank generic analog artifacts.
+        # It is still evidence of TV-related equipment, not proof of a TV broadcast.
+        weight = 16.0 if tv_strong else 7.5 if broadcast.get('certainty')=='Possible' else 2.4
+        add('TV / Video signal',weight,
+            'A persistent narrow TV scan-frequency signal (PAL/SECAM near 15,625 Hz or NTSC near 15,734.26 Hz) strongly supports a TV-related stage when reliable; nearby-screen interference during copying remains possible.',
+            'specific' if tv_strong else 'support')
     if power.get('certainty') in USABLE:
         context.append('50/60 Hz electrical hum points to equipment or the copying chain, not a particular music format.')
     if speed.get('certainty') in CONFIRMED:
@@ -314,7 +323,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         completeness=min(1.,max(0,pts)/7.)
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
-        if name=='TV / Video signal': pct=min(pct,64)
+        if name=='TV / Video signal': pct=min(pct,82 if tv_strong else 64)
         if name=='FM radio' and not (pilot_found or rds_real): pct=min(pct,72)
         if name=='Cassette / Tape' and len(evidence[name])<2: pct=min(pct,60)
         return max(26,min(95,pct))
@@ -327,13 +336,21 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         for stage in (medium,transmission):
             if stage not in selected and scores[stage]>=3.8 and confidence(stage)>=48:
                 selected.append(stage)
+        if tv_strong and fm_gate and (rds_real or (pilot_found and pilot.get('certainty') in CONFIRMED)):
+            for stage in ('FM radio','TV / Video signal'):
+                if stage not in selected:
+                    selected.append(stage)
+            context.insert(0,'Both FM and TV-related technical signals are supported. The TV tone may reflect nearby equipment rather than a second broadcast.')
         if alignment_supported and strong_disc and scores['Vinyl / Record']>=4 and scores['Cassette / Tape']>=4:
             for stage in media:
                 if stage not in selected: selected.append(stage)
     ranked_stages=[{'source':x,'score':round(scores[x],2),'confidence':confidence(x),
                     'evidence':evidence[x], 'stage':'Physical medium' if x in media else 'Broadcast / transmission' if x in transmissions else 'Unresolved source'} for x in selected]
     if len(selected)>1:
-        context.insert(0,'Multiple recording stages are supported. A record or tape may have been played on radio, or a broadcast may have been recorded onto tape or disc. The signal does not establish their sequence.')
+        if any(x in media for x in selected) and any(x in transmissions for x in selected):
+            context.insert(0,'Multiple recording stages are supported. A record or tape may have been played on radio, or a broadcast may have been recorded onto tape or disc. The signal does not establish their sequence.')
+        else:
+            context.insert(0,'Multiple source-related signatures are supported. Their sequence and whether they represent separate recording stages are unknown.')
     if winner=='Digital source':
         certainty='Tentative'
         result='Best guess: Digital source'
