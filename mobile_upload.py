@@ -44,7 +44,7 @@ def write_mobile_upload(payload, directory, max_bytes=MOBILE_MAX_BYTES):
     encoded = payload.get('data')
     limit = min(max_bytes, MOBILE_MAX_BYTES)
     if type(size) is not int or not 0 < size <= limit:
-        raise ValueError('Mobile uploads must be between 1 byte and 12 MB. Use the standard uploader for larger files.')
+        raise ValueError('Mobile uploads must be between 1 byte and 12 MB. Choose a smaller compressed audio file.')
     if not isinstance(name, str) or not 1 <= len(name) <= 255:
         raise ValueError('Invalid audio filename.')
     # Never use an uploaded filename as a filesystem path.

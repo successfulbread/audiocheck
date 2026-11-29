@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.7.3"
+ANALYZER_VERSION = "2.7.5"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1015,9 +1015,13 @@ def _stereo_format(windows, channels):
     values = [w["stereo_corr"] for w in windows if w.get("stereo_corr") is not None]
     if not values:
         return verdict("Cannot assess", "Not measurable", "Low channel levels prevent stereo measurement.")
-    if float(np.median(values)) >= .998:
-        return verdict("Dual mono / near-mono", "High", "Two channels are nearly identical.")
-    return verdict("Stereo", "High", "The uploaded channels differ measurably.")
+    corr=float(np.median(values))
+    if corr >= .998:
+        result=verdict("Dual mono / near-mono", "High", "Two channels are nearly identical.")
+    else:
+        result=verdict("Stereo", "High", "The uploaded channels differ measurably.")
+    result['metrics']={'median_correlation':round(corr,5),'tested_sections':len(values)}
+    return result
 
 def _dropout_details(audio):
     """Measure brief near-silent interruptions (50 ms bins)."""
@@ -1082,115 +1086,123 @@ def _pilot_variation_hz(audio):
 
 
 def _bandwidth_window(audio, original_rate):
-    """Describe high-frequency *content*, not a proven recording format.
+    """Measure a moving filter edge, broadband reach and residual upper-band energy.
 
-    Uses broad frequency bands and median spectral energy to avoid treating
-    a single TV scan line / FM pilot as full-range audio. Always respect the
-    original sample-rate Nyquist ceiling.
+    250 Hz median bins suppress isolated pilots/scan tones. A filter must have
+    usable lower-side energy, a local steep decline, and a sustained upper shelf.
+    The raw reach and estimated edge are separate: a tape noise bed above a radio
+    cutoff is not the same as surviving programme bandwidth.
     """
-    ceiling = min(20000.0, original_rate / 2.0)
-    if ceiling < 4500:
-        return None
-    measures = []
+    ceiling=min(20000., original_rate/2.)
+    if ceiling<3500: return None
+    measures=[]
     for ch in range(audio.shape[1]):
-        data = audio[:, ch].astype(np.float64)
-        if float(np.mean(data**2)) < 1e-12:
-            continue
-        f, power = signal.welch(data, fs=SAMPLE_RATE, nperseg=8192,
-                                noverlap=4096, scaling='density', average='median')
-        # 250-Hz bands: robust against narrow spikes such as a 15,734-Hz tone.
-        bins = np.arange(0, ceiling + 250, 250.0)
-        hz = []; energy = []
-        for left, right in zip(bins[:-1], bins[1:]):
-            inside = (f >= left) & (f < right)
-            if np.count_nonzero(inside) < 8:
-                continue
-            hz.append((left+right)/2)
-            energy.append(float(np.median(power[inside])))
-        if len(hz) < 18:
-            continue
-        hz = np.asarray(hz)
-        log = 10 * np.log10(np.maximum(energy, 1e-23))
-        reference = float(np.percentile(log[(hz>=1500)&(hz<=5500)], 75))
-        rel = log-reference
-        meaningful = (hz >= 4000)&(rel > -47)
-        end = float(hz[meaningful][-1] + 125) if np.any(meaningful) else None
-        if end is None:
-            continue
-        # Compare ranges either side of an FM-style filter, but only if both
-        # sides are actually measurable and the lower side has some energy.
-        before = rel[(hz>=12500)&(hz<14750)]
-        after = rel[(hz>=16000)&(hz<18000)]
-        fm_drop = (float(np.median(before)-np.median(after))
-                   if len(before)>=4 and len(after)>=4 else None)
-        sharp_fm = (fm_drop is not None and fm_drop>=18 and
-                    float(np.median(before)) > -44 and float(np.median(after)) < -24)
-        if sharp_fm:
-            baseline=float(np.median(before[(len(before)//3):]))
-            crossings = np.where((hz>=13750)&(hz<=18500)&(rel<=baseline-11))[0]
-            if len(crossings):
-                end=float(hz[crossings[0]]-125)
-        measures.append({'range_khz': round(min(end,ceiling)/1000,1),
-                         'sharp_fm': sharp_fm,
-                         'drop_db': round(fm_drop,1) if fm_drop is not None else None})
-    if not measures:
-        return None
-    # Choose the more extended channel; preserve evidence from either channel.
-    return max(measures, key=lambda item: (item['range_khz'], item['sharp_fm']))
+        data=audio[:,ch].astype(np.float64)
+        if float(np.mean(data**2))<1e-12: continue
+        f,power=signal.welch(data,fs=SAMPLE_RATE,nperseg=8192,noverlap=4096,scaling='density',average='median')
+        bins=np.arange(0,ceiling+250,250.)
+        hz=[]; energy=[]
+        for left,right in zip(bins[:-1],bins[1:]):
+            if right>ceiling: continue
+            inside=(f>=left)&(f<right)
+            if np.count_nonzero(inside)<8: continue
+            hz.append((left+right)/2); energy.append(float(np.median(power[inside])))
+        if len(hz)<14: continue
+        hz=np.asarray(hz); log=10*np.log10(np.maximum(energy,1e-23))
+        refband=log[(hz>=500)&(hz<3000)]
+        if len(refband)<6 or np.max(refband)<-120: continue
+        rel=log-float(np.percentile(refband,75))
+        active=(hz>=1500)&(rel>-47)
+        if not np.any(active): continue
+        reach=float(hz[active][-1]+125)/1000
+        def median(lo,hi):
+            v=rel[(hz>=lo)&(hz<hi)]
+            return float(np.median(v)) if len(v)>=2 else None
+        def edge_candidates(lo,hi,min_drop):
+            out=[]
+            for edge in np.arange(lo,hi+1,250.):
+                if edge+1500>ceiling: continue
+                before=median(edge-1250,edge-250)
+                after=median(edge+250,edge+1250)
+                if before is None or after is None or before<-40 or before-after<min_drop or after>-23: continue
+                tail=rel[(hz>=edge+1000)&(hz<ceiling)]
+                if len(tail)<3: continue
+                # A notch with recovered broad content above it is not a cutoff.
+                if np.percentile(tail,80)>max(-26,before-16): continue
+                local_left=median(edge-500,edge); local_right=median(edge,edge+500)
+                local=(local_left-local_right) if local_left is not None and local_right is not None else 0
+                score=before-after+max(0,local)*.7
+                out.append((score,edge,before-after,before,after))
+            return out[0] if out else None
+        fm=edge_candidates(13000,17500,18)
+        am=edge_candidates(2000,10500,15)
+        # Require adequate data above the candidate; AM may be screened even
+        # with a low sample rate, but a Nyquist-imposed edge never qualifies.
+        if fm and am:
+            if fm[0]>=am[0]: am=None
+            else: fm=None
+        chosen=fm or am
+        end=float(chosen[1])/1000 if chosen else reach
+        hi=median(18000,min(20000,ceiling))
+        lo=median(11500,14500)
+        high_broad=bool(hi is not None and hi>-36 and (lo is None or hi>=lo-18))
+        # Narrow pilot lines have negligible effect on the band medians.
+        if fm and high_broad: fm=None; end=reach
+        before=median(12500,14750); after=median(16000,18000)
+        fixed_drop=before-after if before is not None and after is not None else None
+        measures.append({'range_khz':round(min(end,ceiling/1000),2),'raw_reach_khz':round(reach,2),
+                         'sharp_fm':bool(fm),'sharp_am':bool(am),
+                         'fm_edge_khz':round(float(fm[1])/1000,2) if fm else None,'am_edge_khz':round(float(am[1])/1000,2) if am else None,
+                         'fm_edge_drop_db':round(fm[2],1) if fm else None,'am_edge_drop_db':round(am[2],1) if am else None,
+                         'upper_band_db_relative':round(hi,1) if hi is not None else None,'broad_high_content':high_broad,
+                         'drop_db':round(fixed_drop,1) if fixed_drop is not None else None})
+    if not measures: return None
+    # Wider of two channels prevents a narrow channel disguising wide audio.
+    return max(measures,key=lambda v:(v['broad_high_content'],v['range_khz']))
 
 
 def _bandwidth_verdict(windows, metadata, broadcast):
     features=[w['bandwidth_feature'] for w in windows if w.get('bandwidth_feature')]
-    if not features:
-        return verdict('No range clue','Not measurable','Not enough usable high-frequency sound to measure.')
+    if not features: return verdict('No range evidence','Not measurable','Not enough usable sound to measure a filter or spectral range.')
     limit=metadata['input_rate']/2000
-    cutoff=float(np.median([w['range_khz'] for w in features]))
-    sharp=sum(bool(w['sharp_fm']) for w in features)>=max(1,math.ceil(len(features)*0.5))
-    fm_present='FM radio pilot' in broadcast.get('result','') and broadcast.get('certainty') in ('High','Possible','Tentative')
+    n=len(features); cutoff=float(np.median([w['range_khz'] for w in features])); required=max(1,math.ceil(n*.5))
+    def med(key):
+        x=[w[key] for w in features if w.get(key) is not None]
+        return round(float(np.median(x)),2) if x else None
+    def consensus(kind):
+        edges=[w[kind+'_edge_khz'] for w in features if w.get(kind+'_edge_khz') is not None]
+        if not edges: return None,0
+        center=float(np.median(edges))
+        return round(center,2),sum(abs(x-center)<=.75 for x in edges)
+    fm_edge,fm_count=consensus('fm'); am_edge,am_count=consensus('am')
+    high_count=sum(bool(w.get('broad_high_content')) for w in features)
+    sharp=fm_count>=required and high_count<required
+    am_sharp=am_count>=required
+    if sharp: cutoff=fm_edge
+    elif am_sharp: cutoff=am_edge
     bitrate=metadata.get('file_history',{}).get('facts',{}).get('bitrate_kbps')
     mp3_compressed=(metadata['codec']=='mp3' and bitrate is not None and bitrate<=160)
-    # Not all high-frequency limits are broadcast filters: sample Nyquist,
-    # lossy encoding, tape copying, and an authentic FM low-pass differ.
-    # Keep the measured evidence for the plotted source report.
-    feature_metrics={
-        'estimated_cutoff_khz':round(cutoff,2),
-        'nyquist_khz':round(limit,2),
-        'sharp_sections':sum(bool(w['sharp_fm']) for w in features),
-        'tested_sections':len(features),
-        'median_15khz_drop_db':round(float(np.median([w['drop_db'] for w in features if w.get('drop_db') is not None])),1)
-            if any(w.get('drop_db') is not None for w in features) else None,
-        'codec_bitrate_kbps':bitrate,
-    }
-    def with_measurements(report):
-        report['metrics']=feature_metrics
-        return report
-    if limit < 18 and cutoff >= limit-1.2:
-        return with_measurements(verdict(f'Sample rate limits audio to ~{limit:g} kHz','High',
-            f'This file cannot contain frequencies above {limit:g} kHz because of its sampling rate. Not proof of the original source.'))
-    if sharp and 13.5<=cutoff<=17.5:
-        if fm_present:
-            return with_measurements(verdict(f'FM-like cutoff (~{cutoff:g} kHz)','Possible',
-                f'Sound drops sharply around {cutoff:g} kHz and an FM pilot was found. Both fit an FM radio transfer.'))
-        if mp3_compressed:
-            return with_measurements(verdict(f'MP3-like cutoff (~{cutoff:g} kHz)','Possible',
-                f'A sharp drop around {cutoff:g} kHz fits low-bitrate MP3 filtering ({bitrate} kbps). FM is another possibility.'))
-        return with_measurements(verdict(f'Sharp cutoff (~{cutoff:g} kHz)','Possible',
-            f'Sound drops abruptly around {cutoff:g} kHz. FM broadcast or digital filtering could cause this.'))
-    if cutoff<=10.5:
-        return with_measurements(verdict(f'Narrow range (~{cutoff:g} kHz)','Possible',
-            f'Little sound energy survives above {cutoff:g} kHz. Older tape, radio, filtering or MP3 compression could explain it.'))
-    if cutoff<=16.5:
-        reason=f'High-frequency sound is weak above roughly {cutoff:g} kHz.'
-        if mp3_compressed:
-            reason+=f' {bitrate} kbps MP3 compression may contribute.'
-        else:
-            reason+=' Tape, radio, older transfers or compression may contribute.'
-        return with_measurements(verdict(f'Limited highs (~{cutoff:g} kHz)','Possible',reason))
-    if cutoff>=18:
-        return with_measurements(verdict(f'Wide range (~{cutoff:g} kHz)','High',
-            f'Energy remains near {cutoff:g} kHz. It could include hiss or crackle, so this does not prove a digital original.'))
-    return with_measurements(verdict(f'Audio reaches ~{cutoff:g} kHz','High',
-        f'Audio/noise energy was measured up to around {cutoff:g} kHz. This alone cannot identify a format.'))
+    fm_present='FM radio pilot' in broadcast.get('result','') and broadcast.get('certainty') in ('High','Possible','Tentative')
+    metrics={'estimated_cutoff_khz':round(cutoff,2),'nyquist_khz':round(limit,2),
+             'sharp_sections':fm_count,'tested_sections':n,'median_15khz_drop_db':med('drop_db'),
+             'codec_bitrate_kbps':bitrate,'fm_edge_khz':fm_edge,'fm_edge_drop_db':med('fm_edge_drop_db'),
+             'am_edge_khz':am_edge,'am_edge_drop_db':med('am_edge_drop_db'),'am_sharp_sections':am_count,
+             'broad_high_sections':high_count,'upper_band_db_relative':med('upper_band_db_relative'),
+             'raw_reach_khz':med('raw_reach_khz'),'excerpt_measurements':features}
+    def result(label,certainty,detail):
+        r=verdict(label,certainty,detail); r['metrics']=metrics; return r
+    if limit<18 and cutoff>=limit-1.2:
+        return result(f'Sample rate limits audio to ~{limit:g} kHz','High','The file sampling rate imposes this ceiling; it cannot establish a broadcast filter.')
+    if sharp:
+        label='FM-like cutoff' if fm_present else 'MP3-like cutoff' if mp3_compressed else 'Sharp cutoff'
+        return result(f'{label} (~{cutoff:g} kHz)','Possible',f'An adaptive edge at {cutoff:g} kHz appears in {fm_count}/{n} excerpts, with a median local drop of {metrics["fm_edge_drop_db"]:.1f} dB. Broadcast or later digital filtering is possible.')
+    if am_sharp or cutoff<=10.5:
+        text=f'Audio is restricted near {cutoff:g} kHz.'
+        if am_sharp: text+=f' A consistent steep edge was measured in {am_count}/{n} excerpts.'
+        return result(f'Narrow range (~{cutoff:g} kHz)','Possible',text+' AM reception, tape, voice-band filters or compression may explain it.')
+    if cutoff<=16.5: return result(f'Limited highs (~{cutoff:g} kHz)','Possible','High-frequency energy is weak; tape, radio or digital filtering may contribute.')
+    if cutoff>=18: return result(f'Wide range (~{cutoff:g} kHz)','High','Broad upper-band energy or residual noise was measured. Strong broad energy above the FM range weighs against ordinary FM programme audio.')
+    return result(f'Audio reaches ~{cutoff:g} kHz','High','Audio or noise energy extends beyond the usual FM audio band; no persistent broadcast-like edge was confirmed.')
 
 
 def _source_guess(rotation, surface, broadcast, ndr, dropout, bandwidth, meta, stereo=None):
@@ -1413,6 +1425,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                 "start": start + offset / SAMPLE_RATE,
                 "mains": mains, "broadcast": air,
                 "ndr": analyzed[-1]["ndr"],
+                "bandwidth_feature": analyzed[-1]["bandwidth_feature"],
                 "phase":phase, "tuning":tuning, "wow":wobble,
             })
         analyzed_seconds += len(audio)/SAMPLE_RATE
@@ -1438,6 +1451,9 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     dropout = (verdict(f'{interruption_count} brief interruptions', 'Tentative',
                        'Short losses in sound; not specific to tape.')
                if interruption_count else verdict('None found', 'Not detected', 'No brief interruptions.'))
+    for w,(start,length) in zip(analyzed,analyzed_intervals):
+        if w.get('bandwidth_feature'):
+            w['bandwidth_feature'].update({'start_seconds':round(start,3),'duration_seconds':round(length,3)})
     bandwidth = _bandwidth_verdict(analyzed, metadata, broadcast)
     stereo = _stereo_format(analyzed, metadata['channels'])
     analog_data=consolidate_analog(analyzed,analyzed_intervals)
@@ -1462,6 +1478,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.
     source["frequency_clue"] = bandwidth
+    source["analog_wear"] = wear
+    source["channel_format"] = stereo
     rows=[
         ('Likely audio source',source),
         ('Analog wear / transport',wear),

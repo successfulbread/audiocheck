@@ -280,7 +280,9 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         b=w.get('bandwidth_feature') or {}
         if b:
             delta=b.get('drop_db'); delta_text=f'{delta:.1f} dB' if delta is not None else 'unavailable'
-            add('Audio bandwidth',f'{loc}: estimated range {b["range_khz"]:.1f} kHz; 15 kHz band drop {delta_text}; sharp FM-style decline {"yes" if b.get("sharp_fm") else "no"}.')
+            fm=b.get('fm_edge_khz'); am=b.get('am_edge_khz'); high=b.get('upper_band_db_relative')
+            fmt=lambda v: 'unavailable' if v is None else f'{v:.2f}'
+            add('Audio bandwidth',f'{loc}: edge/reach {b["range_khz"]:.2f} kHz; FM edge {fmt(fm)} kHz ({fmt(b.get("fm_edge_drop_db"))} dB decline); AM edge {fmt(am)} kHz ({fmt(b.get("am_edge_drop_db"))} dB decline); broad high-band energy {fmt(high)} dB relative to mid-band, broad content {"yes" if b.get("broad_high_content") else "no"}.')
         else: add('Audio bandwidth',f'{loc}: range not measurable.')
         ph=(w.get('phase') or {}).get('metrics') or {}
         if ph.get('delay_ms') is not None:

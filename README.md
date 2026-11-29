@@ -1,41 +1,23 @@
-# AudioCheQ v2.7.4 — Mobile upload compatibility
+# AudioCheQ v2.7.5 — Recording origins and audio characteristics
 
-This is a web interface update for the v2.7.3 engine. All analysis modules, detection thresholds, evidence, graphs and prior native validation are unchanged.
+## Installation
 
-## Install the mobile update
+For an existing v2.7.4 installation, extract the update ZIP and replace the included Python files in the repository root. Replace `mobile_uploader/index.html` in its existing folder (do not flatten the folder). Commit and reboot Streamlit. The header and fresh analysis engine should both report v2.7.5. If upgrading from an older version, use the complete package. No new dependencies are required.
 
-Extract the update ZIP. Replace `app.py` at the repository root, add `mobile_upload.py`, and create the folder `mobile_uploader` containing `index.html`. Preserve that folder structure. The README and VALIDATION files are optional documentation. Commit the changes and reboot Streamlit. The header should say v2.7.4; fresh reports should still say engine 2.7.3 (intentional). If upgrading from an older release, use the full ZIP instead.
+## Uploading
 
-## Android / mobile browsers
+The compatibility file picker is now the sole upload interface on desktop and mobile. The old standard Streamlit uploader and Archive.org link input were removed from the web interface. Select a file, then press Upload & analyze. The existing 12 MiB transfer limit and five-minute duration limit remain. Compress a larger recording to a supported format or select a shorter excerpt. Reset upload / clear results clears the selected file and report. Uploads are validated, staged on disk temporarily, decoded in bounded excerpts and removed after analysis. The transfer still relies on Streamlit's session connection; it is not a guarantee against every Android or connection failure.
 
-On the Upload audio tab, select **Mobile compatibility upload**. Choose a file (preferably stored in Downloads). The compatibility picker shows its filename locally before sending anything. Press **Upload & analyze** inside that picker. It reads the file in the browser, sends a bounded JSON component value to Streamlit rather than using the native file-upload HTTP endpoint, then starts the same analysis after validation. The normal native uploader remains available, with the browser extension filter removed but the existing server checks retained. Mobile mode supports up to 12 MiB; standard mode supports 100 MiB. Both retain the 5-minute limit. No new dependencies or external upload services are needed.
+## Recording origins
 
-The picker has separate statuses for file selection, local file reading and awaiting server confirmation. The server shows a confirmation when it receives a valid file. If no confirmation appears, wait for an active analysis to complete, or use Reset mobile upload and retry. The alternative still uses Streamlit's session WebSocket. It is not a fix for all connection failures; actual Android Chrome/Firefox and Community Cloud testing is required. The compatibility transport temporarily holds encoded bytes in Streamlit widget state until the widget key is reset. The file is written in bounded blocks to a temporary directory that is removed after analysis. No audio payload is put in the report. The server checks filename, extension, size, base64 integrity and format signature, followed by existing decoder/duration checks; these checks do not make untrusted media inherently safe.
+- The origin card contains the prior analog-wear and transport measurements (crackle, hiss, wow and flutter, whole-signal and treble-specific dropouts, head-alignment candidates, rumble, print-through and reversed-copy similarity), as well as RPM click timestamps and frequency-response measurements. The separate analog-wear card is no longer displayed. Other specialist cards remain available.
+- All origin scoring uses these measured data. Head-alignment evidence still outweighs uncorroborated disc-like noise. Physical media and broadcast transmission are compared within their respective groups, so multiple stages can be reported with separate heuristic evidence confidence estimates. Percentages are not calibrated probabilities and do not have to sum to 100%; chronology is not established.
+- FM: adaptive local filter-edge search around 13–17.5 kHz, rather than a fixed 15 kHz comparator. A consistent steep edge can support possible FM on its own; pilot/RDS and compatible broadcast filters add support. Broad surviving high-band energy at 18–20 kHz weighs against FM; a narrow isolated pilot and a weak residual noise floor do not by themselves imply wide programme audio. Low-bitrate lossy codec cutoffs are not accepted as an FM filter. The measured edge, local decline, upper-band level, raw spectral reach, excerpt consistency and sample-rate ceiling are reported separately.
+- AM: screen for mono or near-mono sound, a repeatable narrow receiver-like edge around 2–10.5 kHz and sufficient recorded bandwidth above that edge. Low-bitrate compression reduces the evidence weight. A cutoff imposed by the stored sample rate is not accepted. AM can overlap with cassette or disc evidence. Narrow mono sound alone is not a unique broadcast fingerprint.
+- The origin spectrogram can now display AM-range as well as FM-range transitions. The previous detailed analog and RPM measurements remain accessible. The separate bandwidth card includes the same measured spectral response.
 
+## Limits and validation
 
----
+All source scores are heuristics, not authentication or proof of the original recording medium. Tape head alignment, stereo processing, noise, edits, digital filtering, telephone-like filters and multiple copying stages can mimic recording characteristics. AM detection is not a direct RF carrier measurement. Controlled low-pass tests validate the measurement logic, not real-world classification accuracy. The following real AM aircheck collection was located but could not be downloaded for local tests because this environment could not resolve archive.org: https://swling.com/blog/2025/04/pure-am-radio-nostalgia-vintage-aircheck-recordings-from-the-1970s-by-dan-greenall/ . A short, locally saved excerpt is appropriate for live app testing. See VALIDATION.md.
 
-## Existing v2.7.3 analysis features
-
-
-- One combined Analog wear, tape & disc measurements card: surface clicks/crackle, quiet-band hiss and variation, wow/flutter by modulation band, whole-signal interruptions, treble-only dropouts, changing stereo-delay/azimuth candidates, rumble and faint-copy similarity screening. Open **Why?** to see actual measurements and time locations.
-- Actual matched RPM click times, unmatched click candidates, channel, fitted period and fit error. All timestamps are relative to the uploaded file.
-- Tape-like evidence contributes directly to source scoring. Credible alignment evidence prevents weakly corroborated vinyl signatures from winning over tape. Strong independent disc clues can still win; the report notes possible mixed transfer chains. Origin and analog cards show the exact same weighted scores and individual contributions.
-- More numerical observations throughout the existing cards, including measured frequencies, harmonic observations, notch depth, candidate prominence, range/cutoff and pitch data. No new source categories or hosting dependencies.
-- Preserves bounded excerpt-based processing and releases temporary upload/plot files. Audio itself is not retained in the report.
-
-## Interpretation limits
-
-A recording may pass through several media. Delay is compatible with tape-head azimuth, not a physical head measurement; mixing and digital processing can imitate it. Wow/flutter needs a reliable technical tone; faster modulation requires a sufficiently high and prominent reference. These are unweighted estimates, not calibrated industry wow/flutter measurements. A lack of a usable reference is reported as not measurable. A faint-copy similarity screen only compares content present in sampled excerpts; it cannot verify unknown audio from the opposite side of a cassette. Echo candidates are not scored as decisive medium evidence. All scores are heuristic evidence weights, not statistical probabilities. Results cover selected excerpts rather than every second of longer recordings.
-
-## Additional existing limitations
-
-- Source-origin percentages are **not calibrated statistical probabilities**. Multiple formats can appear along one recording chain. Hiss or lost treble may result from a later copy rather than an original cassette or broadcast.
-- The historical 10 kHz dip is **not unique to NDR**. 50/60 Hz hum and 15,625/15,734 Hz scan lines do not by themselves identify a country or a television broadcast.
-- Detecting wow/flutter requires a trustworthy pitch reference. Without a quiet passage, hiss measurement is often unavailable rather than truly negative. Spectral cutoffs caused by MP3 compression are not broadcast evidence.
-- Raw broadcast RDS decoding requires the optional redsea executable and a suitable high-rate FM multiplex capture; ordinary music files generally cannot preserve 57 kHz RDS.
-- Streamlit Cloud / optional redsea compilation have not been tested live in this environment.
-
-## Running locally
-
-Install FFmpeg and the Linux requirements in `packages.txt`, then `pip install -r requirements.txt` and `streamlit run app.py`. Run `PYTHONPATH=. pytest -q tests/` for the regression suite. The user's audio is used only for local verification and is **not bundled**.
+Run locally with FFmpeg, the packages in packages.txt, and `pip install -r requirements.txt`, then `streamlit run app.py`. Run regression tests with `PYTHONPATH=. python -m pytest`. The source and update ZIPs do not include any user audio or reference airchecks.

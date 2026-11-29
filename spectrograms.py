@@ -463,7 +463,7 @@ def render_boxed_spectrogram(audio, kind, start_seconds=0.0, original_rate=44100
         raise ValueError('Unsupported spectrogram evidence type.')
     if kind=='ndr' and original_rate < 22500:
         raise ValueError('Sample rate cannot preserve the full 10 kHz filter band.')
-    if kind=='cutoff' and original_rate < 24000:
+    if kind=='cutoff' and original_rate < 8000:
         raise ValueError('Sample rate too low to show meaningful high-end bandwidth.')
     if kind=='mains':
         nominal=50.0 if measured_hz is None else float(measured_hz)
@@ -481,7 +481,10 @@ def render_boxed_spectrogram(audio, kind, start_seconds=0.0, original_rate=44100
             panels=[(9500,10530,'10 kHz-band filter gap (darker = less sound)',measured_hz)]
         else:
             cutoff = (band.get('estimated_cutoff_khz') or 0)*1000
-            panels=[(9000,min(21000.,original_rate/2 - 80.),'High-frequency response and possible cutoff',cutoff)]
+            lo=max(100.,min(9000.,cutoff-3000)) if cutoff else 1000.
+            hi=min(21000.,original_rate/2-80.)
+            if lo>=hi: lo=max(100.,hi*.15)
+            panels=[(lo,hi,'Frequency response and possible cutoff',cutoff)]
     fig=Figure(figsize=(7.65,4.9 if len(panels)>1 else 3.45),dpi=105,facecolor=PAPER)
     axes=fig.subplots(len(panels),1)
     if len(panels)==1: axes=[axes]
@@ -533,7 +536,7 @@ def render_boxed_spectrogram(audio, kind, start_seconds=0.0, original_rate=44100
     else:
         insight=(f'The outline surrounds the approximate {boxes[0][0]/1000:.1f} kHz upper-frequency transition. '
                  if boxes else 'No reliable, specific upper-frequency cutoff was outlined. ')
-        insight+='A sharp reduction above about 15 kHz is compatible with FM filtering but also with MP3 encoding or subsequent processing.'
+        insight+='A narrow mono response can support AM; a persistent edge near 13-17.5 kHz can support FM. Digital filtering and tape copying can produce similar responses.'
     return {'png':_compact_spectrogram_png(fig),'caption':f'Real audio measured, {span}, {channel_label}. {insight} Colour is signal level; no reference lines cross the measured signal.',
             'kind':kind,'section_start_s':start_seconds}
 
@@ -632,8 +635,8 @@ def make_evidence_charts(sections, findings, original_rate):
             nyquist=bw.get('nyquist_khz')
             is_sample_limited=bool(cutoff and nyquist and cutoff>=nyquist-1.3)
             supported=bool(supported and isinstance(cutoff,(int,float)) and
-                           10.0<=cutoff<=19.8 and not is_sample_limited and
-                           bw.get('sharp_sections',0)>0)
+                           2.0<=cutoff<=17.5 and not is_sample_limited and
+                           (bw.get('sharp_sections',0)>0 or bw.get('am_sharp_sections',0)>0))
             target=(float(cutoff)*1000) if supported else None
         elif kind=='ndr':
             target=(report.get('metrics') or {}).get('notch_median_hz')
@@ -642,10 +645,17 @@ def make_evidence_charts(sections, findings, original_rate):
         else:
             target=50 if '50 Hz' in str(report.get('result','')) else 60
             supported=supported and any(x in str(report.get('result','')) for x in ('50 Hz','60 Hz'))
-        if kind=='cutoff' and original_rate<24000:continue
+        if kind=='cutoff' and original_rate<8000:continue
         if kind=='ndr' and original_rate<22500:continue
         try:
-            selected=max(sections,key=lambda x:_window_score(x,'ndr' if kind=='ndr' else 'mains',None))
+            if kind=='cutoff' and target is not None:
+                def edge_distance(sec):
+                    m=sec.get('bandwidth_feature') or {}
+                    e=m.get('range_khz')
+                    return abs(e-target/1000) if e is not None else float('inf')
+                selected=min(sections,key=edge_distance)
+            else:
+                selected=max(sections,key=lambda x:_window_score(x,'ndr' if kind=='ndr' else 'mains',None))
             figure=_render_section(selected,render_boxed_spectrogram,kind,selected['start'],
                 original_rate, measured_hz=target,supported=supported,bandwidth=bw)
             gc.collect()

@@ -1,4 +1,4 @@
-"""AudioCheQ v2.7.4 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.7.5 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.7.4"
-REQUIRED_ENGINE_VERSION = "2.7.3"
-st.set_page_config(page_title="AudioCheQ v2.7.4 | Find the clues", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.7.5"
+REQUIRED_ENGINE_VERSION = "2.7.5"
+st.set_page_config(page_title="AudioCheQ v2.7.5 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.7.4 | Find the clues", page_icon=":m
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.7.4 is missing its audio engine file.")
+    st.error("AudioCheQ v2.7.5 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.7.4 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.7.5 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.7.4 audio engine.")
+    st.error("AudioCheQ could not load its v2.7.5 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.7.4 package if your v2.7.3 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.7.5 package if your v2.7.5 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -56,7 +56,7 @@ LOGGER = logging.getLogger("audiocheq")
 analyze = _engine.analyze
 analyze_path = _engine.analyze_path
 from archive_source import fetch_archive_audio
-from upload_runtime import analysis_slot, AnalysisBusy, save_upload, release_upload, log_memory
+from upload_runtime import analysis_slot, AnalysisBusy, log_memory
 from mobile_upload import mobile_picker, write_mobile_upload
 
 st.markdown("""
@@ -232,6 +232,15 @@ header[data-testid="stHeader"] {background:transparent;}
 .ac-card.none .ac-data-table th{background:#495C73;color:#E6EEF8;}
 .ac-card.none .ac-data-table td{border-color:#596A80;}
 .ac-card.none .ac-data-table tr:nth-child(even){background:#3B4B62;}
+.ac-card .ac-data-section p{font-size:.86rem;line-height:1.5;}
+.ac-origin-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:9px;margin:10px 0;}
+.ac-origin-stage{border:1px solid #9DB7CB;border-radius:10px;background:#FFFFFF9E;padding:12px;overflow-wrap:anywhere;color:#203650;}
+.ac-stage-label{font-size:.72rem;font-weight:750;color:#4D647C;}
+.ac-stage-title{display:flex;justify-content:space-between;gap:10px;font-size:1.05rem;font-weight:850;margin:5px 0;}
+.ac-stage-title strong{color:#0F5853;white-space:nowrap;}
+.ac-stage-reason{font-size:.82rem;line-height:1.5;}
+.ac-card.none .ac-origin-stage{background:#35445B;color:#E6EEF8;border-color:#586C83;}
+.ac-card.none .ac-stage-label,.ac-card.none .ac-stage-title strong{color:#C1D9EE;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -284,7 +293,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Professional audio forensics for mystery recordings: source clues from vinyl, cassette, radio, pitch, speed and broadcast filtering.</p><div class="ac-build">v2.7.4 &nbsp;·&nbsp; mobile compatibility upload · detailed evidence</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.5</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -324,8 +333,7 @@ def badge_class(item):
 
 
 LABELS = {
-    'Likely audio source': ('Most likely origin & confidence', '&#9835;'),
-    'Analog wear / transport': ('Analog wear, tape & disc measurements', '&#9834;'),
+    'Likely audio source': ('Recording origins & audio characteristics', '&#9835;'),
     'NDR-style 10 kHz dip': ('10 kHz broadcast-filter dip', '&#9836;'),
     'Stereo / phase': ('Channels & phase balance', '&#8646;'),
     'Vinyl rotation': ('Record rotation', '&#9673;'),
@@ -469,22 +477,22 @@ def why(key, item):
                 ctext+=f'; a sharp high-frequency decline appeared in {sharp}/{tested} sampled sections'
             if isinstance(nyquist,(int,float)) and cutoff >= nyquist-1.3:
                 ctext+=f'. The {nyquist:.1f} kHz file Nyquist limit may explain this ceiling, not the original source'
-            elif 13.5<=cutoff<=16.5:
+            elif 13<=cutoff<=17.5:
                 ctext+='. This is compatible with FM audio filtering around 15 kHz, but some MP3 encoding and later processing create similar limits'
             else:
                 ctext+='. That number alone does not identify the medium'
             ctext+='.'
         else:
             ctext=(' Frequency-range result: '+str(freq.get('result'))+'. '+str(freq.get('detail') or '')[:220] if freq.get('result') and freq.get('certainty') not in ('Unclear','Not measurable') else ' The file did not provide a trustworthy high-frequency cutoff measurement.')
-        confidence=(f'Confidence estimate: {percent}% (an evidence score, not a statistical probability). '
+        confidence=(f'Leading interpretation: {percent}% evidence confidence (not a statistical probability). '
                     if isinstance(percent,int) else '')
         runner=str(item.get('alternative') or '')
         runner_points=m.get('runner_up_score',0)
-        score=(f' The next supported possibility is {runner}.'
+        score=(f' The next highest weighted interpretation is {runner}; it may be another stage of the same recording.'
                if runner and isinstance(runner_points,(int,float)) and runner_points>0.7 else '')
         gate=(m.get('fm_cutoff_qualifies') is True)
         fm_rule=(' For an FM-origin verdict, AudioCheQ requires a sharp, measurable cutoff near the '
-                 'usual 15 kHz FM audio limit, not simply a 19 kHz pilot-like tone or a 10 kHz notch. ')
+                 'FM programme band (roughly 13–17.5 kHz), not simply a 19 kHz pilot-like tone or a 10 kHz notch. Broad surviving audio above this range weighs against FM. ')
         fm_status=('That compatible cutoff was measured in this file.' if gate else
                    'That qualifying FM cutoff was not demonstrated, so FM cannot win the source ranking.')
         independent=('Independent clues means different kinds of evidence, such as tape hiss plus flutter, '
@@ -547,21 +555,16 @@ def why(key, item):
                 'That does not exclude cassette, because well-preserved tapes need not have audible dropouts.')
 
     if key == 'Audio bandwidth':
-        cutoff=number('estimated_cutoff_khz',1)
-        diff=number('median_15khz_drop_db',1)
-        limit=number('nyquist_khz',1)
-        k='Frequency range describes the highest part of the sound spectrum that still has meaningful energy. '
-        if detail and not m:
-            k+=detail+' '
-        if cutoff:
-            k+=f'This file retains measurable sound or noise to around {cutoff} kHz.'
-        if diff is not None:
-            k+=f' The upper-frequency energy declines by about {diff} dB between the bands below and above 15 kHz.'
-        if limit:
-            k+=f' The file sample rate makes {limit} kHz the maximum representable frequency (Nyquist limit).'
-        return (k+' A sharp reduction around 15 kHz is consistent with FM audio filtering, but MP3 encoding, '
-                'tape copying and later processing can impose similar limits. The origin scorer only treats this '
-                'as an FM-compatible cutoff after checking how sharply it falls and whether low-bitrate compression could explain it.')
+        cutoff=number('estimated_cutoff_khz',2); raw_reach=number('raw_reach_khz',2)
+        limit=number('nyquist_khz',2); fm_edge=number('fm_edge_khz',2); am_edge=number('am_edge_khz',2)
+        k='Frequency response describes how much sound energy remains at different frequencies. '
+        if cutoff: k+=f'The estimated filter edge or spectral reach is {cutoff} kHz. '
+        if raw_reach: k+=f'Including residual noise, detectable energy extends to around {raw_reach} kHz. '
+        if limit: k+=f'The Nyquist limit imposed by the stored sample rate is {limit} kHz. '
+        if fm_edge: k+=f'FM-compatible edge: {fm_edge} kHz ({number("fm_edge_drop_db",1)} dB local decline; {m.get("sharp_sections",0)}/{m.get("tested_sections",0)} excerpts). '
+        if am_edge: k+=f'AM-compatible edge: {am_edge} kHz ({number("am_edge_drop_db",1)} dB local decline; {m.get("am_sharp_sections",0)}/{m.get("tested_sections",0)} excerpts). '
+        if m.get('broad_high_sections') is not None: k+=f'Broadband high-frequency energy above 18 kHz appears in {m["broad_high_sections"]}/{m.get("tested_sections",0)} excerpts. '
+        return k+'FM audio filtering typically restricts the programme band near 15 kHz, although the exact transition varies. Mono audio with a substantially narrower measured response is compatible with AM. Tape and digital processing can imitate either filter; sample-rate limits are not broadcast evidence.'
 
     if key == 'Likely power system':
         observed = detail if positive and detail else ('No reliable 50 or 60 Hz pattern was confirmed in this recording.')
@@ -745,9 +748,13 @@ def card(label, item, key=None, evidence_plots=None):
         choice = 'Decoded' if item.get('decoded') else 'Possible signal' if positive else 'Unavailable' if item.get('certainty')=='Not measurable' else 'No RDS text'
 
     choices = available.get(key, [])
+    selected_choices={choice}
+    if key=='Likely audio source' and item.get('supported_stages'):
+        mapping={'Vinyl / Record':'Vinyl','Cassette / Tape':'Cassette','FM radio':'FM','AM radio':'AM','TV / Video signal':'TV / video','Digital source':'Digital'}
+        selected_choices={mapping.get(x.get('source'),'Unclear') for x in item['supported_stages']}
     options_html = ('<div class="ac-choices" role="group" aria-label="Possible outcomes">'
-        + ''.join('<span class="ac-choice '+('ac-chosen' if opt==choice else 'ac-muted')+'" '
-                  + ('aria-current="true"' if opt==choice else 'aria-current="false"')+'>'
+        + ''.join('<span class="ac-choice '+('ac-chosen' if opt in selected_choices else 'ac-muted')+'" '
+                  + ('aria-current="true"' if opt in selected_choices else 'aria-current="false"')+'>'
                   + html.escape(opt)+'</span>' for opt in choices) + '</div>') if choices else ''
 
     short=[]
@@ -785,7 +792,9 @@ def card(label, item, key=None, evidence_plots=None):
             add_metric('Quieter passages checked',m.get('quiet_frames'),'{} s')
     elif key == 'Audio bandwidth':
         add_metric('Upper-frequency reach',m.get('estimated_cutoff_khz'),'{:.1f} kHz')
-        add_metric('High-frequency drop',m.get('median_15khz_drop_db'),'{:.1f} dB')
+        add_metric('FM edge decline',m.get('fm_edge_drop_db'),'{:.1f} dB')
+        add_metric('AM edge decline',m.get('am_edge_drop_db'),'{:.1f} dB')
+        add_metric('Raw spectral reach',m.get('raw_reach_khz'),'{:.2f} kHz')
     elif key == 'Stereo / phase':
         add_metric('Stored channels',1 if raw=='mono' else 2 if raw in ('stereo','dual mono') else None)
         add_metric('Channel correlation',m.get('median_zero_corr',m.get('zero_corr',m.get('stereo_median_corr'))),'{:+.3f}')
@@ -809,8 +818,13 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('Speed vs reference',m.get('speed_error_percent'),'{:+.2f}%')
         add_metric('Conditional correction',m.get('correction_percent'),'{:+.2f}%')
     elif key == 'Likely audio source':
-        add_metric('Evidence confidence', item.get('guess_percent'), '{}% (estimate)')
-        add_metric('Independent clues',m.get('independent_supports'))
+        add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
+        freq=(item.get('frequency_clue') or {}).get('metrics') or {}
+        add_metric('Estimated cutoff / range',freq.get('estimated_cutoff_khz'),'{:.2f} kHz')
+        add_metric('FM filter edge',freq.get('fm_edge_khz'),'{:.2f} kHz')
+        add_metric('AM filter edge',freq.get('am_edge_khz'),'{:.2f} kHz')
+        add_metric('Broad high-band excerpts',f"{freq.get('broad_high_sections')}/{freq.get('tested_sections')}" if freq.get('tested_sections') else None)
+        add_metric('Channel format',(item.get('channel_format') or {}).get('result'))
     elif key == 'Embedded metadata':
         add_metric('Text fields',len(item.get('tags') or []))
         for tagname in ('Title','Artist'):
@@ -826,7 +840,7 @@ def card(label, item, key=None, evidence_plots=None):
 
     quick_html = ('<div class="ac-quick">' + ''.join(
         '<div class="ac-quick-one"><span>'+html.escape(str(k))+'</span><strong>'+
-        html.escape(str(v))+'</strong></div>' for k,v in short[:8 if key=='Analog wear / transport' else 4])+'</div>') if short else ''
+        html.escape(str(v))+'</strong></div>' for k,v in short[:8 if key in ('Analog wear / transport','Likely audio source') else 4])+'</div>') if short else ''
     origin_summary=''
     if key=='Likely audio source':
         supports=[str(s).strip().rstrip('.') for s in (item.get('evidence') or []) if str(s).strip()]
@@ -835,6 +849,9 @@ def card(label, item, key=None, evidence_plots=None):
                 +html.escape('; '.join(supports[:3]))+'.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No unique source fingerprint was confirmed. This is a low-confidence best guess.</div>'
+    if key=='Likely audio source' and item.get('supported_stages'):
+        from evidence_ui import stage_html
+        origin_summary += stage_html(item)
     detail_html = '<p>'+html.escape(why(key,item))+'</p>'
     # Expert measurements are shown inside the SAME Why disclosure, below
     # the plain-language explanation. Never turn them into another tab.
@@ -855,6 +872,17 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Vinyl rotation' and ('click_matches' in item or 'click_candidates_by_excerpt' in item):
         from evidence_ui import rotation_html
         detail_html += rotation_html(item)
+    if key=='Audio bandwidth':
+        from evidence_ui import bandwidth_html
+        detail_html += bandwidth_html(item)
+    if key=='Likely audio source':
+        from evidence_ui import analog_html, bandwidth_html
+        detail_html += bandwidth_html(item.get('frequency_clue') or {})
+        if (item.get('analog_wear') or {}).get('analog_measurements'):
+            detail_html += '<div class="ac-measure-head">Physical recording characteristics</div>' + analog_html(item['analog_wear'],include_scores=False)
+        if item.get('rotation_evidence'):
+            from evidence_ui import rotation_html
+            detail_html += rotation_html(item['rotation_evidence'])
     if key=='Likely audio source' and item.get('score_contributions'):
         from evidence_ui import score_table
         detail_html += score_table(item['score_contributions'])
@@ -875,7 +903,7 @@ def card(label, item, key=None, evidence_plots=None):
         detail_html += '<div class="ac-source-scores">Underlying weighted clue scores (not probabilities): '+html.escape(
             ' · '.join(f'{name} {val:.1f}' for name,val in info))+'</div>'
     if evidence_plots:
-        for entry in evidence_plots[:2]:
+        for entry in evidence_plots[:4 if key=='Likely audio source' else 2]:
             img=entry.get('image_base64','')
             if not isinstance(img,str) or not re.fullmatch(r'[A-Za-z0-9+/=]{100,400000}',img):
                 continue
@@ -888,6 +916,7 @@ def card(label, item, key=None, evidence_plots=None):
             detail_html += ('<figure class="ac-evidence"><img loading="lazy" '
                             'alt="Measured evidence from the uploaded file" '
                             f'src="data:image/png;base64,{img}" /><figcaption>{caption}</figcaption></figure>')
+    disclosure='Evidence and measured audio characteristics' if key=='Likely audio source' else 'Why?'
     return (f'<section class="ac-card {cls}">'
             f'<div class="ac-top"><span class="ac-icon">{icon}</span>'
             f'<span class="ac-label">{html.escape(label)}</span>'
@@ -896,7 +925,7 @@ def card(label, item, key=None, evidence_plots=None):
             f'<div class="ac-result">{html.escape(result)}</div>'
             f'{quick_html}'
             f'{origin_summary}'
-            f'<details><summary>Why?</summary>{detail_html}</details>'
+            f'<details><summary>{disclosure}</summary>{detail_html}</details>'
             '</section>')
 
 
@@ -947,7 +976,12 @@ def sorted_findings(rows):
     items = dict(rows or [])
     items['Stereo / phase'] = combine_stereo_phase(
         items.get('Stereo format',{}),items.get('Stereo phase / delay',{}))
-    items.setdefault('Analog wear / transport',{'result':'Detailed measurements unavailable','certainty':'Not measurable','detail':'Analyze the recording again with the current engine.'})
+    source=dict(items.get('Likely audio source') or {})
+    source.setdefault('analog_wear',items.get('Analog wear / transport') or {})
+    source.setdefault('frequency_clue',items.get('Audio bandwidth') or {})
+    source.setdefault('channel_format',items.get('Stereo format') or {})
+    source.setdefault('rotation_evidence',items.get('Vinyl rotation') or {})
+    items['Likely audio source']=source
     order = list(LABELS)
     levels = {'strong': 3,'good': 2,'maybe': 1,'none': 0}
     # Source always first. A real NDR notch should be easy to find rather than
@@ -961,174 +995,63 @@ def sorted_findings(rows):
     return [(key,items.get(key,{'certainty':'Unclear','result':'Unclear'})) for key in sorted(order,key=rank)]
 
 
-st.markdown('<div class="ac-heading">Check a song</div>', unsafe_allow_html=True)
-file_tab, archive_tab = st.tabs(["Upload audio", "Archive.org link"])
+st.markdown('<div class="ac-heading">Analyze a recording</div>', unsafe_allow_html=True)
+file_tab = st.container()
 with file_tab:
-    upload_method = st.radio("Upload method", ["Standard upload", "Mobile compatibility upload"], horizontal=True, key="upload_method")
-    if upload_method == "Standard upload":
-        # Regular Streamlit uploader OUTSIDE a form: the selected filename appears
-        # as soon as the browser has successfully delivered the file to Streamlit.
-        st.markdown('<div class="ac-step">1. Choose an audio file</div>', unsafe_allow_html=True)
-        uploaded = st.file_uploader(
-            "Select MP3, WAV, FLAC, M4A or OGG (max 5 minutes / 100 MB)",
-            accept_multiple_files=False,
-            max_upload_size=100,
-            key=f"audio_file_{st.session_state.upload_nonce}",
-            help="Pick one audio file. The file picker accepts all types for compatibility; the server validates audio before analysis.",
-        )
-        if uploaded is not None:
-            token = (st.session_state.upload_nonce, uploaded.name, uploaded.size)
-            if st.session_state.get("received_token") != token:
-                st.session_state.received_token = token
-                LOGGER.warning("Upload received (%s, %s bytes)", Path(uploaded.name).suffix.lower(), uploaded.size)
-            ready_name = html.escape(Path(uploaded.name).name)
-            ready_mb = uploaded.size / (1024 * 1024)
-            st.markdown(
-                f'<div class="ac-file-ready">&#10003; File received: {ready_name} '
-                f'({ready_mb:.1f} MB)</div>', unsafe_allow_html=True)
-        else:
-            st.markdown(
-                '<div class="ac-file-waiting">Your selected filename will appear here. '
-                'Then press Analyze. If no filename appears, switch to Mobile compatibility upload above.</div>', unsafe_allow_html=True)
-        st.markdown('<div class="ac-step">2. Analyze</div>', unsafe_allow_html=True)
-        pressed = st.button(
-            "ANALYZE SELECTED AUDIO", key="analyze_upload", type="primary",
-            width="stretch", disabled=uploaded is None,
-        )
-        reset = st.button("Reset upload / clear results", key="reset_upload")
-        if reset:
-            st.session_state.report = None
-            st.session_state.report_error = None
-            st.session_state.pop("received_token", None)
-            release_upload(uploaded)
-            uploaded = None
-            gc.collect()
-            st.session_state.upload_nonce += 1
-            st.rerun()
-        if pressed and uploaded is not None:
-            st.session_state.report_error = None
-            st.session_state.report = None
-            completed = True
-            try:
-                with analysis_slot():
-                    with st.spinner("Listening for clues..."):
-                        name = Path(uploaded.name).name
-                        with tempfile.TemporaryDirectory(prefix="audiocheq_upload_") as td:
-                            path = save_upload(uploaded, td, MAX_BYTES)
-                            # Close our local upload handle before decoding begins.
-                            release_upload(uploaded)
-                            rows, meta = analyze_path(path, name, charts=True)
-                        store_report(rows, meta, name, "Upload")
-                        del rows, meta
-            except AnalysisBusy as exc:
-                completed = False
-                st.session_state.report_error = str(exc)
-            except ValueError as exc:
-                st.session_state.report_error = str(exc)
-            except MemoryError:
-                LOGGER.exception("Upload analysis ran out of memory")
-                st.session_state.report_error = "Analysis ran out of server memory. Please try again with a shorter recording."
-            except Exception as exc:
-                LOGGER.exception("Upload analysis failed")
-                st.session_state.report_error = (
-                    f"Analysis could not finish. Diagnostic: {type(exc).__name__}. "
-                    "Please send the traceback from Manage app > Logs.")
-            # Optional graph errors are handled within the engine. Never re-run
-            # the entire analysis while an exception traceback may retain arrays.
-            if completed:
-                release_upload(uploaded)
-                uploaded = None
-                st.session_state.pop("received_token", None)
-                gc.collect()
-                log_memory("upload handle released; resetting picker")
-                st.session_state.upload_nonce += 1
-                st.rerun()
-    else:
-        st.caption("Alternative for Android / mobile browsers. It uses a separate file picker and session transfer (12 MB maximum).")
-        mobile_status = st.session_state.get("mobile_upload_status")
-        if mobile_status:
-            st.info(mobile_status)
-        payload = None
-        try:
-            payload = mobile_picker(key=f"mobile_audio_{st.session_state.mobile_upload_nonce}")
-        except Exception:
-            LOGGER.exception("Mobile compatibility picker could not initialize")
-            st.warning("Mobile compatibility picker unavailable. Use the standard uploader or check that mobile_uploader/index.html is deployed.")
-        if st.button("Reset mobile upload / clear results", key="reset_mobile_upload"):
-            st.session_state.report = None
-            st.session_state.report_error = None
-            st.session_state.pop("mobile_upload_status", None)
-            st.session_state.mobile_upload_nonce += 1
-            payload = None
-            gc.collect()
-            st.rerun()
-        if payload is not None:
-            # The component value is transient. Rotate its widget key after
-            # every attempted transfer, including rejection or server busy.
-            st.session_state.report_error = None
-            st.session_state.pop("mobile_upload_status", None)
-            try:
-                with analysis_slot():
-                    st.session_state.report = None
-                    with tempfile.TemporaryDirectory(prefix="audiocheq_mobile_") as td:
-                        path, name = write_mobile_upload(payload, td, MAX_BYTES)
-                        LOGGER.warning("Mobile transfer received and validated (%s, %s bytes)", path.suffix, path.stat().st_size)
-                        payload = None
-                        st.info("Mobile transfer received by the server. Audio analysis has started.")
-                        with st.spinner("Analyzing recording..."):
-                            rows, meta = analyze_path(path, name, charts=True)
-                        store_report(rows, meta, name, "Mobile compatibility upload")
-                        del rows, meta
-                    st.session_state.mobile_upload_status = "Mobile upload and analysis completed. Results are below."
-            except AnalysisBusy as exc:
-                st.session_state.report_error = str(exc) + " Select the mobile file again when ready."
-            except ValueError as exc:
-                LOGGER.warning("Mobile transfer or audio validation rejected: %s", type(exc).__name__)
-                st.session_state.report_error = str(exc)
-            except MemoryError:
-                LOGGER.exception("Mobile analysis ran out of memory")
-                st.session_state.report_error = "Server memory limit reached. Try a smaller recording."
-            except Exception as exc:
-                LOGGER.exception("Mobile compatibility analysis failed")
-                st.session_state.report_error = f"Mobile analysis could not finish ({type(exc).__name__}). See Manage app > Logs."
-            payload = None
-            st.session_state.mobile_upload_nonce += 1
-            st.session_state.upload_nonce += 1
-            st.session_state.pop("received_token", None)
-            gc.collect()
-            log_memory("mobile transfer cleared; resetting picker")
-            st.rerun()
-with archive_tab:
-    with st.form("archive_form", enter_to_submit=False):
-        archive_link = st.text_input("Direct audio file URL", placeholder="https://archive.org/download/record-id/track.mp3")
-        archive_allowed = st.checkbox("I may download and analyze this recording")
-        archive_submit = st.form_submit_button("Analyze archive audio", width="stretch")
-    if archive_submit:
+    st.caption("Select an audio recording from your device (maximum 12 MB and five minutes).")
+    mobile_status = st.session_state.get("mobile_upload_status")
+    if mobile_status:
+        st.info(mobile_status)
+    payload = None
+    try:
+        payload = mobile_picker(key=f"mobile_audio_{st.session_state.mobile_upload_nonce}")
+    except Exception:
+        LOGGER.exception("Mobile compatibility picker could not initialize")
+        st.warning("Upload interface unavailable. Verify that mobile_uploader/index.html has been deployed.")
+    if st.button("Reset upload / clear results", key="reset_mobile_upload"):
+        st.session_state.report = None
         st.session_state.report_error = None
-        if not archive_link.strip():
-            st.session_state.report_error = "Paste a direct Internet Archive audio-file link."
-        elif not archive_allowed:
-            st.session_state.report_error = "Confirm you have permission to analyze the audio."
-        else:
-            st.session_state.report = None
-            try:
-                with analysis_slot():
-                    with st.spinner("Fetching archive audio..."):
-                        with tempfile.TemporaryDirectory(prefix="audiocheck_archive_") as td:
-                            path, title = fetch_archive_audio(archive_link, Path(td))
-                            rows, meta = analyze_path(path, title, charts=True)
-                    store_report(rows, meta, title, "Archive")
+        st.session_state.pop("mobile_upload_status", None)
+        st.session_state.mobile_upload_nonce += 1
+        payload = None
+        gc.collect()
+        st.rerun()
+    if payload is not None:
+        # The component value is transient. Rotate its widget key after
+        # every attempted transfer, including rejection or server busy.
+        st.session_state.report_error = None
+        st.session_state.pop("mobile_upload_status", None)
+        try:
+            with analysis_slot():
+                st.session_state.report = None
+                with tempfile.TemporaryDirectory(prefix="audiocheq_mobile_") as td:
+                    path, name = write_mobile_upload(payload, td, MAX_BYTES)
+                    LOGGER.warning("Mobile transfer received and validated (%s, %s bytes)", path.suffix, path.stat().st_size)
+                    payload = None
+                    st.info("File received by the server. Audio analysis has started.")
+                    with st.spinner("Analyzing recording..."):
+                        rows, meta = analyze_path(path, name, charts=True)
+                    store_report(rows, meta, name, "Mobile compatibility upload")
                     del rows, meta
-            except AnalysisBusy as exc:
-                st.session_state.report_error = str(exc)
-            except ValueError as exc:
-                st.session_state.report_error = str(exc)
-            except Exception as exc:
-                LOGGER.exception("Archive analysis failed")
-                st.session_state.report_error = (
-                    f"Archive analysis failed ({type(exc).__name__}). "
-                    "Try the direct MP3 upload or check Manage app > Logs."
-                )
+                st.session_state.mobile_upload_status = "Analysis completed. Results are below."
+        except AnalysisBusy as exc:
+            st.session_state.report_error = str(exc) + " Select the mobile file again when ready."
+        except ValueError as exc:
+            LOGGER.warning("Mobile transfer or audio validation rejected: %s", type(exc).__name__)
+            st.session_state.report_error = str(exc)
+        except MemoryError:
+            LOGGER.exception("Mobile analysis ran out of memory")
+            st.session_state.report_error = "Server memory limit reached. Try a smaller recording."
+        except Exception as exc:
+            LOGGER.exception("Mobile compatibility analysis failed")
+            st.session_state.report_error = f"Analysis could not finish ({type(exc).__name__}). See Manage app > Logs."
+        payload = None
+        st.session_state.mobile_upload_nonce += 1
+        st.session_state.upload_nonce += 1
+        st.session_state.pop("received_token", None)
+        gc.collect()
+        log_memory("mobile transfer cleared; resetting picker")
+        st.rerun()
 
 if st.session_state.report_error:
     st.error(st.session_state.report_error)
@@ -1146,16 +1069,16 @@ if report:
                 st.write(str(issue))
     name = html.escape(str(report.get("name", "Recording")))
     duration = float(meta.get("duration", 0))
-    st.markdown('<div class="ac-heading">What we found</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ac-heading">Analysis results</div>', unsafe_allow_html=True)
     st.markdown(f'<div class="ac-meta">{name} &middot; {duration:.0f} sec</div>', unsafe_allow_html=True)
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.4 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.5 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     st.markdown('<div class="ac-grid">' + "".join(
-        card(LABELS[key][0], item, key, evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get('Wow and flutter',[]) if key=='Analog wear / transport' else plots.get(key,[])))
+        card(LABELS[key][0], item, key, evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else (plots.get(key,[])+plots.get('Wow and flutter',[])) if key=='Likely audio source' else plots.get(key,[])))
         for key, item in results) + '</div>', unsafe_allow_html=True)
     with st.expander("File details & all embedded tags"):
         info = meta.get("file_history", {}).get("facts", {})
@@ -1190,5 +1113,5 @@ if report:
                          hide_index=True, width="stretch")
         else:
             st.caption('No on-air RadioText, station name or RT+ artist/title was decoded.')
-    st.markdown('<div class="ac-foot">Fun clues, not proof. Noise can come from a later recording or copy.</div>',
+    st.markdown('<div class="ac-foot">Source assessments are estimates based on measured audio properties. Recording and transmission stages may overlap.</div>',
                 unsafe_allow_html=True)

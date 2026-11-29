@@ -51,7 +51,7 @@ def rotation_html(item):
     return output
 
 
-def analog_html(item):
+def analog_html(item,include_scores=True):
     d=item.get('analog_measurements') or {}; out=''
     if not d:return ''
     components=item.get('component_results') or {}
@@ -71,4 +71,24 @@ def analog_html(item):
     out+=heading('7. Low-frequency rumble',f'{sum(bool(v.get("candidate")) for v in ru)} excerpt(s) with persistent low-frequency candidates. The measured 10–35 Hz level is compared with 80–300 Hz bass. Mechanical turntable noise and warps can cause rumble; music, handling, mains-related equipment, tape machinery and filters make it weak evidence.',table(('Excerpt start','2 s frames','10–35 Hz (dBFS)','Relative to bass (dB)','Elevated frames','Persistent candidate'),[(timestamp(v.get('start')),v.get('tested'),f(v.get('low_dbfs'),1),f(v.get('relative_db'),1),v.get('persistent'),'Yes' if v.get('candidate') else 'No') for v in ru]))
     e=d.get('echo') or {}; events=e.get('events',[])
     out+=heading('8. Print-through and possible reversed-copy similarity',f'{e.get("tested_templates",0)} suitable loud templates compared with substantially quieter passages within 0.8–7 seconds; {len(events)} similarity candidate(s). A faint forward copy before/after a loud passage can resemble tape print-through. A reversed copy can be consistent with bleed, but intentional echoes, repeated music and production effects can mimic either. Unknown audio from the opposite cassette side cannot be verified without a matching reference. Not used as decisive origin evidence.',table(('Quiet passage','Loud passage','Offset (s)','Relative level (dB)','Similarity (0–1)','Direction'),[(timestamp(v.get('quiet_time')),timestamp(v.get('loud_time')),f(v.get('offset_s'),3),f(v.get('level_db'),1),f(v.get('correlation'),3),'Reversed' if v.get('reversed') else 'Forward') for v in events]))
-    return out+score_table(item.get('score_contributions') or {},('Vinyl / Record','Cassette / Tape'))
+    return out+(score_table(item.get('score_contributions') or {},('Vinyl / Record','Cassette / Tape')) if include_scores else '')
+
+
+def stage_html(item):
+    stages=item.get('supported_stages') or []
+    if not stages:return ''
+    sections=[]
+    for stage in stages:
+        label=esc(stage.get('stage')); source=esc(stage.get('source'))
+        confidence=esc(stage.get('confidence')); points=esc(f(stage.get('score'),2))
+        reasons='; '.join(stage.get('evidence') or [])
+        sections.append('<div class="ac-origin-stage"><div class="ac-stage-label">'+label+'</div><div class="ac-stage-title">'+source+' <strong>'+confidence+'%</strong></div><div class="ac-stage-reason">'+points+' weighted points. '+esc(reasons)+'</div></div>')
+    return heading('Supported recording stages','Each stage has its own heuristic confidence, not a probability. Percentages need not add to 100%. Multiple stages may be present; their sequence cannot be inferred from these measurements.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
+
+
+def bandwidth_html(item):
+    m=item.get('metrics') or {}; rows=[]
+    for i,v in enumerate(m.get('excerpt_measurements') or [],1):
+        rows.append((str(i)+' / '+timestamp(v.get('start_seconds')),f(v.get('range_khz'),2),f(v.get('raw_reach_khz'),2),f(v.get('fm_edge_khz'),2),f(v.get('fm_edge_drop_db'),1),f(v.get('am_edge_khz'),2),f(v.get('am_edge_drop_db'),1),f(v.get('upper_band_db_relative'),1),'Yes' if v.get('broad_high_content') else 'No'))
+    if not rows:return ''
+    return heading('Measured frequency response and broadcast assessment','The estimated edge is the first sustained steep filter decline, not necessarily the highest detectable noise. Broadband energy at 18–20 kHz is measured relative to mid-band energy; sustained high-band content weighs against conventional FM. AM typically has narrower receiver bandwidth and is mono, although filters and compression can mimic it. Narrow pilot tones are excluded from the broadband measurement.',table(('Excerpt','Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band'),rows))
