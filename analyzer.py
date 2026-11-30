@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.8.0"
+ANALYZER_VERSION = "2.8.1"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1731,7 +1731,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Retain the exact measured inputs for each concise origin section.
     source["test_findings"] = {key: item for key,item in rows if key in (
         "FM stereo pilot", "Radio / TV signals", "NDR-style 10 kHz dip",
-        "RDS / RadioText", "Stereo phase / delay", "Stereo format", "Likely power system")}
+        "RDS / RadioText", "Stereo phase / delay", "Stereo format")}
     if charts:
         def build_charts():
             from spectrograms import make_evidence_charts

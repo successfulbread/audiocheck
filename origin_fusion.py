@@ -66,8 +66,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     stereo = stereo or {}
     phase = phase or {}
     wow = wow or {}
-    power = power or {}
-    speed = speed or {}
+    # Power-system and absolute-speed readings do not identify a medium.
+    # Keep the keyword arguments for compatibility with existing callers.
     rds = rds or {}
     hiss = hiss or {}
 
@@ -145,7 +145,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # is not azimuth; the dedicated detector requires coherent delay in two bands.
     analog = analog or {}
     al=analog.get('alignment') or {}; tr=analog.get('treble') or {}
-    ru=analog.get('rumble') or {}; echo=analog.get('echo') or {}
+    ru=analog.get('rumble') or {}
     variable=int(al.get('variable_sections',0)); fixed=int(al.get('fixed_sections',0))
     alignment_supported=bool(variable or fixed)
     if alignment_supported:
@@ -175,9 +175,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     noisy=[r for r in (analog.get('hiss') or {}).get('sections',[]) if r.get('possible') and (r.get('spread_db') or 0)>=5]
     if noisy and (alignment_supported or len(treble_events)>=2):
         add('Cassette / Tape',.7,f'Noise-floor variation in {len(noisy)} excerpt(s) accompanies more persuasive tape-like clues; noise reduction or copying can alter hiss.', test='hiss')
-    echoes=echo.get('events') or []
-    if echoes:
-        context.append(f'{len(echoes)} faint forward/reversed same-recording similarity candidate(s) were found. Echo, sampling or processing can mimic tape print-through; these are not counted as independent medium evidence.')
     # The user's preference: credible head-alignment evidence outranks isolated
     # disc-like noise. Strong independent disc signatures can still win, e.g.
     # a disc subsequently recorded onto tape. Keep the adjustment transparent.
@@ -271,11 +268,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('TV / Video signal',weight,
             'A persistent narrow TV scan-frequency signal (PAL/SECAM near 15,625 Hz or NTSC near 15,734.26 Hz) strongly supports a TV-related stage when reliable; nearby-screen interference during copying remains possible.',
             'specific' if tv_strong else 'support', test='tv')
-    if power.get('certainty') in USABLE:
-        context.append('50/60 Hz electrical hum points to equipment or the copying chain, not a particular music format.')
-    if speed.get('certainty') in CONFIRMED:
-        context.append('A reference-frequency offset can suggest changed speed but cannot identify the playback medium.')
-
     # AM: classify the audible receiver response, not the RF carrier. Mono
     # and a repeated low-pass edge are independent support. A sample-rate
     # ceiling, low bitrate, or voice-band filter can imitate the response.

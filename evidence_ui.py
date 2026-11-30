@@ -42,7 +42,7 @@ def rotation_html(item, compact=False):
     trials=item.get('speed_trials') or []
     output=heading('Actual click positions and rotation patterns','Recurring click intervals support vinyl when they fit one or more positions per revolution, allowing missing turns and ±12% speed shifts.' if compact else 'All eligible clicks in each continuous sampled excerpt are compared in pairs against 33⅓, 45 and 78 RPM. The search allows speed shifts up to ±12%, using click timing alone, not pitch or technical reference estimates. The fitted RPM is measured from the intervals; the nominal RPM is an interpretation. The difference and conditional rate correction refer only to that nominal disc speed, not the independent playback-speed assessment. Clicks separated by whole numbers of turns can share a phase group. Several defects can recur at different points around the same disc, start later, or skip turns. Separate excerpts are tested independently because gaps or edits can shift phase. Timing alone cannot distinguish a scratch from a repeated musical transient.')
     if item.get('display_only_guess'):
-        output+=heading('Tentative RPM best guess',item.get('detail','These fits were not used to score the recording origin.'))
+        output+=heading('Tentative RPM best guess','These fits were not used to score the recording origin.' if compact else item.get('detail','These fits were not used to score the recording origin.'))
     if matches:
         rows=[]; groups=[]; links=[]
         for v in matches:
@@ -57,7 +57,11 @@ def rotation_html(item, compact=False):
                     n=revs[j+1]-revs[j] if len(revs)==len(ts) else None
                     residual=(right-left-n*period)*1000 if n is not None and period else None
                     links.append((timestamp(v.get('start_seconds')),i,timestamp(left),timestamp(right),f(right-left,4),n if n is not None else 'Unavailable',max(0,n-1) if n is not None else 'Unavailable',f(residual,2)))
-        output+=table(('Excerpt start','Channel','Nominal RPM','Fitted RPM','Speed deviation (%)','Rate correction (%)','Period (s)','RMS error (ms)','Fit','Groups','Matched clicks','Linked pairs','Matched click locations'),rows)
+        columns=('Excerpt start','Channel','Nominal RPM','Fitted RPM','Speed deviation (%)','Rate correction (%)','Period (s)','RMS error (ms)','Fit','Groups','Matched clicks','Linked pairs','Matched click locations')
+        if compact:
+            columns=columns[:5]+columns[6:]
+            rows=[row[:5]+row[6:] for row in rows]
+        output+=table(columns,rows)
         if groups:
             output+=heading('Recurring positions within a revolution','Phase is relative to each excerpt; counts and missing turns refer to the observed span.' if compact else 'Phase in degrees is relative to the beginning of each excerpt, not a physical mark on the record. The click count and skipped turns refer only to each group’s observed span. A defect can begin or disappear partway through the excerpt.',table(('Excerpt','Group','Phase (°)','Clicks','Missing turns','Coverage (%)','RMS error (ms)','All linked pairs','Actual timestamps'),groups))
         if links:
@@ -91,9 +95,15 @@ def analog_html(item,include_scores=True, origin=None):
     out+=section('alignment','6. Tape-head alignment / azimuth candidates',f'{len(aframes)} shared-signal frames accepted out of {al.get("tested_frames",0)} tested. {al.get("variable_sections",0)} varying-delay excerpt(s), {al.get("fixed_sections",0)} fixed-delay excerpt(s). The test compares two frequency bands (350–1,800 Hz and 2.2–6 kHz); a consistent timing shift that restores high-band correlation is compatible with head alignment. Changing delay is more discriminating. A physical tape head cannot be inspected from sound alone; microphones, mixing and stereo processing can create delay. No accepted frames means no reliable measurement.',table(('Excerpt start','Frames tested','Accepted','Median L/R delay (ms)','10th–90th percentile span (ms)','Shifted frames','Pattern'),[(timestamp(v.get('start')),v.get('tested'),v.get('accepted'),f(v.get('median_ms'),4),f(v.get('span_ms'),4),v.get('shifted') if v.get('shifted') is not None else 'Unavailable','Varying' if v.get('variable') else 'Fixed' if v.get('fixed') else 'Not confirmed') for v in al.get('sections',[])])+table(('Frame midpoint','L/R delay (ms)','Mid correlation after alignment','High correlation after alignment','High correlation before alignment'),[(timestamp(v.get('time')),f(v.get('delay_ms'),4),f(v.get('mid_corr'),3),f(v.get('high_corr'),3),f(v.get('high_zero_corr'),3)) for v in aframes]),f"{len(aframes)} accepted of {al.get('tested_frames',0)} frames; {al.get('variable_sections',0)} varying, {al.get('fixed_sections',0)} fixed-delay excerpts")
     ru=(d.get('rumble') or {}).get('sections',[])
     out+=section('rumble','7. Low-frequency rumble',f'{sum(bool(v.get("candidate")) for v in ru)} excerpt(s) with persistent low-frequency candidates. The measured 10–35 Hz level is compared with 80–300 Hz bass. Mechanical turntable noise and warps can cause rumble; music, handling, mains-related equipment, tape machinery and filters make it weak evidence.',table(('Excerpt start','2 s frames','10–35 Hz (dBFS)','Relative to bass (dB)','Elevated frames','Persistent candidate'),[(timestamp(v.get('start')),v.get('tested'),f(v.get('low_dbfs'),1),f(v.get('relative_db'),1),v.get('persistent'),'Yes' if v.get('candidate') else 'No') for v in ru]),f"{sum(bool(v.get('candidate')) for v in ru)} excerpts with persistent rumble candidates")
-    e=d.get('echo') or {}; events=e.get('events',[])
-    out+=section('echo','8. Print-through and possible reversed-copy similarity',f'{e.get("tested_templates",0)} suitable loud templates compared with substantially quieter passages within 0.8–7 seconds; {len(events)} similarity candidate(s). A faint forward copy before/after a loud passage can resemble tape print-through. A reversed copy can be consistent with bleed, but intentional echoes, repeated music and production effects can mimic either. Unknown audio from the opposite cassette side cannot be verified without a matching reference. Not used as decisive origin evidence.',table(('Quiet passage','Loud passage','Offset (s)','Relative level (dB)','Similarity (0–1)','Direction'),[(timestamp(v.get('quiet_time')),timestamp(v.get('loud_time')),f(v.get('offset_s'),3),f(v.get('level_db'),1),f(v.get('correlation'),3),'Reversed' if v.get('reversed') else 'Forward') for v in events]),f"{len(events)} similarity candidates from {e.get('tested_templates',0)} templates; not scored")
+    if origin is None:out+=echo_diagnostics_html(item)
     return out+(score_table(item.get('score_contributions') or {},('Vinyl / Record','Cassette / Tape')) if include_scores else '')
+
+
+def echo_diagnostics_html(item):
+    e=(item.get('analog_measurements') or {}).get('echo') or {}
+    if not e:return ''
+    events=e.get('events',[])
+    return heading('Experimental echo / reverse-copy screening',f'{e.get("tested_templates",0)} suitable loud templates compared with substantially quieter passages within 0.8–7 seconds; {len(events)} similarity candidate(s). A faint forward copy before/after a loud passage can resemble tape print-through. A reversed copy can be consistent with bleed, but intentional echoes, repeated music and production effects can mimic either. Unknown audio from the opposite cassette side cannot be verified without a matching reference. Not used in origin scoring.',table(('Quiet passage','Loud passage','Offset (s)','Relative level (dB)','Similarity (0–1)','Direction'),[(timestamp(v.get('quiet_time')),timestamp(v.get('loud_time')),f(v.get('offset_s'),3),f(v.get('level_db'),1),f(v.get('correlation'),3),'Reversed' if v.get('reversed') else 'Forward') for v in events]))
 
 
 def stage_html(item):
@@ -129,7 +139,7 @@ TESTS={
  'pilot':('FM stereo pilot','A persistent 19 kHz pilot is strong FM evidence (up to 18 points), provided the FM bandwidth test passes; its absence does not rule out FM.'),
  'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone strongly supports TV-related equipment (up to 16 points), but can be nearby-screen interference.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch can support broadcast filtering (up to 3.2 FM points if bandwidth qualifies), not a particular station.'),
- 'rds':('RDS / station text','Decoded radio multiplex groups strongly support FM (20 points if bandwidth qualifies); editable tags alone score zero.'),
+ 'rds':('Decoded RDS signal','Validated radio multiplex groups strongly support FM (20 points if bandwidth qualifies); ordinary audio without the multiplex cannot be tested.'),
  'rotation':('Record rotation','Recurring clicks at consistent positions support vinyl (up to 6.5 points); missing turns and off-speed patterns are allowed. Musical rhythm or a display-only tentative RPM guess does not establish a record.'),
  'crackle':('Surface crackle','Irregular clicks in quiet passages favour vinyl (up to 7.2 points); percussion and clipping can imitate them.'),
  'hiss':('Hiss and noise-floor variation','Persistent 4.8–7.4 kHz broadband hiss favours tape (up to 4.8 points, plus 0.7 for corroborated variation); vinyl can also hiss. dBFS means decibels below digital full scale; IQR measures the middle 50% spread.'),
@@ -138,9 +148,7 @@ TESTS={
  'treble':('Treble dropouts','Brief high-band loss while 250–2,200 Hz sound remains steady favours tape contact problems (up to 5.8 points); music changes can imitate them.'),
  'alignment':('Tape-head alignment','Coherent L/R delay across 350–1,800 Hz and 2.2–6 kHz favours tape (up to 8.5 points for variable delay); mixing and stereo processing can imitate it.'),
  'rumble':('Rumble','Persistent 10–35 Hz energy relative to bass weakly favours vinyl (up to 1.2 points); other machinery or handling may cause it.'),
- 'echo':('Print-through / reversed copies','Faint copies of louder audio may resemble tape print-through or bleed; musical echoes and processing are too ambiguous to award points.'),
  'phase':('Stereo phase and channel format','Timing or polarity differences provide weak tape support (0.4 points). Mono is assessed with bandwidth for AM, not scored twice.'),
- 'power':('Electrical hum','50/60 Hz harmonics identify electrical equipment or a copying stage, not a medium; no origin points.'),
  'conflict':('Head alignment conflict adjustment','Credible tape-head alignment outweighs uncorroborated record-like noise; strong independent disc evidence can preserve both origins.'),
  'fallback':('Digital fallback','Digital is a weak fallback (0.7–1.5 points) only when distinctive analog/broadcast evidence is absent, not proof of a digital master.'),
 }
@@ -156,7 +164,7 @@ def origin_section(item,test,title,data,conclusion):
     if supported: conclusion=str(conclusion or 'Measured candidate')+'. Supports '+', '.join(supported)
     elif test in ('pilot','notch','rds') and not (item.get('metrics') or {}).get('fm_cutoff_qualifies'):
         conclusion=str(conclusion or 'Not established')+'. No FM points because the bandwidth requirement was not met'
-    elif test not in ('echo','power'):
+    else:
         conclusion=str(conclusion or 'Not measurable')+'. No qualifying support from this test'
     return ('<div class="ac-data-section"><div class="ac-measure-head">'+esc(title)+'</div><p>'+esc(TESTS[test][1])+' <strong>Applied weight: '+esc(applied)+'.</strong></p>'+data+'<p><strong>Conclusion:</strong> '+esc(conclusion or 'Not measurable')+'.</p></div>')
 
@@ -172,14 +180,22 @@ def origin_details(item):
     findings=item.get('test_findings') or {}
     for test,key in [('pilot','FM stereo pilot'),('tv','Radio / TV signals'),('notch','NDR-style 10 kHz dip'),('rds','RDS / RadioText')]:
         measured=findings.get(key) or {}
-        out+=origin_section(item,test,TESTS[test][0],finding_data(measured),str(measured.get('result') or 'No detailed measurement saved')+' ('+str(measured.get('certainty') or 'unavailable')+')')
+        if test=='rds':
+            # Metadata tags and decoded programme text are available in the RDS card.
+            # Only the actual multiplex measurements discriminate an FM stage.
+            metrics={k:v for k,v in (measured.get('metrics') or {}).items() if k!='tagged_rds_fields'}
+            groups=metrics.get('rds_groups',0)
+            result=(f'{groups} validated RDS groups decoded' if groups and measured.get('decoded') else
+                    'Multiplex not measurable' if measured.get('certainty')=='Not measurable' or measured.get('result')=='RDS tags only' else
+                    'No validated RDS groups decoded')
+            out+=origin_section(item,test,TESTS[test][0],finding_data({'metrics':metrics}),result)
+        else:
+            out+=origin_section(item,test,TESTS[test][0],finding_data(measured),str(measured.get('result') or 'No detailed measurement saved')+' ('+str(measured.get('certainty') or 'unavailable')+')')
     if item.get('analog_wear'):out+=analog_html(item['analog_wear'],include_scores=False,origin=item)
     rot=item.get('rotation_evidence') or {}
     if rot:out+=origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rot.get('result') or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else ''))
     phase=findings.get('Stereo phase / delay') or {}; stereo=findings.get('Stereo format') or item.get('channel_format') or {}
     out+=origin_section(item,'phase',TESTS['phase'][0],finding_data(stereo)+finding_data(phase),str(stereo.get('result') or 'Unavailable')+'; '+str(phase.get('result') or 'no phase reading'))
-    power=findings.get('Likely power system') or {}
-    out+=origin_section(item,'power',TESTS['power'][0],finding_data(power),power.get('result') or 'Unavailable')
     return out
 
 def origin_totals(item):
@@ -188,6 +204,7 @@ def origin_totals(item):
     rows=[]
     for test,(label,_) in TESTS.items():
         pts=test_points(item,test)
+        if test in ('conflict','fallback') and not any(pts.values()):continue
         rows.append((label,*[f'{pts.get(name,0):+.2f}' if pts.get(name,0) else '0' for name in SOURCES]))
     rows.append(('TOTAL',*[f'{totals.get(name,0):.2f}' for name in SOURCES]))
     rank=sorted(totals,key=lambda name:-totals[name]); winning=rank[0] if rank else 'Unresolved'
