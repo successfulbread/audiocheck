@@ -29,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "2.9.8"
+ANALYZER_VERSION = "3.0.0"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1004,7 +1004,7 @@ def _consolidate_hiss(windows):
 def _noise_alignment(envelopes, k, rate):
     """Locate real high-band noise bursts near a fitted recurrence period.
 
-    Display-only: the autocorrelation detector still decides the RPM. Peaks
+    Legacy v2.9.8 regression helper; not called by the v2.9.9 analyzer. Peaks
     are independently measured, never placed at predicted positions. A missing
     or dissimilar burst is left blank. Times here are relative to the excerpt.
     """
@@ -1047,7 +1047,106 @@ def _noise_alignment(envelopes, k, rate):
             'tolerance_s':round(tol/rate,5)}
 
 
-def _rotational_noise_window(audio, original_rate):
+def _noise_event_patterns(envelopes, rate):
+    """Screen observed bursts and compare their shapes BEFORE proposing a period.
+
+    Bounded, continuous 25–100 RPM search. Pair comparisons do not use the
+    autocorrelation result. A fitted chain requires consecutive similar events,
+    not just a peak close to each prediction. This is a heuristic, not an
+    independent recording or a calibrated statistical test.
+    """
+    bands=np.asarray([v/max(float(np.std(v)),1e-9) for v in envelopes[1:]])
+    bands=ndimage.gaussian_filter1d(bands,1.5,axis=1)
+    z=bands.mean(axis=0); half=max(3,round(rate*.045))
+    peaks=signal.find_peaks(z,distance=max(2,round(rate*.060)),prominence=.65,height=.65)[0]
+    peaks=peaks[(peaks>=half)&(peaks<len(z)-half)]
+    # Bound dense noise and record the screening limit explicitly.
+    count=len(peaks)
+    if count>240:peaks=np.sort(peaks[np.argsort(z[peaks])[-240:]])
+    result={'candidate_count':int(count),'screened_count':len(peaks),'event_times_s':[round(float(q/rate),5) for q in peaks],'patterns':[]}
+    if len(peaks)<5:return result
+    shapes=bands[:,peaks[:,None]+np.arange(-half,half+1)]
+    shapes=shapes-shapes.mean(axis=2,keepdims=True)
+    shapes=shapes/np.maximum(np.linalg.norm(shapes,axis=2,keepdims=True),1e-9)
+    sim=np.minimum(*(s@s.T for s in shapes))
+    # Compare the independently measured two-band shapes and relative levels.
+    levels=bands[:,peaks]; comparable=np.abs((levels[0]-levels[1])[:,None]-(levels[0]-levels[1])[None,:])<=1.6
+    sim=np.where(comparable,sim,-1.)
+    dt=(peaks[None,:]-peaks[:,None])/rate
+    valid=(sim>=.72)&(dt>=.6)&(dt<=2.4)
+    gaps=dt[valid]; weights=sim[valid]
+    if len(gaps)<4:return result
+    # Histogram only pairs that already passed shape similarity. No AC or
+    # nominal record speed enters this proposal step.
+    step=.01; bins=np.arange(.595,2.416,step)
+    votes=np.histogram(gaps,bins=bins,weights=weights)[0]
+    smooth=np.convolve(votes,[.5,1,.5],mode='same')
+    indices=signal.find_peaks(np.r_[0,smooth,0])[0]-1
+    indices=indices[np.argsort(smooth[indices])[::-1]][:18]
+    found=[]
+    for ix in indices:
+        center=(bins[ix]+bins[ix+1])/2
+        near=np.abs(gaps-center)<=.014
+        if near.sum()<4:continue
+        p=float(np.median(gaps[near])); tol=max(2/rate,min(.020,p*.018))
+        # Build directed links between similar events one or two turns apart.
+        # Dynamic programming chooses the strongest chain without creating events.
+        turns=np.rint(dt/p).astype(int)
+        links=(sim>=.72)&(turns>=1)&(turns<=2)&(abs(dt-turns*p)<=tol)
+        length=np.ones(len(peaks),int); quality=np.zeros(len(peaks)); prev=np.full(len(peaks),-1,int)
+        for j in range(len(peaks)):
+            ii=np.flatnonzero(links[:j,j])
+            if len(ii):
+                scores=length[ii]+quality[ii]*.025-(turns[ii,j]-1)*.2
+                i=ii[np.argmax(scores)]; length[j]=length[i]+1; quality[j]=quality[i]+sim[i,j]-.25*(turns[i,j]-1);prev[j]=i
+        end=int(np.argmax(length+quality*.025)); chain=[]
+        while end>=0:chain.append(end);end=int(prev[end])
+        chain=chain[::-1]
+        if len(chain)<5:continue
+        times=peaks[chain]/rate; rev=np.r_[0,np.cumsum(np.rint(np.diff(times)/p).astype(int))]
+        if np.sum(np.diff(rev)==1)<4 or len(chain)/(rev[-1]+1)<.65:continue
+        period,intercept=np.polyfit(rev,times,1)
+        if not .6<=period<=2.4:continue
+        residual=times-(intercept+period*rev); fit=float(np.sqrt(np.mean(residual**2)))
+        if fit>tol*.65 or np.max(abs(residual))>tol*1.3:continue
+        similarities=[float(sim[i,j]) for i,j in zip(chain,chain[1:])]
+        # Compare every event to the first as well; a chain cannot drift from
+        # one unrelated shape to another solely through adjacent matches.
+        anchor_sim=sim[chain[0],chain[1:]]
+        if np.median(anchor_sim)<.65:continue
+        # Reject a matching lower-frequency musical rhythm. This check uses
+        # the period fitted from events, not a high-band autocorrelation guess.
+        low=envelopes[0]; lag=round(period*rate)
+        music=float(np.dot(low[:-lag],low[lag:])/max(np.dot(low,low),1e-9))
+        # Periodic musical tones may have high normalized correlation even
+        # when their envelope hardly varies; compare modulation depth too.
+        if music>.22 and float(np.std(low))>.25:continue
+        score=float(len(chain)*float(np.mean(similarities))*len(chain)/(rev[-1]+1)/(1+fit/.012))
+        found.append({'rpm':round(float(60/period),3),'period_s':round(float(period),5),'score':round(score,4),
+                      'fit_error_ms':round(fit*1000,2),'event_count':len(chain),'coverage':round(float(len(chain)/(rev[-1]+1)),3),'music_correlation':round(music,3),
+                      'noise_alignment':{'event_times_s':[round(float(t),5) for t in times],'revolutions':rev.tolist(),
+                       'shape_similarity':[1.]+[round(s,3) for s in similarities],'tolerance_s':round(tol,5)}})
+    for v in sorted(found,key=lambda v:v['score'],reverse=True):
+        if not any(abs(v['rpm']/w['rpm']-1)<.018 for w in result['patterns']):result['patterns'].append(v)
+    return result
+
+
+def _consolidate_noise_events(windows):
+    rows=[w.get('noise_events',{}).get('patterns',[]) for w in windows]
+    clusters=[]
+    for seed in [v for row in rows for v in row]:
+        matched=[]
+        for i,row in enumerate(rows):
+            near=[v for v in row if abs(v['rpm']/seed['rpm']-1)<=.018]
+            if near:matched.append({**max(near,key=lambda v:v['score']),'excerpt':i+1})
+        if len(matched)<2 or len(matched)<math.ceil(len(rows)/2):continue
+        score=sum(v['score'] for v in matched);rpm=float(np.median([v['rpm'] for v in matched]))
+        clusters.append((score,rpm,matched))
+    if not clusters:return {}
+    score,rpm,matched=max(clusters,key=lambda v:v[0]); rivals=[v for v in clusters if abs(v[1]/rpm-1)>.025 and v[0]>=score*.8]
+    return {'certainty':'Tentative' if rivals else 'Possible','ambiguous':bool(rivals),'measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(matched),'tested_sections':len(rows),'excerpts':matched}
+
+def _rotational_noise_window(audio, original_rate, diagnostics=None):
     """Find recurring broadband noise texture, independent of discrete clicks.
 
     Compare high-band envelope autocorrelation with music-band modulation;
@@ -1066,11 +1165,15 @@ def _rotational_noise_window(audio, original_rate):
         z=y[:len(y)//hop*hop].reshape(-1,hop)
         power=np.mean(z*z,axis=1)
         # Reject nearly empty/encoder-suppressed bands rather than measuring numerical residue.
-        if np.mean(power)<1e-12 or (curves and np.mean(power)<base_power*1e-6):return []
-        if not curves:base_power=np.mean(power)
+        if np.mean(power)<1e-12 or (envelopes and np.mean(power)<base_power*1e-6):return []
+        if not envelopes:base_power=np.mean(power)
         e=np.log(power+1e-15);e-=ndimage.median_filter(e,size=41)
         e=np.clip(e,*np.percentile(e,[2,98]));e-=e.mean()
         envelopes.append(e)
+    # Event screening and all pair comparisons finish before computing AC.
+    events=_noise_event_patterns(envelopes,rate)
+    if diagnostics is not None:diagnostics.update(events)
+    for e in envelopes:
         c=signal.correlate(e,e,method='fft')[len(e)-1:]
         if c[0]<1e-9:return []
         curves.append(c[:int(rate*5.0)+5]/c[0])
@@ -1086,7 +1189,11 @@ def _rotational_noise_window(audio, original_rate):
         out.append({'rpm':round(float(60*rate/k),3),'period_s':round(float(k/rate),5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':round(music,4),'score':round(score,4)})
     candidates=sorted(out,key=lambda v:v['score'],reverse=True)[:12]
     for v in candidates:
-        v['noise_alignment']=_noise_alignment(envelopes[1:],round(v['period_s']*rate),rate)
+        near=[p for p in events['patterns'] if abs(p['rpm']/v['rpm']-1)<=.018]
+        matched=max(near,key=lambda p:p['score']) if near else None
+        v['noise_alignment']=matched['noise_alignment'] if matched else {}
+        if matched:v['event_alignment_period_s']=matched['period_s']
+        v['alignment_method']='event_first'
     return candidates
 
 
@@ -1201,7 +1308,7 @@ def _consolidate_vinyl(windows):
 def _finish_rpm_guess(rotation,source):
     vinyl=any(s.get('source')=='Vinyl / Record' for s in source.get('supported_stages',[]))
     trials=rotation.get('speed_trials') or []
-    if rotation.get('nominal_rpm') is None and vinyl and trials and not rotation.get('surface_rotation'):
+    if rotation.get('nominal_rpm') is None and vinyl and trials and not rotation.get('surface_rotation') and not rotation.get('event_rotation'):
         # Prefer qualified trials; pool evidence across excerpts, do not assume
         # click phase continuity across unsampled gaps. Independent vinyl is
         # required before suggesting an RPM from these unaccepted fits.
@@ -1595,19 +1702,31 @@ def _bandwidth_window(audio, original_rate):
         hi=median(18000,min(20000,ceiling))
         lo=median(11500,14500)
         high_broad=bool(hi is not None and hi>-36 and (lo is None or hi>=lo-18))
-        # A sustained flat HF noise bed does not establish programme content.
-        # Compare short-frame spectral energy variation and its relation to the
-        # midband. Only high-flatness, stable uncorrelated noise is discounted.
+        # Examine the guard band just above ordinary FM programme audio as
+        # well as the existing 18–20 kHz band. Medians ignore isolated tones.
+        guard_hi=median(16500,min(18000,ceiling)) if ceiling>=17500 else None
+        guard_broad=bool(guard_hi is not None and guard_hi>-36 and (lo is None or guard_hi>=lo-18))
+        # Use one spectrogram for both noise-bed checks; do not count a weak,
+        # flat, uncorrelated residual noise shelf as programme content.
         upper_noise=False; upper_flat=None; upper_spread=None; upper_corr=None
-        if high_broad and ceiling>=19500:
+        guard_noise=False
+        if (high_broad and ceiling>=19500) or guard_broad:
             ff,tt,pp=signal.spectrogram(data,fs=SAMPLE_RATE,nperseg=4096,noverlap=0,scaling='density')
-            hb=pp[(ff>=18000)&(ff<min(20000,ceiling))]; mb=pp[(ff>=500)&(ff<3000)]
-            if hb.size and mb.size:
-                upper_flat=float(np.median(np.exp(np.mean(np.log(hb+1e-30),axis=0))/(np.mean(hb,axis=0)+1e-30)))
+            mb=pp[(ff>=500)&(ff<3000)]
+            def noise_metrics(low,high,level):
+                hb=pp[(ff>=low)&(ff<min(high,ceiling))]
+                if not hb.size or not mb.size:return False,None,None,None
+                flat=float(np.median(np.exp(np.mean(np.log(hb+1e-30),axis=0))/(np.mean(hb,axis=0)+1e-30)))
                 hv=10*np.log10(np.mean(hb,axis=0)+1e-30); mv=10*np.log10(np.mean(mb,axis=0)+1e-30)
-                upper_spread=float(np.percentile(hv,75)-np.percentile(hv,25)); upper_corr=float(np.corrcoef(hv,mv)[0,1]) if np.std(hv)>1e-6 and np.std(mv)>1e-6 else 0.
-                upper_noise=bool(hi<=-15 and upper_flat>=.42 and upper_spread<=3.0 and abs(upper_corr)<=.25)
+                spread=float(np.percentile(hv,75)-np.percentile(hv,25))
+                corr=float(np.corrcoef(hv,mv)[0,1]) if np.std(hv)>1e-6 and np.std(mv)>1e-6 else 0.
+                return bool(level<=-15 and flat>=.42 and spread<=3.0 and abs(corr)<=.25),flat,spread,corr
+            if high_broad and ceiling>=19500:
+                upper_noise,upper_flat,upper_spread,upper_corr=noise_metrics(18000,20000,hi)
                 if upper_noise:high_broad=False
+            if guard_broad:
+                guard_noise,*_=noise_metrics(16500,18000,guard_hi)
+                if guard_noise:guard_broad=False
         # A broad upper-band shelf, not a single spectral line, can exclude
         # ordinary AM. Compare with midrange and require a substantial level.
         am_hi=median(12000,min(14500,ceiling)) if ceiling>=13500 else None
@@ -1634,6 +1753,7 @@ def _bandwidth_window(audio, original_rate):
                          'fm_edge_khz':round(float(fm[1])/1000,2) if fm else None,'am_edge_khz':round(float(am[1])/1000,2) if am else None,
                          'fm_edge_drop_db':round(fm[2],1) if fm else None,'am_edge_drop_db':round(am[2],1) if am else None,
                          'upper_band_db_relative':round(hi,1) if hi is not None else None,'broad_high_content':high_broad,
+                         'broad_above_fm':guard_broad,'above_fm_db_relative':round(guard_hi,1) if guard_hi is not None else None,'above_fm_noise_like':guard_noise,
                          'filter_steps':filter_steps,'extended_edge_khz':round(extended[1]/1000,2) if extended else None,'extended_edge_drop_db':round(extended[2],1) if extended else None,'upper_noise_like':upper_noise,'upper_flatness':round(upper_flat,3) if upper_flat is not None else None,'upper_variation_db':round(upper_spread,2) if upper_spread is not None else None,'upper_mid_correlation':round(upper_corr,3) if upper_corr is not None else None,
                          'drop_db':round(fixed_drop,1) if fixed_drop is not None else None,
                          'broad_above_12':above_12,'above_12_db_relative':round(am_hi,1) if am_hi is not None else None,
@@ -1642,6 +1762,11 @@ def _bandwidth_window(audio, original_rate):
     if not measures: return None
     # Wider of two channels prevents a narrow channel disguising wide audio.
     best=max(measures,key=lambda v:(v['broad_high_content'],v['broad_above_12'],v['range_khz']))
+    # Do not alter the existing AM/edge/channel selection for this extra FM test.
+    if not best['broad_above_fm']:
+        guard=max((v for v in measures if v['broad_above_fm']),key=lambda v:v['above_fm_db_relative'],default=None)
+        if guard:
+            best.update({k:guard[k] for k in ('broad_above_fm','above_fm_db_relative','above_fm_noise_like')})
     if best.get('fm_edge_khz') is not None:
         best.update(spectral_edge_stability(audio,original_rate,best['fm_edge_khz']))
     return best
@@ -1675,6 +1800,9 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'codec_bitrate_kbps':bitrate,'fm_edge_khz':fm_edge,'fm_edge_drop_db':fm_depth,
              'am_edge_khz':am_edge,'am_edge_drop_db':am_depth,'am_sharp_sections':am_count,
              'broad_high_sections':high_count,'upper_band_db_relative':med('upper_band_db_relative'),
+             'broad_above_fm_sections':sum(bool(w.get('broad_above_fm')) for w in features),
+             'above_fm_db_relative':med('above_fm_db_relative'),
+             'above_fm_noise_like_sections':sum(bool(w.get('above_fm_noise_like')) for w in features),
              'upper_noise_like_sections':sum(bool(w.get('upper_noise_like')) for w in features),
              'upper_flatness':med('upper_flatness'),'upper_variation_db':med('upper_variation_db'),'upper_mid_correlation':med('upper_mid_correlation'),
              'broad_above_12_sections':sum(bool(w.get('broad_above_12')) for w in features),
@@ -1905,10 +2033,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             wobble=guarded("musical harmonic wobble",lambda:track_musical_wow(audio),None)
         drop_detail=guarded("interruption measurements",lambda:_dropout_details(audio),{'tested':0,'events':[]})
         analog_window=guarded("analog wear measurements",lambda:measure_window(audio,metadata['input_rate'],metadata['channels']),{})
-        rotation_diagnostics={}; click_cache=[]
+        rotation_diagnostics={}; click_cache=[]; noise_events={}
         analyzed.append({
-            "rotation_diagnostics":rotation_diagnostics,
-            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"]),[]),
+            "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
+            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events),[]),
             "analog":analog_window,"dropout_detail":drop_detail,
             "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,click_cache),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio,click_cache),
@@ -2002,11 +2130,20 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     if winning_fits:
         top=max(winning_fits,key=lambda f:f['score'])
         rotation['metrics']={'phase_group_count':len(top['phase_groups']),'linked_pairs':top['linked_pairs'],
-            'missing_turns':top['missing_turns'],'candidate_count':top['candidate_count'],'measured_rpm':top['measured_rpm']}
+            'missing_turns':top['missing_turns'],'candidate_count':top['candidate_count'],'measured_rpm':top['measured_rpm'],'click_events':len(top['click_times_s'])}
     if any((w.get('rotation_diagnostics') or {}).get('ambiguous') for w in analyzed) and not click_matches:
         rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
     rotation['full_file_screen']=fingerprints.get('click_blocks',[])
     texture=_consolidate_rotational_noise(analyzed)
+    event_fit=_consolidate_noise_events(analyzed)
+    rotation['event_rotation']=event_fit
+    rotation['noise_event_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),**w.get('noise_events',{})} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]
+    for v in event_fit.get('excerpts',[]):v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
+    if texture:
+        texture['event_first_agreement']=bool(event_fit and not event_fit.get('ambiguous') and abs(event_fit['measured_rpm']/texture['measured_rpm']-1)<=.02)
+        texture['event_first_conflict']=bool(event_fit and abs(event_fit['measured_rpm']/texture['measured_rpm']-1)>.02)
+        # AC-only or conflicting patterns retain support but not high confidence.
+        if not texture['event_first_agreement']:texture['certainty']='Possible'
     rotation['rotation_noise_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),'duration_seconds':round(duration,3),'candidates':w.get('rotational_noise') or []} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]
     for v in texture.get('excerpts',[]):
         v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
@@ -2031,6 +2168,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                 trial={'start_seconds':0.,'rpm':fit['rpm'],'period_s':round(fit['period'],5),'measured_rpm':round(60/fit['period'],3),'fit_error_ms':fit['fit_ms'],'channel':'L/R full-file','score':fit['score'],'rank_score':fit['rank_score'],'strict':False,'tentative_fit':True,'wide_search':bool(fit.get('wide_search')),'phase_groups':fit.get('phase_groups',[]),'click_times_s':fit.get('click_times_s',[]),'linked_pairs':fit.get('linked_pairs'),'missing_turns':fit.get('missing_turns'),'candidate_count':fit.get('candidate_count'),'speed_error_percent':round((60/fit['period']/fit['rpm']-1)*100,3),'correction_percent':round((fit['rpm']*fit['period']/60-1)*100,3)}
                 rotation['speed_trials'].append(trial)
                 rotation['detail']+=' Full-recording screen found an additional timing candidate; it remains tentative without waveform corroboration.'
+    if event_fit and not texture and rotation.get('certainty') not in ('High','Possible'):
+        rotation.update(result=f"Possible rotation at {event_fit['measured_rpm']:.1f} RPM (noise events)",certainty='Tentative',display_only_guess=True,detail='Similar noise bursts independently suggest this timing pattern across excerpts. Continuous-noise autocorrelation did not confirm it; it remains tentative and adds no origin points.')
     if texture:
         rotation['surface_rotation']=texture
         description=(f"Recurring high-frequency surface noise every {texture['period_s']:.3f} s "

@@ -331,9 +331,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 'A 10 kHz-band filter dip supports a radio-processing path, but is not specific to FM.',
                 'support', test='notch')
     else:
-        if not rds_real and n_response>=1 and _number(response.get('broad_high_sections'),0)>=max(1,math.ceil(n_response*.5)):
-            add('FM radio',-6.0,'Repeated substantial broadband energy above 18 kHz is inconsistent with ordinary FM programme bandwidth; isolated tones and weak residual hiss are not counted.',test='bandwidth')
-            context.append('Broadband energy above 18 kHz was measured; without a persistent qualifying FM filter, ordinary FM programme audio is unlikely. Narrow pilots, scan tones and weak residual hiss do not count as broad high-frequency content.')
         if direct_pilot and not rds_real and pilot.get('certainty') in ('High','Strong','Possible'):
             # An independently consistent pilot is evidence even if no sharp
             # audio edge survives. Wideband programme evidence still opposes FM.
@@ -343,6 +340,20 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             context.append('No qualifying FM cutoff was measured; the independent pilot contributes reduced weight.')
         elif (pilot_found or ndr_found) and not rds_real:
             context.append('A weak pilot or isolated notch requires corroborating FM bandwidth or multiplex evidence.')
+    # Opposing programme bandwidth is evaluated even if a pilot or an
+    # FM-compatible filter also exists. Use one penalty, not two overlapping votes.
+    # Verified raw multiplex data is not ordinary demodulated programme audio.
+    if not rds_real and n_response>=1:
+        required=max(1,math.ceil(n_response*.5))
+        # If independently corroborated fast playback can explain the guard-band
+        # energy, avoid penalizing it on that basis alone.
+        ratio=_number(response.get('speed_reference_ratio'),1.)
+        if _number(response.get('broad_high_sections'),0)>=required and 18/ratio>15.5:
+            add('FM radio',-6.0,'Substantial broadband energy above 18 kHz weighs against ordinary FM programme audio; isolated tones and weak residual hiss are excluded.',test='bandwidth')
+        elif _number(response.get('broad_above_fm_sections'),0)>=required and 16.5/ratio>15.5:
+            add('FM radio',-4.0,'Substantial broadband content at 16.5–18 kHz extends above the usual 15 kHz FM programme cutoff; isolated tones and weak residual hiss are excluded.',test='bandwidth')
+        if any(c['points']<0 and c['test']=='bandwidth' for c in contributions['FM radio']):
+            context.append('High-frequency programme-like energy weighs against ordinary FM reception; a pilot or an earlier FM stage may still be present.')
     # Repeated decoded RDS groups are direct FM multiplex evidence; a raw
     # MPX file contains energy above programme bandwidth by design.
     if rds_real:

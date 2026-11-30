@@ -107,12 +107,16 @@ def rotation_assessment(item):
     click_rpm=(best.get('measured_rpm') or 60/best['period_s']) if best else None
     noise_rpm=texture.get('measured_rpm')
     if not isinstance(noise_rpm,(int,float)) or not math.isfinite(noise_rpm) or noise_rpm<=0:noise_rpm=None
-    conflict=bool(click_rpm and noise_rpm and abs(click_rpm/noise_rpm-1)>.02)
+    event=item.get('event_rotation') or {}
+    event_rpm=event.get('measured_rpm')
+    conflict=bool(click_rpm and noise_rpm and abs(click_rpm/noise_rpm-1)>.02) or bool(event_rpm and ((noise_rpm and abs(event_rpm/noise_rpm-1)>.02) or (click_rpm and abs(event_rpm/click_rpm-1)>.02))) or bool(event.get('ambiguous'))
     competing=any(v.get('rpm')!=nominal and v.get('period_s',0)>0 for v in item.get('click_matches',[]) if nominal is not None) or bool(click_rpm and any(abs((v.get('measured_rpm') or 60/v['period_s'])/click_rpm-1)>.02 for v in fits))
     # Weak or ambiguous fits cannot become a strong finding merely by rounding.
     weak_click=bool(best and (item.get('display_only_guess') or item.get('certainty')=='Tentative' or best.get('rhythm_like') or best.get('tentative_fit')))
     if best and not weak_click:
         rpm=click_rpm; method='Matched clicks'; strong=item.get('certainty') in ('High','Strong')
+    elif event_rpm and (not noise_rpm or texture.get('event_first_agreement')):
+        rpm=event_rpm; method='Matched noise bursts'; strong=bool(texture.get('event_first_agreement') and texture.get('certainty') in ('High','Strong'))
     elif noise_rpm:
         rpm=noise_rpm; method='Repeating surface noise'; strong=texture.get('certainty') in ('High','Strong')
     elif best:
@@ -120,12 +124,16 @@ def rotation_assessment(item):
     else:
         return {'rpm':None,'nominal':None,'choice':None,'certainty':'Tentative' if item.get('certainty')=='Tentative' else 'Not detected','headline':item.get('result') or 'No reliable RPM pattern','method':None,'conflict':False}
     ref,label=min(((100/3,'33⅓'),(45,'45'),(78,'78')),key=lambda x:abs(rpm/x[0]-1))
-    near=abs(rpm/ref-1)<=.03
-    uncertain=conflict or competing or weak_click or not strong
+    # A click fit was explicitly tested against its nominal speed (up to 12%).
+    if method=='Matched clicks' and nominal and abs(rpm/nominal-1)<=.12:
+        ref,label=nominal,('33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}')
+    near=abs(rpm/ref-1)<=(.12 if method=='Matched clicks' and nominal else .08)
+    far_from_standard=abs(rpm/ref-1)>.03
+    uncertain=conflict or competing or weak_click or not strong or far_from_standard
     certainty='Tentative' if uncertain else 'High'
     prefix='Possible' if uncertain else 'Likely'
     headline=f'{prefix} {label} RPM' if near else f'{prefix} rotation at {rpm:.1f} RPM'
-    return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'difference':(rpm/ref-1)*100 if near else None}
+    return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
 
 
 def rotation_display(item):
@@ -142,7 +150,7 @@ def _selected_rotation_fits(item):
     return nominal,[v for v in matches if nominal is not None and v.get('rpm')==nominal and v.get('period_s',0)>0]
 
 
-def surface_rotation_html(texture):
+def surface_rotation_html(texture, *, event_only=False):
     """Measured noise bursts displayed with the same turn grid as clicks."""
     rpm=texture.get('measured_rpm')
     if not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:return ''
@@ -153,7 +161,7 @@ def surface_rotation_html(texture):
         v=readings.get(i)
         if not v:
             rows.append('<p>Excerpt '+str(i)+': No matching repetition at this speed.</p>');continue
-        period=v.get('period_s') or 60/v['rpm']
+        period=v.get('event_alignment_period_s') or v.get('period_s') or 60/v['rpm']
         loc=v.get('noise_alignment') or {}; start=v.get('start_seconds')
         times=[t+(start or 0) for t in loc.get('event_times_s',[])]
         title=f'Excerpt {i} · {v["rpm"]:.2f} RPM'
@@ -163,9 +171,14 @@ def surface_rotation_html(texture):
         if not graph:note='<p>No distinct matching bursts could be localized. The estimate is based on similarity of the whole noise texture, not individual clicks or timed bursts.</p>'
         # The original autocorrelation metrics are kept in the expandable evidence table.
         rows.append('<div class="ac-rotation-reading">'+(graph or '<strong>'+esc(title)+'</strong>')+note+'</div>')
-    return ('<div class="ac-texture-plot"><div class="ac-rpm-title">Repeating surface noise</div>'
-        '<p>'+f'{texture.get("matched_sections",len(readings))} of {total} excerpts match at about {rpm:.2f} RPM. '
-        'Orange diamonds mark similar measured bursts where identifiable. Noise bursts are not confirmed clicks; their alignment illustrates the same noise measurement, not independent corroboration.</p>'+''.join(rows)+'</div>')
+    event_first=event_only or 'event_first_agreement' in texture
+    title='Event-first noise burst pattern' if event_only else 'Repeating surface noise'
+    if event_first:
+        summary=('Bursts were detected and compared before any RPM was proposed. ' if event_only else 'Continuous-noise autocorrelation measures repetition across the whole excerpt. Diamonds, when present, come from a separately fitted event-first pattern. ')
+        if not event_only:summary+=('The methods agree. ' if texture.get('event_first_agreement') else 'No clear agreement with an event-first pattern. ')
+        summary+='Both use the same recording, not independent sources.'
+    else:summary='Orange diamonds mark similar measured bursts where identifiable. Noise bursts are not confirmed clicks; their alignment illustrates the same noise measurement, not independent corroboration.'
+    return ('<div class="ac-texture-plot"><div class="ac-rpm-title">'+title+'</div><p>'+f'{texture.get("matched_sections",len(readings))} of {total} excerpts match at about {rpm:.2f} RPM. '+summary+'</p>'+''.join(rows)+'</div>')
 
 
 def rotation_graph_html(item):
@@ -176,54 +189,20 @@ def rotation_graph_html(item):
         title='Matched click locations'
         if len(selected)>1:title+=' · '+timestamp(fit.get('start_seconds'))
         graph+=click_alignment_html(fit,inner=True,label=title)
-    texture=surface_rotation_html(item.get('surface_rotation') or {})
+    noise=item.get('surface_rotation') or {}; event=item.get('event_rotation') or {}
+    if event and noise.get('event_first_agreement'):
+        texture=surface_rotation_html(event,event_only=True)
+        texture+=heading('Continuous-noise cross-check',f"Autocorrelation also indicates {noise['measured_rpm']:.2f} RPM in {noise['matched_sections']} of {noise['tested_sections']} excerpts. The two methods agree.")
+    else:
+        texture=surface_rotation_html(noise)
+        if event:texture+=surface_rotation_html(event,event_only=True)
     if not graph and not texture:return ''
     return '<div class="ac-rpm-plot"><div class="ac-rpm-title">Rotation pattern — clicks and noise</div>'+_rotation_legend()+graph+texture+'</div>'
 
 
 def rotation_evidence_details(item):
-    """All retained excerpt fits and alternative candidates; do not count trials as confirmations."""
-    matches=item.get('click_matches') or []
-    trials=item.get('speed_trials') or []
-    raw=item.get('click_candidates_by_excerpt') or []
-    def fit_key(v):return (v.get('start_seconds'),v.get('rpm'),v.get('period_s'),v.get('channel'),tuple(v.get('click_times_s') or []))
-    accepted={fit_key(v) for v in matches}
-    rows=[]; seen=set()
-    for v in matches+trials:
-        k=fit_key(v)
-        if k in seen:continue
-        seen.add(k); period=v.get('period_s')
-        if not isinstance(period,(int,float)) or period<=0:continue
-        rpm=v.get('measured_rpm') or 60/period
-        nominal,label=min(((100/3,'33⅓'),(45,'45'),(78,'78')),key=lambda p:abs(rpm/p[0]-1))
-        interpretation=label+' RPM' if abs(rpm/nominal-1)<=.03 else 'Nonstandard'
-        status='Tentative candidate' if k not in accepted or v.get('tentative_fit') or item.get('display_only_guess') or v.get('rhythm_like') or v.get('ambiguous') or item.get('certainty')=='Tentative' else 'Selected excerpt fit'
-        rows.append((timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',status,f'{rpm:.2f}',f'{period:.5f}',interpretation,len(v.get('click_times_s') or []),v.get('missing_turns','—'),f(v.get('fit_error_ms'),2),'Yes' if v.get('rhythm_like') else 'No',', '.join(timestamp(t) for t in v.get('click_times_s') or [])))
-    out=''
-    if rows:
-        out+='<details class="ac-raw"><summary>All click fits and alternatives ('+str(len(rows))+')</summary>'+table(('Excerpt start','Channel','Evidence','RPM','Seconds/turn','Nearest format','Matched clicks','Missed turns','Fit error (ms)','Rhythm warning','Matched click times'),rows)+'</details>'
-    if raw:
-        sections={}
-        for v in raw:
-            sections.setdefault(v.get('start_seconds'),set()).update(round(t*1000) for t in v.get('click_times_s',[]) if isinstance(t,(int,float)) and math.isfinite(t))
-        summary=[]
-        for start,positions in sections.items():
-            selected=any(v.get('start_seconds')==start for v in matches)
-            summary.append((timestamp(start),len(positions),'Selected click fit' if selected else 'No selected click fit'))
-        out+='<details class="ac-raw"><summary>Click screening by excerpt</summary>'+table(('Excerpt start','Distinct click candidates','Result'),summary)+'</details>'
-    noise=item.get('rotation_noise_trials') or []
-    if not noise:
-        noise=[{'excerpt':v.get('excerpt'),'start_seconds':v.get('start_seconds'),'candidates':[v]} for v in (item.get('surface_rotation') or {}).get('excerpts',[])]
-    if noise:
-        chosen={(v.get('excerpt'),v.get('rpm')) for v in (item.get('surface_rotation') or {}).get('excerpts',[])}
-        nrows=[]
-        for section in noise:
-            i=section.get('excerpt'); start=timestamp(section.get('start_seconds'))
-            for v in section.get('candidates') or []:
-                nrows.append((i,start,f(v.get('rpm')),f(v.get('period_s'),5),f(v.get('correlation'),3),f(v.get('second_turn_correlation'),3),f(v.get('music_correlation'),3),'Matching excerpt' if (i,v.get('rpm')) in chosen else 'Unconfirmed candidate', ', '.join(timestamp((section.get('start_seconds') or 0)+t) for t in (v.get('noise_alignment') or {}).get('event_times_s',[])) or 'None localized'))
-            if not section.get('candidates'):nrows.append((i,start,'—','—','—','—','—','No qualifying candidate','—'))
-        out+='<details class="ac-raw"><summary>All noise measurements and alternatives</summary>'+table(('Excerpt','Start','RPM','Seconds/turn','After one turn','After two turns','Music similarity','Evidence','Matched noise burst times'),nrows)+'</details>'
-    return out
+    """Verbose diagnostic tables are intentionally omitted from the user report."""
+    return ''
 
 
 def rotation_html(item, compact=False, show_graph=True):
@@ -246,22 +225,29 @@ def rotation_html(item, compact=False, show_graph=True):
         if len(selected)>1:explanation+=' Other matching excerpts may have slightly different fitted intervals.'
         if any(v.get('rhythm_like') for v in selected):explanation+=' Repeating percussion may imitate this pattern.'
         output+=heading('How RPM was calculated',explanation)
+    event=item.get('event_rotation') or {}
+    if event:
+        output+=heading('Similar noise bursts',f"Events were identified before fitting the spacing. 60 / {event['period_s']:.4f} seconds = approximately {event['measured_rpm']:.1f} RPM in {event['matched_sections']} of {event['tested_sections']} excerpts."+(' Competing fits make this tentative.' if event.get('ambiguous') else ''))
     if texture:
-        output+=heading('Repeating surface noise',f"60 / {texture['period_s']:.4f} seconds = approximately {texture['measured_rpm']:.1f} RPM.")
-    if not selected and not texture:
+        text=f"60 / {texture['period_s']:.4f} seconds = approximately {texture['measured_rpm']:.1f} RPM."
+        if 'event_first_agreement' in texture:text+=(' The event-first fit agrees.' if texture['event_first_agreement'] else ' The event-first fit did not confirm this speed; treat it as tentative.')
+        output+=heading('Repeating surface noise',text)
+    elif event:output+=heading('Continuous noise check','No corroborating autocorrelation pattern was established. The event-only result remains tentative.')
+    if not selected and not texture and not event:
         output+='<p>No sufficiently consistent click spacing was selected for an RPM estimate.</p>'
     elif not selected:
         output+='<p>No separate repeating click sequence was established.</p>'
     if not compact and show_graph:output+=rotation_graph_html(item)
     if compact:
         return output+'<p>Open Record rotation below for the complete click measurements.</p>'
-    output+=rotation_evidence_details(item)
     locations=', '.join(timestamp(t/1000) for t in times) or 'None detected'
     content=heading('Actual click positions',f'{len(times)} distinct timestamps from the start of the recording (minutes:seconds.milliseconds).',
                     '<div class="ac-click-list" style="color:#000;background:#fff">'+esc(locations)+'</div>')
-    noise_times=sorted({round((v.get('start_seconds',0)+t)*1000) for v in texture.get('excerpts',[]) for t in (v.get('noise_alignment') or {}).get('event_times_s',[])})
+    noise_times=sorted({round((v.get('start_seconds',0)+t)*1000) for v in (texture.get('excerpts',[])+event.get('excerpts',[])) for t in (v.get('noise_alignment') or {}).get('event_times_s',[])})
+    candidates=sorted({round((v.get('start_seconds') or 0)*1000+t*1000) for v in item.get('noise_event_trials',[]) for t in v.get('event_times_s',[])})
+    if candidates:content+=heading('All screened noise burst positions',f'{len(candidates)} measured positions screened before any RPM was proposed. These are possible noise events, not confirmed scratches. Dense excerpts are limited to their 240 strongest candidates.','<div class="ac-click-list" style="color:#000;background:#fff">'+esc(', '.join(timestamp(t/1000) for t in candidates))+'</div>')
     if noise_times:content+=heading('Matched noise burst positions',f'{len(noise_times)} localized noise bursts (not confirmed clicks).','<div class="ac-click-list" style="color:#000;background:#fff">'+esc(', '.join(timestamp(t/1000) for t in noise_times))+'</div>')
-    label=(f'Click / noise measurements ({len(times)} clicks; {len(noise_times)} matched noise bursts)' if texture else f'Click measurements ({len(times)} detected)')
+    label=(f'Click / noise measurements ({len(times)} clicks; {len(candidates)} screened noise bursts; {len(noise_times)} matched)' if texture or event or candidates else f'Click measurements ({len(times)} detected)')
     return output+('<details class="ac-raw ac-click-measurements"><summary>'+esc(label)+'</summary>'+content+'</details>')
 
 
@@ -344,6 +330,7 @@ def frequency_conclusion(m,gates,result=None):
     if gates.get('am_cutoff_qualifies'): parts.append('Narrow bandwidth and compatible channel characteristics support AM')
     elif gates.get('am_broadband_exclusion') or ('am_broadband_exclusion' not in gates and n and above12 is not None and above12>=math.ceil(n*.5)): parts.append(f'Broad energy above 12 kHz in {int(above12)}/{int(n)} excerpts weighs against AM' if above12 is not None and n else 'Broad upper-band energy weighs against AM')
     else: parts.append('No qualifying AM bandwidth pattern')
+    if n and m.get('broad_above_fm_sections',0)>=math.ceil(n*.5) and not gates.get('rds_validated') and 16.5/(m.get('speed_reference_ratio') or 1)>15.5: parts.append(f"Substantial 16.5–18 kHz content in {m['broad_above_fm_sections']}/{n} excerpts weighs against ordinary FM")
     if m.get('upper_noise_like_sections'): parts.append(f"{m['upper_noise_like_sections']}/{n} excerpts contain a stable noise-like upper band rather than clear programme energy")
     if m.get('speed_adjusted_fm_edge_khz') is not None:parts.append(f"Corroborated timing gives a speed-adjusted edge of {m['speed_adjusted_fm_edge_khz']:.2f} kHz")
     if n and smooth>=math.ceil(n*.5): parts.append('A gradual treble decline was measured')
@@ -357,7 +344,7 @@ def bandwidth_html(item,source=None,compact=False):
         rows.append((str(i)+' / '+timestamp(v.get('start_seconds')),f(v.get('range_khz'),2),f(v.get('raw_reach_khz'),2),f(v.get('fm_edge_khz'),2),f(v.get('fm_edge_drop_db'),1),f(v.get('am_edge_khz'),2),f(v.get('am_edge_drop_db'),1),f(v.get('upper_band_db_relative'),1),'Yes' if v.get('broad_high_content') else 'No'))
     source=source or {}; gates=source.get('metrics') or {}; n=m.get('tested_sections') or 0
     summary=[('Measured response',m.get('response_kind') or item.get('result') or 'Unavailable'),('Filter edge / spectral reach (kHz)',f(m.get('estimated_cutoff_khz'))),('Raw reach incl. noise (kHz)',f(m.get('raw_reach_khz'))),('File Nyquist ceiling (kHz)',f(m.get('nyquist_khz'))),('Analysis ceiling (kHz)',f(m.get('frequency_scan_ceiling_khz'))),('FM-compatible edge (kHz)',f(m.get('fm_edge_khz'))),('FM edge drop (dB)',f(m.get('fm_edge_drop_db'),1)),('FM edge persistence',f"{m.get('sharp_sections',0)}/{n}" if n else 'Unavailable'),('AM-compatible edge (kHz)',f(m.get('am_edge_khz'))),('AM edge drop (dB)',f(m.get('am_edge_drop_db'),1)),('AM edge persistence',f"{m.get('am_sharp_sections',0)}/{n}" if n else 'Unavailable'),('Broad 18–20 kHz excerpts',f"{m.get('broad_high_sections',0)}/{n}" if n else 'Unavailable'),('Stored codec',m.get('stored_codec') or 'Unavailable'),('Codec bitrate (kbps)',f(m.get('codec_bitrate_kbps'),0))]
-    summary.extend([('Broad 12–14.5 kHz excerpts',f"{m.get('broad_above_12_sections',0)}/{n}" if n else 'Unavailable'),('12–14.5 kHz level relative to midrange (dB)',f(m.get('above_12_db_relative'),1)),('Smooth treble rolloff excerpts',f"{m.get('gradual_rolloff_sections',0)}/{n}" if n else 'Unavailable'),('Spectral slope (dB/kHz)',f(m.get('rolloff_slope_db_per_khz'),2)),('Slope median residual (dB)',f(m.get('rolloff_residual_db'),1))])
+    summary.extend([('Broad 16.5–18 kHz excerpts',f"{m.get('broad_above_fm_sections',0)}/{n}" if n else 'Unavailable'),('16.5–18 kHz level relative to midrange (dB)',f(m.get('above_fm_db_relative'),1)),('Broad 12–14.5 kHz excerpts',f"{m.get('broad_above_12_sections',0)}/{n}" if n else 'Unavailable'),('12–14.5 kHz level relative to midrange (dB)',f(m.get('above_12_db_relative'),1)),('Smooth treble rolloff excerpts',f"{m.get('gradual_rolloff_sections',0)}/{n}" if n else 'Unavailable'),('Spectral slope (dB/kHz)',f(m.get('rolloff_slope_db_per_khz'),2)),('Slope median residual (dB)',f(m.get('rolloff_residual_db'),1))])
     summary.extend([('Declared encoder low-pass (kHz)',f(m.get('encoder_lowpass_khz'))),('Encoder filter source',m.get('encoder_filter_source') or 'No readable declared filter'),('FM edge versus encoder low-pass',gates.get('fm_codec_status') or 'Unavailable')])
     if 'fm_cutoff_qualifies' in gates:summary.append(('FM origin bandwidth test',gates.get('fm_codec_status') or ('FM-compatible' if gates['fm_cutoff_qualifies'] else 'Not established')))
     if 'am_cutoff_qualifies' in gates:summary.append(('AM origin bandwidth and mono test','Passed' if gates['am_cutoff_qualifies'] else 'Not established'))
@@ -383,7 +370,7 @@ def bandwidth_html(item,source=None,compact=False):
             ('10.5–13 kHz','Restricted recording or filtering; not typical AM'),
             ('13–14.5 kHz','Possible FM or tape'),
             ('14.5–17 kHz','Especially compatible with FM if the cutoff is steep and repeatable'),
-            ('17–18 kHz','Less typical FM; supporting evidence needed'),
+            ('17–18 kHz','Substantial broad content weighs against ordinary FM'),
             ('18–20 kHz','Substantial broad energy weighs against ordinary FM; vinyl, tape and digital overlap'),
             ('Above 20 kHz','Can occur in analog or high-resolution digital; beyond this bandwidth scan')])
         data='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>The cutoff is the filter edge, not the last detectable noise. Bandwidths overlap between media.</p>'+data
@@ -515,7 +502,7 @@ def speed_html(item):
         if not any(t.get('basis')==basis for t in tests):rows.append((label,'No qualifying measurement','—','—','0','Unavailable'))
     m=item.get('metrics') or {}
     totals=table(('Winning evidence points','Best separate alternative'),[(f(m.get('support_weight'),2),f(m.get('alternative_weight'),2))]) if tests else ''
-    return heading('Weighted playback-speed tests','Only the hum family selected by the electrical-hum test is eligible. If it is not strong enough for speed measurement, no alternative hum is searched. RPM, musical tuning and qualifying broadcast tones remain available. The best-supported group determines the correction.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
+    return heading('Weighted playback-speed tests','Only the hum family selected by the electrical-hum test is eligible. If it is not strong enough for speed measurement, no alternative hum is searched. Reliable recurring clicks receive the highest individual weight. Agreeing references increase confidence; conflicting offsets are not averaged. Musical tuning and qualifying broadcast tones remain available.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
 
 
 def fingerprint_table(values):

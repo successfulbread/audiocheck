@@ -418,13 +418,16 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
         fits=[x for x in rot.get('click_matches',[]) if x.get('rpm')==nominal and isinstance(x.get('measured_rpm'),(int,float)) and x['measured_rpm']>0]
         values=[x['measured_rpm'] for x in fits] or [measured]
         spread=100*(max(values)-min(values))/nominal
-        weak=bool(rot.get('display_only_guess') or rot.get('certainty') not in ('High','Strong','Possible') or spread>.75)
+        weak=bool(not fits or rot.get('display_only_guess') or rot.get('certainty') not in ('High','Strong','Possible') or spread>.75 or any(x.get('tentative_fit') or x.get('rhythm_like') or x.get('ambiguous') for x in fits))
+        other_rpms=[(rot.get(k) or {}).get('measured_rpm') for k in ('surface_rotation','event_rotation')]
+        rotation_conflict=any(isinstance(v,(int,float)) and v>0 and abs(measured/v-1)>.02 for v in other_rpms)
+        weak=weak or rotation_conflict or any(x.get('rpm')!=nominal for x in rot.get('click_matches',[]))
         evidence=(f"{measured:.3f} measured / {nominal:.3f} nominal RPM; {len(fits)} matching excerpt(s); "
                   f"{rm.get('click_events','unknown')} clicks in strongest fit; {spread:.2f} percentage-point spread between fits. "
                   +('Sparse, competing or inconsistent timing; weak estimate.' if weak else 'Qualified recurring click pattern.'))
         rpm_test=candidate('Record rotation','record_rotation',measured/nominal,evidence,'Tentative',
                   nominal_rpm=nominal,measured_rpm=measured,weak=weak,spread_percent=round(spread,3),
-                  family='rpm',weight=.75 if weak else 5 if rot.get('certainty') in ('High','Strong') else 3.5,
+                  family='rpm',weight=.75 if weak else 12 if rot.get('certainty') in ('High','Strong') else 9,
                   tolerance=.6,precision=.35)
     pitch=tuning or {}; pm=pitch.get('metrics') or {}; pitch_varies=False
     if pm.get('deviation_cents') is None:
@@ -490,14 +493,22 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     rival=max(alternatives,key=rank,default=())
     rival_score=group_weight(rival)
     technical=[t for t in winning if t['basis']=='technical_reference' and not t.get('conditional')]
-    conflicts=any(t['basis']=='technical_reference' for t in comparisons)
+    conflicts=bool(comparisons)
     # One later-added hum line does not establish the original speed. A close
     # competing group, inconsistent excerpts, or no strong broadcast reference
     # limits certainty even if several conditional references agree.
     close_rival=rival_score>=.75*total
     stable_broadcast=any(t['family'] in ('fm','tv') and t['weight']>=5 for t in winning)
-    certainty=('Possible' if stable_broadcast and not conflicts and not close_rival and
-               (len(winning)>=2 or selected.get('sections',0)>=2) else 'Tentative')
+    qualified_rpm=any(t['family']=='rpm' and not t.get('weak') for t in winning)
+    independent_support=[t for t in winning if not t.get('conditional') and not t.get('weak') and not t.get('local_only') and (t['family']!='pitch' or t['weight']>=1.5)]
+    corroborated_speed=len({t['family'] for t in independent_support})>=2 and (qualified_rpm or stable_broadcast or any(t['family']=='hum' and t.get('sections',0)>=2 for t in independent_support))
+    certainty='Tentative'
+    if not conflicts and not close_rival:
+        if corroborated_speed:certainty='Possible'
+        elif stable_broadcast and selected.get('sections',0)>=2:certainty='Possible'
+        # Only a strong click pattern with two genuinely separate corroborating
+        # families, at least one technical, can reach High.
+        if qualified_rpm and len(independent_support)>=3 and any(t['basis']=='technical_reference' for t in independent_support) and any(t['family']=='rpm' and t['weight']>=12 for t in independent_support):certainty='High'
     basis=selected['basis'] if len(winning)==1 else 'weighted_consensus'
     near_limit=.15 if technical else .5
     label=('near normal speed' if abs(error)<=near_limit else f'{abs(error):.2f}% {"slow" if error<0 else "fast"}')
@@ -505,6 +516,8 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     def describe(t):
         e=t['speed_error_percent']
         return f"{t['kind']} ({abs(e):.2f}% {'slow' if e<0 else 'fast'})" if abs(e)>=.005 else f"{t['kind']} (at nominal speed)"
+    agreement_summary=('Agreeing: '+', '.join(describe(t) for t in winning)+'.' if len(winning)>1 else 'Preferred: '+describe(selected)+('.' if comparisons else '; no other qualifying estimate confirms it.'))
+    if comparisons:agreement_summary+=' Inconsistent: '+', '.join(describe(t) for t in comparisons)+'.'
     if len(winning)>1:
         detail='The following tests agree: '+', '.join(describe(t) for t in winning)+f'. Together they carry {total:g} points, so their weighted estimate is preferred.'
     else:
@@ -540,7 +553,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     return {'result':label,'certainty':certainty,'detail':detail,'metrics':metrics,
             'speed_tests':candidates,'selected_speed_test':selected['kind'],
             'selected_speed_tests':[t['kind'] for t in winning],
-            'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons)}
+            'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons),'agreement_summary':agreement_summary}
 
 
 def track_musical_wow(audio):
