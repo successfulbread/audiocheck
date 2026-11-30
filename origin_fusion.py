@@ -309,6 +309,12 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if fm_codec_category=='encoder_match':edge_weight=min(edge_weight,1.)
             elif fm_codec_category=='ambiguous':edge_weight=min(edge_weight,2.)
             fm_codec_status+=f'; observed {observed:.2f} kHz, corrected {fm_cut:.2f} kHz'
+        # A cutoff materially above ordinary 15 kHz FM audio is weak on its
+        # own, even if it predates the final encoder. A shifted, corroborated
+        # reference is handled by the speed-adjusted cutoff above.
+        if fm_cut>16.0 and not (pilot_found or rds_real or ndr_found):
+            edge_weight=min(edge_weight,2.0)
+            fm_codec_status+='; above the usual FM programme cutoff, with no corroborating broadcast signature'
         add('FM radio', edge_weight * (.6 if direct_pilot or rds_real else 1.0),
             f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline). '+fm_codec_status+'.', test='bandwidth')
         # Diffuse side-channel noise is weak corroboration only, never an FM

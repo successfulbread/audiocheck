@@ -29,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.0.1"
+ANALYZER_VERSION = "3.0.2"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1226,6 +1226,70 @@ def _consolidate_rotational_noise(windows):
     return {'certainty':strength,'measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(matched),'tested_sections':len(rows),'excerpts':matched}
 
 
+def _upper_band_disc_screen(audio, original_rate):
+    """Supplementary quiet-passage crackle and stereo-difference rotation.
+
+    Disjoint upper bands retain impulses lost at 16 kHz downsampling. The
+    difference signal reduces common music. No nominal RPM is used to select
+    the autocorrelation peak; weak candidates need three separate excerpts.
+    """
+    fs=SAMPLE_RATE
+    if original_rate<32000 or len(audio)<fs*12:return {}
+    band_limits=((3800,7800),(8000,14000))
+    a=np.asarray(audio,dtype=np.float32)
+    n=len(a)//(fs//2); frame=fs//2
+    raw=a[:n*frame].reshape(n,frame,-1)
+    rms=np.sqrt(np.mean(raw*raw,axis=1))
+    quiet=(rms<.65*np.median(rms,axis=0))&(rms>.0002)
+    flags=quiet.copy()
+    side_curves=[]; hop=220; rate=fs/hop
+    stereo=a.shape[1]>1 and not np.array_equal(a[:,0],a[:,1])
+    def curve(y,peak):
+        z=y[:len(y)//hop*hop].reshape(-1,hop)
+        e=np.log((np.max(np.abs(z),axis=1) if peak else np.sqrt(np.mean(z*z,axis=1)))+1e-7)
+        e-=ndimage.median_filter(e,101)
+        if peak:e=np.clip(e,0,3)
+        e-=e.mean(); c=signal.correlate(e,e,method='fft')[len(e)-1:]
+        return c/max(float(c[0]),1e-12)
+    for lo,hi in band_limits:
+        h=signal.sosfilt(signal.butter(3,[lo,hi],fs=fs,btype='bandpass',output='sos'),a,axis=0)
+        frames=h[:n*frame].reshape(n,frame,-1)
+        power=np.mean(frames*frames,axis=1)
+        kurt=np.mean(frames**4,axis=1)/np.maximum(power**2,1e-25)
+        flags &= (kurt>=20)&(np.sqrt(power)>=.008*rms)&(power>1e-10)
+        if stereo:
+            side=(h[:,0]-h[:,1])/2
+            if np.mean(side*side)>1e-10:side_curves.append(curve(side,True))
+    qcount=int(np.max(flags.sum(axis=0)))
+    result={'quiet_impulsive_frames':qcount,'quiet_frames_tested':int(np.max(quiet.sum(axis=0))),'rotation':[]}
+    if len(side_curves)!=2:return result
+    mid=a.mean(axis=1)
+    low=curve(signal.sosfilt(signal.butter(2,[300,3000],fs=fs,btype='bandpass',output='sos'),mid),False)
+    x,y=side_curves; c=np.minimum(x,y)
+    peaks=[int(k) for k in signal.find_peaks(c[:round(rate*2.4)+1])[0] if .6<=k/rate<=2.4]
+    if not peaks:return result
+    k=max(peaks,key=lambda k:c[k]);one=float(c[k]);two=float(c[2*k]);music=float(low[k])
+    rival=max((float(c[j]) for j in peaks if abs(j/k-1)>.035),default=0.)
+    # A dominant peak in BOTH disjoint bands, above the common music
+    # envelope and random competing lags; a second turn must remain positive.
+    if one>=.075 and two>=.015 and one-max(0.,music)>=.04 and one>=1.55*max(rival,.01):
+        result['rotation']=[{'rpm':round(60*rate/k,3),'period_s':round(k/rate,5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':round(music,4),'score':round(.65*one+.35*two,4),'noise_alignment':{},'alignment_method':'stereo_difference','band_correlations':[round(float(x[k]),4),round(float(y[k]),4)]}]
+    return result
+
+
+def _consolidate_side_rotation(windows):
+    rows=[(w.get('upper_disc') or {}).get('rotation',[]) for w in windows]
+    clusters=[]
+    for seed in [v for row in rows for v in row]:
+        matched=[{**v,'excerpt':i+1} for i,row in enumerate(rows) for v in row if abs(v['rpm']/seed['rpm']-1)<=.006]
+        if len(matched)>=3 and len(matched)>=math.ceil(len(rows)*.75):
+            clusters.append(matched)
+    if not clusters:return {}
+    best=max(clusters,key=lambda row:sum(v['score'] for v in row))
+    rpm=float(np.median([v['rpm'] for v in best]))
+    return {'certainty':'Possible','measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(best),'tested_sections':len(rows),'excerpts':best,'method':'stereo_difference'}
+
+
 def _consolidate_surface(windows):
     """Conservative qualitative disc-noise conclusion from independent clues."""
     reports = [w["surface"] for w in windows]
@@ -1259,6 +1323,11 @@ def _consolidate_surface(windows):
             f"Irregular impulsive noise and high-frequency transients appear in {broad} "
             "half-second frames, but quiet-section corroboration is insufficient.",
         )
+    upper=[w.get('upper_disc') or {} for w in windows]
+    q=sum(v.get('quiet_impulsive_frames',0) for v in upper)
+    supported=sum(v.get('quiet_impulsive_frames',0)>=3 for v in upper)
+    if q>=10 and supported>=2:
+        return {**verdict('Disc-like surface crackle','Possible',f'{q} quiet half-second frames in {supported} excerpts contain short, strongly impulsive energy in two separate upper-frequency bands (3.8–7.8 and 8–14 kHz). This is compatible with disc crackle, although other impulsive noise can imitate it.'),'metrics':{'upper_band_quiet_frames':q,'upper_band_supported_sections':supported,'upper_band_tested_sections':len(upper)}}
     return verdict(
         "No distinctive disc crackle found", "Not detected",
         "No sufficiently corroborated irregular high-frequency crackle appeared "
@@ -2122,6 +2191,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         analyzed.append({
             "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
             "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events),[]),
+            "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"]),{}),
             "analog":analog_window,"dropout_detail":drop_detail,
             "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,click_cache),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio,click_cache),
@@ -2220,6 +2290,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
     rotation['full_file_screen']=fingerprints.get('click_blocks',[])
     texture=_consolidate_rotational_noise(analyzed)
+    side_texture=_consolidate_side_rotation(analyzed)
+    if not texture and side_texture:texture=side_texture
     event_fit=_consolidate_noise_events(analyzed)
     rotation['event_rotation']=event_fit
     rotation['noise_event_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),**w.get('noise_events',{})} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]

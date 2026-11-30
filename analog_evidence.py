@@ -171,7 +171,7 @@ def consolidate(windows, intervals):
         h=w.get('hiss') or {}
         if h:out['hiss']['sections'].append({'start':round(start,2),**{k:h.get(k) for k in ('frames','usable','quiet_frames','noise_dbfs','flatness','persistent','spread_db','quiet_spread_db','floor_frames','broadband_candidates','possible','supported')},'quiet_readings':[{**v,'time':at(v['time'])} for v in h.get('quiet_readings',[])]})
         s=w.get('surface') or {}
-        if s:out['surface']['sections'].append({'start':round(start,2),**{k:s.get(k) for k in ('quiet_frames','crackly_frames','frames','clicks','quiet_clicks','irregular','channel')},'click_times_s':[at(v) for v in s.get('click_times_s',[])]})
+        if s:out['surface']['sections'].append({'start':round(start,2),**{k:s.get(k) for k in ('quiet_frames','crackly_frames','frames','clicks','quiet_clicks','irregular','channel')},'click_times_s':[at(v) for v in s.get('click_times_s',[])], 'upper_band_quiet_frames':(w.get('upper_disc') or {}).get('quiet_impulsive_frames',0)})
         p=w.get('wow') or {}
         if p:out['wow']['sections'].append({'start':round(start,2),**{k:p.get(k) for k in ('result','rms_cents','rate_hz','prominence_db','tone_hz','nominal_hz','modulation_amplitude_cents','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','fast_prominence_db','valid_fast_band_hz')}})
         d=w.get('dropout_detail') or {};out['dropouts']['tested_frames']+=d.get('tested',0)

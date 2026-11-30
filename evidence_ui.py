@@ -171,6 +171,8 @@ def surface_rotation_html(texture, *, event_only=False):
         graph=click_alignment_html({'period_s':period,'click_times_s':times,'phase_groups':[{'click_times_s':times,'revolutions':loc.get('revolutions',[])}]},noise=True,inner=True,label=title) if times and start is not None else ''
         note=''
         if not graph:note='<p>No distinct matching bursts could be localized. The estimate is based on similarity of the whole noise texture, not individual clicks or timed bursts.</p>'
+        if v.get('alignment_method')=='stereo_difference':
+            note+='<p>Stereo-difference noise: two separate frequency bands repeat; correlations '+esc(', '.join(f'{z:.3f}' for z in v.get('band_correlations',[])))+'.</p>'
         if not event_only:
             # ACF provides a lag, not phase or absolute event positions. Draw
             # an interval ruler with a green bracket, never invented markers.
@@ -186,6 +188,7 @@ def surface_rotation_html(texture, *, event_only=False):
         if not event_only:summary+=('The methods agree. ' if texture.get('event_first_agreement') else 'No clear agreement with an event-first pattern. ')
         summary+='Both use the same recording, not independent sources.'
     else:summary='Orange diamonds mark similar measured bursts where identifiable. Noise bursts are not confirmed clicks; their alignment illustrates the same noise measurement, not independent corroboration.'
+    if texture.get('method')=='stereo_difference':summary='Repeating high-frequency noise is clearer in the difference between stereo channels. The interval was found in two separate bands; it is not a localized click. '+summary
     return ('<div class="ac-texture-plot"><div class="ac-rpm-title">'+title+'</div><p>'+f'{texture.get("matched_sections",len(readings))} of {total} excerpts match at about {rpm:.2f} RPM. '+summary+'</p>'+''.join(rows)+'</div>')
 
 
@@ -279,7 +282,7 @@ def analog_html(item,include_scores=True, origin=None, tests=None):
         if origin is None:return heading(title,body,contents)
         return origin_section(origin,group,title,contents,conclusion)
     surf=(d.get('surface') or {}).get('sections',[])
-    out+=section('crackle','Surface crackle and pops',f'{components.get("crackle") or "Unavailable"}. Sharp, irregular clicks and crackly quiet passages favour disc surface wear; percussion, clipping and digital glitches can imitate them. Counts below use the stronger channel in each excerpt.',table(('Excerpt start','Channel','Active 0.5 s frames','Crackly frames','Quiet crackly frames','Click candidates','Quiet clicks','Irregular'),[(timestamp(v.get('start')),v.get('channel') or 'Unknown',v.get('frames'),v.get('crackly_frames'),v.get('quiet_frames'),v.get('clicks'),v.get('quiet_clicks'),'Yes' if v.get('irregular') else 'No') for v in surf]),components.get('crackle') or 'Not measurable')
+    out+=section('crackle','Surface crackle and pops',f'{components.get("crackle") or "Unavailable"}. Sharp, irregular clicks and crackly quiet passages favour disc surface wear; percussion, clipping and digital glitches can imitate them. Counts below use the stronger channel in each excerpt.',table(('Excerpt start','Channel','Active 0.5 s frames','Crackly frames','Quiet crackly frames','Upper-band quiet impulses','Click candidates','Quiet clicks','Irregular'),[(timestamp(v.get('start')),v.get('channel') or 'Unknown',v.get('frames'),v.get('crackly_frames'),v.get('quiet_frames'),v.get('upper_band_quiet_frames',0),v.get('clicks'),v.get('quiet_clicks'),'Yes' if v.get('irregular') else 'No') for v in surf]),components.get('crackle') or 'Not measurable')
     hs=(d.get('hiss') or {}).get('sections',[])
     readings=[r for v in hs for r in v.get('quiet_readings',[])]
     out+=section('hiss','Hiss and noise-floor variation',
