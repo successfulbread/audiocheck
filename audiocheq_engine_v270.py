@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.7.9"
+ANALYZER_VERSION = "2.8.0"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1698,6 +1698,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.
     _finish_rpm_guess(rotation,source)
+    speed = speed_assessment(analyzed,tuning_summary,rotation)
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.
@@ -1727,6 +1728,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         ('Stereo format',stereo),
     ]
     guarded("measured descriptions",lambda: enrich_findings(rows, analyzed, metadata, analyzed_intervals),None)
+    # Retain the exact measured inputs for each concise origin section.
+    source["test_findings"] = {key: item for key,item in rows if key in (
+        "FM stereo pilot", "Radio / TV signals", "NDR-style 10 kHz dip",
+        "RDS / RadioText", "Stereo phase / delay", "Stereo format", "Likely power system")}
     if charts:
         def build_charts():
             from spectrograms import make_evidence_charts

@@ -1,4 +1,4 @@
-"""AudioCheQ v2.7.9 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.8.0 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.7.9"
-REQUIRED_ENGINE_VERSION = "2.7.9"
-st.set_page_config(page_title="AudioCheQ v2.7.9 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.8.0"
+REQUIRED_ENGINE_VERSION = "2.8.0"
+st.set_page_config(page_title="AudioCheQ v2.8.0 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.7.9 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.7.9 is missing its audio engine file.")
+    st.error("AudioCheQ v2.8.0 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.7.9 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.8.0 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.7.9 audio engine.")
+    st.error("AudioCheQ could not load its v2.8.0 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.7.9 package if your v2.7.9 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.8.0 package if your v2.8.0 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -293,7 +293,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.9</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.8.0</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -456,50 +456,9 @@ def why(key, item):
                 ' These measurements describe the file and may result from mixing, microphone placement, processing or tape transfer; they do not identify a particular medium.')
 
     if key == 'Likely audio source':
-        evidence=item.get('evidence') if isinstance(item.get('evidence'),list) else []
-        context=item.get('context') if isinstance(item.get('context'),list) else []
-        percent=item.get('guess_percent')
-        best=str(m.get('source_rank') or item.get('result') or 'Unclear')
-        intro=(f'The strongest combined clues favour {best}. '
-               if not item.get('fallback_guess') else
-               'No dependable analog or broadcast fingerprint was found, so digital is a weak fallback rather than a confirmed origin. ')
-        reasons=' '.join(str(x).rstrip('.')+'.' for x in evidence[:8])
-        freq=item.get('frequency_clue') if isinstance(item.get('frequency_clue'),dict) else {}
-        fm=freq.get('metrics') if isinstance(freq.get('metrics'),dict) else {}
-        cutoff=fm.get('estimated_cutoff_khz')
-        sharp=fm.get('sharp_sections') or 0
-        tested=fm.get('tested_sections') or 0
-        nyquist=fm.get('nyquist_khz')
-        if isinstance(cutoff,(float,int)):
-            ctext=f' Estimated frequency-response edge or reach: approximately {cutoff:.1f} kHz'
-            if sharp:
-                ctext+=f'; a sharp high-frequency decline appeared in {sharp}/{tested} sampled sections'
-            if isinstance(nyquist,(int,float)) and cutoff >= nyquist-1.3:
-                ctext+=f'. The {nyquist:.1f} kHz file Nyquist limit may explain this ceiling, not the original source'
-            elif 13<=cutoff<=17.5 and sharp:
-                ctext+='. This is compatible with FM audio filtering around 15 kHz, but some MP3 encoding and later processing create similar limits'
-            else:
-                ctext+='. That number alone does not identify the medium'
-            ctext+='.'
-        else:
-            ctext=(' Frequency-range result: '+str(freq.get('result'))+'. '+str(freq.get('detail') or '')[:220] if freq.get('result') and freq.get('certainty') not in ('Unclear','Not measurable') else ' The file did not provide a trustworthy high-frequency cutoff measurement.')
-        confidence=(f'Leading interpretation: {percent}% evidence confidence (not a statistical probability). '
-                    if isinstance(percent,int) else '')
-        runner=str(item.get('alternative') or '')
-        runner_points=m.get('runner_up_score',0)
-        score=(f' The next highest weighted interpretation is {runner}; it may be another stage of the same recording.'
-               if runner and isinstance(runner_points,(int,float)) and runner_points>0.7 else '')
-        gate=(m.get('fm_cutoff_qualifies') is True)
-        fm_rule=(' For an FM-origin verdict, AudioCheQ requires a sharp, measurable cutoff near the '
-                 'FM programme band (roughly 13–17.5 kHz), not simply a 19 kHz pilot-like tone or a 10 kHz notch. Broad surviving audio above this range weighs against FM. Reliable pilot and TV scanning signals receive greater weight than generic analog noise. ')
-        fm_status=('That compatible cutoff was measured in this file.' if gate else
-                   'That qualifying FM cutoff was not demonstrated, so FM cannot win the source ranking.')
-        independent=('Independent clues means different kinds of evidence, such as tape hiss plus flutter, '
-                     'not repeat measurements of the same noise.')
-        caveat=(' A notch near 10 kHz indicates broadcast/copying filtering, not a confirmed NDR station. '
-                'A TV scan-frequency tone can be interference from a screen during transfer. '
-                'A song may pass through several formats before ending up as MP3 or FLAC.')
-        return intro+confidence+reasons+ctext+score+fm_rule+fm_status+' '+independent+(' '+' '.join(str(v) for v in context) if context else '')+caveat
+        return ('The origin assessment combines separately measured physical and broadcast signatures. '
+                'An FM-origin verdict requires a qualifying bandwidth edge; verified pilot and TV signals receive high weight. '
+                'See each measurement, its applied points and the final totals below.')
 
     if key == 'Analog wear / transport':
         if not item.get('analog_measurements'):
@@ -625,18 +584,7 @@ def why(key, item):
         return 'The music did not contain a sufficiently consistent group of steady notes to estimate its overall tuning. Vocals, harmonics and instruments moving between notes make this uncertain.'
 
     if key == 'Playback speed':
-        err = m.get('speed_error_percent')
-        corr = m.get('correction_percent')
-        obs = m.get('observed_hz')
-        nom = m.get('nominal_hz')
-        if m.get('estimate_basis') == 'musical_pitch':
-            return detail
-        if all(isinstance(v,(float,int)) for v in (err,corr,obs,nom)):
-            return (f'A suspected reference signal measures {obs:,.2f} Hz versus an expected {nom:,.2f} Hz, '
-                    f'which would correspond to {err:+.2f}% apparent speed error and {corr:+.2f}% correction. '
-                    'This only applies if the tone was present before the recording was sped up or slowed down. '
-                    'If it was added during a later transfer, the calculation says nothing about the original song speed. '+detail)
-        return detail or 'No usable technical reference or consistent musical pitch was found.'
+        return detail or 'No usable speed measurement was found.'
 
     if key == 'Digital file history':
         facts = item.get('facts') if isinstance(item.get('facts'), dict) else {}
@@ -824,9 +772,11 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Playback speed':
         add_metric('Estimate basis',m.get('reference_kind'))
         add_metric('Apparent speed deviation',m.get('speed_error_percent'),'{:+.2f}%')
-        add_metric('Pitch offset from nearest semitone' if m.get('estimate_basis')=='musical_pitch' else 'Reference-tone pitch offset',m.get('pitch_offset_cents'),'{:+.1f} cents')
-        add_metric('Pitch cluster',m.get('pitch_cluster_percent'),'{:.1f}%')
         add_metric('Conditional correction',m.get('correction_percent'),'{:+.2f}%')
+        add_metric('Pitch offset from nearest semitone' if m.get('estimate_basis')=='musical_pitch' else 'Equivalent pitch offset',m.get('pitch_offset_cents'),'{:+.1f} cents')
+        add_metric('Pitch cluster',m.get('pitch_cluster_percent'),'{:.1f}%')
+        add_metric('Measured RPM',m.get('measured_rpm'),'{:.3f}')
+        add_metric('Nominal RPM',m.get('nominal_rpm'),'{:.3f}')
     elif key == 'Likely audio source':
         add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
         freq=(item.get('frequency_clue') or {}).get('metrics') or {}
@@ -857,7 +807,7 @@ def card(label, item, key=None, evidence_plots=None):
         supports=[str(s).strip().rstrip('.') for s in (item.get('evidence') or []) if str(s).strip()]
         if supports:
             origin_summary=('<div class="ac-origin-summary"><strong>Why this ranks first:</strong> '
-                +html.escape('; '.join(supports[:3]))+'.</div>')
+                +html.escape(str((m.get('source_rank') or item.get('result'))))+' has the highest weighted score. See the measurements and totals below.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No unique source fingerprint was confirmed. This is a low-confidence best guess.</div>'
     if key=='Likely audio source' and item.get('supported_stages'):
@@ -873,7 +823,7 @@ def card(label, item, key=None, evidence_plots=None):
     # Show the actual measurement notes across every card, including negative
     # tests. Keep the user-friendly explanation and numerical data together.
     numeric_notes=[str(x) for x in raw_notes if str(x).strip()]
-    if numeric_notes and key!='Analog wear / transport':
+    if numeric_notes and key not in ('Analog wear / transport','Likely audio source','Playback speed'):
         detail_html += ('<div class="ac-measure-head">Measured data &amp; test context</div>'
                         '<ul class="ac-measure-list">'+''.join(
             '<li>'+html.escape(note[:1500])+'</li>' for note in numeric_notes[:24])+'</ul>')
@@ -887,17 +837,14 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import bandwidth_html
         detail_html += bandwidth_html(item)
     if key=='Likely audio source':
-        from evidence_ui import analog_html, bandwidth_html
-        freq=item.get('frequency_clue') or {}
-        detail_html += bandwidth_html(freq, source=item)
-        if (item.get('analog_wear') or {}).get('analog_measurements'):
-            detail_html += '<div class="ac-measure-head">Physical recording characteristics</div>' + analog_html(item['analog_wear'],include_scores=False)
-        if item.get('rotation_evidence'):
-            from evidence_ui import rotation_html
-            detail_html += rotation_html(item['rotation_evidence'])
-    if key=='Likely audio source' and item.get('score_contributions'):
-        from evidence_ui import score_table
-        detail_html += score_table(item['score_contributions'])
+        from evidence_ui import origin_details
+        if numeric_notes:
+            from evidence_ui import table
+            detail_html += table(('File and sampling data',),[(note,) for note in numeric_notes[:5]])
+        detail_html += origin_details(item)
+    if key=='Playback speed':
+        from evidence_ui import speed_html
+        detail_html += speed_html(item)
     if key=='Embedded metadata' and isinstance(item.get('tags'),list) and item['tags']:
         tagrows=[]
         for entry in item['tags'][:90]:
@@ -910,10 +857,6 @@ def card(label, item, key=None, evidence_plots=None):
                            +'<span>'+value+'</span><small>'+source+'</small></div>')
         detail_html += ('<div class="ac-measure-head">Embedded text fields</div>'
                         '<div class="ac-tag-fields">'+''.join(tagrows)+'</div>')
-    if key=='Likely audio source' and isinstance(m.get('clue_scores'),dict):
-        info=sorted(m['clue_scores'].items(),key=lambda t:-t[1])
-        detail_html += '<div class="ac-source-scores">Underlying weighted clue scores (not probabilities): '+html.escape(
-            ' · '.join(f'{name} {val:.1f}' for name,val in info))+'</div>'
     if evidence_plots:
         for entry in evidence_plots[:4 if key=='Likely audio source' else 2]:
             img=entry.get('image_base64','')
@@ -928,6 +871,9 @@ def card(label, item, key=None, evidence_plots=None):
             detail_html += ('<figure class="ac-evidence"><img loading="lazy" '
                             'alt="Measured evidence from the uploaded file" '
                             f'src="data:image/png;base64,{img}" /><figcaption>{caption}</figcaption></figure>')
+    if key=='Likely audio source':
+        from evidence_ui import origin_totals
+        detail_html += origin_totals(item)
     disclosure='Evidence and measured audio characteristics' if key=='Likely audio source' else 'Why?'
     return (f'<section class="ac-card {cls}">'
             f'<div class="ac-top"><span class="ac-icon">{icon}</span>'
@@ -1086,7 +1032,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.9 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.8.0 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     st.markdown('<div class="ac-grid">' + "".join(

@@ -317,7 +317,7 @@ def reference_candidates(windows):
     return out
 
 
-def speed_assessment(windows, tuning=None):
+def _frequency_speed_assessment(windows, tuning=None):
     refs=reference_candidates(windows)
     if refs:
         # Only compare corroborated reference lines. Constant pitch shift
@@ -379,3 +379,83 @@ def speed_assessment(windows, tuning=None):
                            'pitch_votes':tuning['metrics'].get('votes'), 'reference_families':0}}
     return {'result':'No reliable speed reference','certainty':'Not measurable',
             'detail':'No persistent calibrated pilot, TV-scanning or corroborated power-line harmonics were available, and no coherent musical tuning estimate could be obtained. Musical tempo, voice pitch and record-click timing alone cannot establish original playback speed.'}
+
+
+def speed_assessment(windows, tuning=None, rotation=None):
+    """Independent speed tests. RPM is conditional on the nominal disc interpretation.
+
+    Never use a pitch estimate to select RPM. Prefer qualified technical lines,
+    then a credible rotation fit, then musical tuning; weak rotation fits are
+    only a last resort. Show conflicting estimates rather than averaging them.
+    """
+    base = _frequency_speed_assessment(windows, tuning)
+    refs = sorted(reference_candidates(windows),
+                  key=lambda r:(r['reference_grade'],r['sections'],r['prominence_db']),reverse=True)
+    candidates=[]
+    def candidate(kind, basis, ratio, evidence, certainty, **extra):
+        if not math.isfinite(ratio) or ratio<=0:return None
+        out={'kind':kind,'basis':basis,'speed_ratio':ratio,
+             'speed_error_percent':round(100*(ratio-1),3),
+             'correction_percent':round(100*(1/ratio-1),3),
+             'pitch_offset_cents':round(1200*math.log2(ratio),2),
+             'evidence':evidence,'certainty':certainty,**extra}
+        candidates.append(out)
+        return out
+    for r in refs:
+        candidate(r['kind'],'technical_reference',r['observed']/r['nominal'],
+                  f"{r['observed']:.3f} / {r['nominal']:.3f} Hz; {r['sections']} excerpt(s), {r['prominence_db']:.1f} dB prominence",
+                  'Possible' if r['sections']>=2 else 'Tentative',observed_hz=round(r['observed'],3),nominal_hz=r['nominal'],sections=r['sections'])
+    rot=rotation or {}; rm=rot.get('metrics') or {}; nominal=rot.get('nominal_rpm') or rm.get('nominal_rpm')
+    measured=rm.get('measured_rpm'); rpm_test=None
+    if isinstance(nominal,(int,float)) and nominal>0 and isinstance(measured,(int,float)) and measured>0 and .879<=measured/nominal<=1.121:
+        fits=[x for x in rot.get('click_matches',[]) if x.get('rpm')==nominal and isinstance(x.get('measured_rpm'),(int,float)) and x['measured_rpm']>0]
+        values=[x['measured_rpm'] for x in fits] or [measured]
+        spread=100*(max(values)-min(values))/nominal
+        weak=bool(rot.get('display_only_guess') or rot.get('certainty') not in ('High','Strong','Possible') or spread>.75)
+        evidence=(f"{measured:.3f} measured / {nominal:.3f} nominal RPM; {len(fits)} matching excerpt(s); "
+                  f"{rm.get('click_events','unknown')} clicks in strongest fit; {spread:.2f} percentage-point spread between fits. "
+                  +('Sparse, competing or inconsistent timing; weak estimate.' if weak else 'Qualified recurring click pattern.'))
+        rpm_test=candidate('Record rotation','record_rotation',measured/nominal,evidence,'Tentative',
+                  nominal_rpm=nominal,measured_rpm=measured,weak=weak,spread_percent=round(spread,3))
+    pitch=tuning or {}; pm=pitch.get('metrics') or {}; pitch_varies=False
+    if pm.get('deviation_cents') is None:
+        # If coherent excerpts disagree, report the best measured local estimate
+        # rather than inventing an offset for noise or unpitched audio.
+        local=[w.get('tuning') or {} for w in windows]
+        local=[x for x in local if (x.get('metrics') or {}).get('deviation_cents') is not None]
+        if local:
+            pitch=max(local,key=lambda x:(x['metrics'].get('votes',0),x['metrics'].get('fraction',0)))
+            pm=pitch['metrics'];pitch_varies=True
+    pitch_test=None
+    if isinstance(pm.get('deviation_cents'),(int,float)) and math.isfinite(pm['deviation_cents']):
+        off=pm['deviation_cents']; fraction=pm.get('fraction',0)
+        pitch_test=candidate('Musical tuning (A440)','musical_pitch',2**(off/1200),
+            f"{off:+.1f} cents from nearest semitone; {pm.get('votes','unknown')} spectral-peak votes; {100*fraction:.1f}% cluster. "
+            +('Excerpts disagree; strongest local cluster only.' if pitch_varies else 'Assumes original A440 tuning.'),
+            'Tentative',pitch_cluster_percent=round(100*fraction,1),pitch_votes=pm.get('votes'),local_only=pitch_varies)
+    selected=(candidates[0] if refs else rpm_test if rpm_test and not rpm_test['weak'] else pitch_test or rpm_test)
+    if selected is None:
+        return {**base,'speed_tests':[], 'detail':'No qualified reference tone, recurring rotation pattern or coherent musical pitch was measurable; a numeric speed guess would be unsupported.'}
+    # Keep separate comparisons even when a stronger reference wins.
+    basis=selected['basis']; error=selected['speed_error_percent']; corr=selected['correction_percent']
+    threshold=.035 if basis=='technical_reference' else .5
+    label='Near reference speed' if abs(error)<=threshold and basis=='technical_reference' else ('Best guess: near normal speed' if abs(error)<=threshold else f'{"Best guess: " if basis!="technical_reference" else ""}{abs(error):.2f}% {"slow" if error<0 else "fast"}')
+    other_refs=[r for r in candidates if r is not selected and r['basis']=='technical_reference']
+    conflicts=[r for r in other_refs if abs(r['speed_error_percent']-error)>.2]
+    comparisons=[r for r in candidates if r is not selected and abs(r['speed_error_percent']-error)>(.2 if r['basis']=='technical_reference' else .75)]
+    certainty='Tentative' if conflicts or basis!='technical_reference' else selected['certainty']
+    if basis=='technical_reference':
+        detail=(f"Preferred technical reference: {selected['evidence']}. A tone introduced after copying cannot measure an earlier speed error.")
+    elif basis=='record_rotation':
+        detail=(f"Tentative rotation-based estimate: {selected['evidence']} The nominal disc speed is assumed; rhythmic music, competing RPMs or mastering choices may mislead.")
+    else:
+        detail=(f"Pitch-only estimate: {selected['evidence']} No confirmed preferred technical reference was available. Original tuning and nearest-semitone pitch are assumed; larger shifts can wrap by a whole semitone. Alternate tuning and pitch processing can imitate a speed error.")
+    if conflicts:
+        label='Best guess: '+('near reference speed' if abs(error)<=threshold else f'{abs(error):.2f}% {"slow" if error<0 else "fast"}')
+        detail+=' Conflicting reference tones disagree; the highest-ranked reference is shown tentatively, not averaged. Do not apply a single correction without checking the source.'
+    elif comparisons:detail+=' Other tests suggest different speed offsets; these may refer to different recording stages or assumptions. No averaging was performed.'
+    detail+=f' Apparent speed deviation {error:+.3f}%; conditional correction {corr:+.3f}%. Treat this as a listening-test starting point, not a verified original speed.'
+    metrics={k:v for k,v in selected.items() if k not in ('kind','basis','evidence','certainty')}
+    metrics.update(estimate_basis=basis,reference_kind=selected['kind'],references=refs,reference_families=len(refs))
+    return {'result':label,'certainty':certainty,'detail':detail,'metrics':metrics,
+            'speed_tests':candidates,'selected_speed_test':selected['kind'],'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons)}
