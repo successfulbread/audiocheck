@@ -29,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "2.9.7"
+ANALYZER_VERSION = "2.9.8"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1001,6 +1001,52 @@ def _consolidate_hiss(windows):
     return {'result':label,'certainty':cert,'detail':detail,'metrics':metric}
 
 
+def _noise_alignment(envelopes, k, rate):
+    """Locate real high-band noise bursts near a fitted recurrence period.
+
+    Display-only: the autocorrelation detector still decides the RPM. Peaks
+    are independently measured, never placed at predicted positions. A missing
+    or dissimilar burst is left blank. Times here are relative to the excerpt.
+    """
+    z=np.mean([v/max(float(np.std(v)),1e-9) for v in envelopes],axis=0)
+    z=ndimage.gaussian_filter1d(z,1.5)
+    half=max(3,round(rate*.035)); tol=max(2,round(k*.055))
+    peaks=signal.find_peaks(z,distance=max(2,round(rate*.045)),prominence=.35,height=.45)[0]
+    peaks=peaks[(peaks>=half)&(peaks<len(z)-half)]
+    if not len(peaks):return {}
+    # Bound the search, using the most prominent observed bursts as anchors.
+    anchors=peaks[np.argsort(z[peaks])[-32:]]
+    best=None
+    for anchor in anchors:
+        template=z[anchor-half:anchor+half+1]; template=template-template.mean()
+        norm=np.linalg.norm(template)
+        if norm<1e-8:continue
+        rows=[]
+        for turn in range(8):
+            expected=int(anchor+turn*k)
+            if expected+tol+half>=len(z):break
+            left=np.searchsorted(peaks,expected-tol); right=np.searchsorted(peaks,expected+tol,side='right')
+            candidates=[]
+            for q in peaks[left:right]:
+                if turn==0 and q!=anchor:continue
+                seg=z[q-half:q+half+1]; seg=seg-seg.mean()
+                similarity=float(np.dot(template,seg)/max(norm*np.linalg.norm(seg),1e-9))
+                if similarity>=.60:
+                    candidates.append((similarity-.15*abs(q-expected)/tol, int(q),similarity))
+            if candidates:
+                _,q,similarity=max(candidates)
+                rows.append((turn,q,similarity))
+        if len(rows)<3:continue
+        rank=(len(rows),sum(v[2] for v in rows),-sum(abs(v[1]-anchor-v[0]*k) for v in rows))
+        if best is None or rank>best[0]:best=(rank,rows)
+    if best is None:return {}
+    rows=best[1]
+    return {'event_times_s':[round(q/rate,5) for _,q,_ in rows],
+            'revolutions':[int(turn) for turn,_,_ in rows],
+            'shape_similarity':[round(sim,3) for _,_,sim in rows],
+            'tolerance_s':round(tol/rate,5)}
+
+
 def _rotational_noise_window(audio, original_rate):
     """Find recurring broadband noise texture, independent of discrete clicks.
 
@@ -1014,7 +1060,7 @@ def _rotational_noise_window(audio, original_rate):
     top=min(10000.,original_rate*.46,fs*.46)
     bands=[(400,2200),(max(2300.,top*.45),top*.92),(max(3000.,top*.65),top)]
     if any(b<=a for a,b in bands):return []
-    curves=[]
+    curves=[]; envelopes=[]
     for lo,hi in bands:
         y=signal.sosfilt(signal.butter(3,[lo,hi],fs=fs,btype='bandpass',output='sos'),x)
         z=y[:len(y)//hop*hop].reshape(-1,hop)
@@ -1024,6 +1070,7 @@ def _rotational_noise_window(audio, original_rate):
         if not curves:base_power=np.mean(power)
         e=np.log(power+1e-15);e-=ndimage.median_filter(e,size=41)
         e=np.clip(e,*np.percentile(e,[2,98]));e-=e.mean()
+        envelopes.append(e)
         c=signal.correlate(e,e,method='fft')[len(e)-1:]
         if c[0]<1e-9:return []
         curves.append(c[:int(rate*5.0)+5]/c[0])
@@ -1037,7 +1084,10 @@ def _rotational_noise_window(audio, original_rate):
         if one<.085 or two<.065 or contrast<.045:continue
         score=.65*one+.35*two
         out.append({'rpm':round(float(60*rate/k),3),'period_s':round(float(k/rate),5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':round(music,4),'score':round(score,4)})
-    return sorted(out,key=lambda v:v['score'],reverse=True)[:12]
+    candidates=sorted(out,key=lambda v:v['score'],reverse=True)[:12]
+    for v in candidates:
+        v['noise_alignment']=_noise_alignment(envelopes[1:],round(v['period_s']*rate),rate)
+    return candidates
 
 
 def _consolidate_rotational_noise(windows):

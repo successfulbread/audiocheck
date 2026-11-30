@@ -36,7 +36,7 @@ def score_table(contributions,only=None):
     return heading('Evidence used in the source ranking','Positive and negative points are heuristic weights, not probabilities. Each line is a clue or an explicit conflict adjustment.',table(('Source','Points','Reason'),rows))
 
 
-def click_alignment_html(fit):
+def click_alignment_html(fit, *, noise=False, inner=False, label=None):
     """Show a representative run of actual clicks against evenly spaced turns.
 
     Anchor the expected timing to the first displayed click; a blank turn is
@@ -70,8 +70,8 @@ def click_alignment_html(fit):
         # A true time-scale position within one period-wide cell. Out-of-cell
         # offsets are clipped for display only, and retain their numeric value.
         pos=max(2,min(98,50+100*delta/period)) if delta is not None else 50
-        dot=('<span class="ac-rpm-dot" style="left:'+f'{pos:.3f}'+'%"></span>' if observed is not None else '')
-        measured=timestamp(observed) if observed is not None else 'No click'
+        dot=('<span class="'+('ac-rpm-noise-dot' if noise else 'ac-rpm-dot')+'" style="left:'+f'{pos:.3f}'+'%"></span>' if observed is not None else '')
+        measured=timestamp(observed) if observed is not None else ('No noise match' if noise else 'No click')
         offset=f'{delta*1000:+.1f} ms' if delta is not None else 'Missed turn'
         cells.append('<div class="ac-rpm-turn"><div class="ac-rpm-turn-label">Turn '+str(r-start+1)+'</div>'
             '<div class="ac-rpm-track"><span class="ac-rpm-tick"></span>'+dot+'</div>'
@@ -81,14 +81,22 @@ def click_alignment_html(fit):
     for (r0,t0),(r1,t1) in zip(run,run[1:]):
         turns=r1-r0
         gaps.append(f'{t1-t0:.4f} s observed vs {turns*period:.4f} s expected'+(f' ({turns} turns)' if turns>1 else ''))
-    return ('<div class="ac-rpm-plot"><div class="ac-rpm-title">Matched click locations — clearest sequence</div>'
-        '<div class="ac-rpm-description">The blue dots are real clicks; grey vertical lines mark where each next turn is expected. '
-        'The first click anchors the timing. Each column is one rotation, '+f'{period:.5f}'+' s apart. '
-        'Showing '+str(len(run))+' matched clicks from the strongest fit. Scroll sideways if needed.</div>'
-        '<div class="ac-rpm-legend"><span><i class="ac-rpm-key-dot"></i> Actual click</span><span><i class="ac-rpm-key-tick"></i> Expected turn</span></div>'
+    title=label or ('Matched noise bursts' if noise else 'Matched click locations — clearest sequence')
+    body=('<div class="ac-rpm-run"><div class="ac-rpm-title">'+esc(title)+'</div>'
+        '<div class="ac-rpm-description">'+str(len(run))+' of '+str(end-start+1)+' turns have a matched '+('noise burst' if noise else 'click')+' · '+f'{period:.4f} s/turn · {60/period:.2f} RPM'+'</div>'
         '<div class="ac-rpm-scroll"><div class="ac-rpm-sequence">'+''.join(cells)+'</div></div>'
-        '<div class="ac-rpm-description">In each column: actual time, expected time, and timing difference in milliseconds. No click means no matched click on that turn.</div>'
-        '<div class="ac-rpm-gaps"><strong>Observed vs expected gaps:</strong> '+esc('; '.join(gaps[:3]))+(' …' if len(gaps)>3 else '')+'</div></div>')
+        '<div class="ac-rpm-gaps">'+(('<strong>Observed vs expected gaps:</strong> '+esc('; '.join(gaps[:2]))+'; see timing differences above for remaining turns.') if len(gaps)>3 else '<strong>Observed vs expected gaps:</strong> '+esc('; '.join(gaps)))+'</div></div>')
+    if inner:return body
+    return '<div class="ac-rpm-plot">'+_rotation_legend()+body+'</div>'
+
+
+def _rotation_legend():
+    return ('<div class="ac-rpm-description">Each column is one predicted turn, anchored to the first observed event in that sequence. '
+            'Each marker shows a measured time, not an invented event. Blank turns have no matching event. '
+            'Below each marker: actual time, expected time and difference. Scroll sideways if needed.</div>'
+            '<div class="ac-rpm-legend"><span><i class="ac-rpm-key-dot"></i> Actual click</span>'
+            '<span><i class="ac-rpm-key-noise"></i> Similar noise burst</span>'
+            '<span><i class="ac-rpm-key-tick"></i> Expected turn</span></div>')
 
 
 def rotation_assessment(item):
@@ -135,7 +143,7 @@ def _selected_rotation_fits(item):
 
 
 def surface_rotation_html(texture):
-    """One row per excerpt, actual correlation at one/two turns, no fake waveform."""
+    """Measured noise bursts displayed with the same turn grid as clicks."""
     rpm=texture.get('measured_rpm')
     if not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:return ''
     readings={v.get('excerpt'):v for v in texture.get('excerpts',[]) if isinstance(v.get('rpm'),(int,float)) and v['rpm']>0}
@@ -146,34 +154,31 @@ def surface_rotation_html(texture):
         if not v:
             rows.append('<p>Excerpt '+str(i)+': No matching repetition at this speed.</p>');continue
         period=v.get('period_s') or 60/v['rpm']
-        bars=[]
-        for title,key in [('After one turn','correlation'),('After two turns','second_turn_correlation'),('Musical-band repetition','music_correlation')]:
-            x=v.get(key)
-            if isinstance(x,(int,float)) and math.isfinite(x):
-                bars.append('<div class="ac-rotation-bar"><span>'+esc(title)+'</span><span class="ac-rotation-bar-track"><i style="width:'+f'{100*max(0,min(1,x)):.1f}'+'%"></i></span><strong>'+f'{x:.2f}'+'</strong></div>')
-        start=(' at '+timestamp(v['start_seconds'])) if 'start_seconds' in v else ''
-        rows.append('<div class="ac-rotation-reading"><strong>Excerpt '+str(i)+esc(start)+': '+f'{v["rpm"]:.2f} RPM'+'</strong><div>'+f'Noise repeats every {period:.4f} s.'+'</div>'+''.join(bars)+'</div>')
-    return ('<div class="ac-rpm-plot ac-texture-plot"><div class="ac-rpm-title">Repeating surface noise</div>'
-        '<p>'+f'{texture.get("matched_sections",len(readings))} of {total} excerpts match. Median: {rpm:.2f} RPM. '+
-        'The measurements compare recurring noise after one and two rotations, not individual clicks. Stronger noise repetition than musical repetition supports a disc; these similarity scores are not confidence percentages.</p>'+''.join(rows)+'</div>')
+        loc=v.get('noise_alignment') or {}; start=v.get('start_seconds')
+        times=[t+(start or 0) for t in loc.get('event_times_s',[])]
+        title=f'Excerpt {i} · {v["rpm"]:.2f} RPM'
+        if start is not None:title+=' · starts at '+timestamp(start)
+        graph=click_alignment_html({'period_s':period,'click_times_s':times,'phase_groups':[{'click_times_s':times,'revolutions':loc.get('revolutions',[])}]},noise=True,inner=True,label=title) if times and start is not None else ''
+        note=''
+        if not graph:note='<p>No distinct matching bursts could be localized. The estimate is based on similarity of the whole noise texture, not individual clicks or timed bursts.</p>'
+        # The original autocorrelation metrics are kept in the expandable evidence table.
+        rows.append('<div class="ac-rotation-reading">'+(graph or '<strong>'+esc(title)+'</strong>')+note+'</div>')
+    return ('<div class="ac-texture-plot"><div class="ac-rpm-title">Repeating surface noise</div>'
+        '<p>'+f'{texture.get("matched_sections",len(readings))} of {total} excerpts match at about {rpm:.2f} RPM. '
+        'Orange diamonds mark similar measured bursts where identifiable. Noise bursts are not confirmed clicks; their alignment illustrates the same noise measurement, not independent corroboration.</p>'+''.join(rows)+'</div>')
 
 
 def rotation_graph_html(item):
     _,selected=_selected_rotation_fits(item)
     graph=''
-    for fit in sorted(selected,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))),reverse=True):
-        graph=click_alignment_html(fit)
-        if graph:break
-    if selected:
-        readings=[]
-        for v in sorted(selected,key=lambda v:v.get('start_seconds') or 0):
-            rpm=v.get('measured_rpm') or 60/v['period_s']
-            start=timestamp(v.get('start_seconds'))
-            count=len(v.get('click_times_s') or [])
-            status='Tentative fit' if item.get('display_only_guess') or v.get('tentative_fit') or v.get('rhythm_like') else 'Selected fit'
-            readings.append('<div class="ac-rotation-reading">'+esc(f'{start} · {rpm:.2f} RPM · {count} matched clicks · {status}')+'</div>')
-        graph+='<div class="ac-rpm-plot"><div class="ac-rpm-title">Click results by excerpt</div>'+''.join(readings)+'</div>' if len(selected)>1 else ''
-    return graph+surface_rotation_html(item.get('surface_rotation') or {})
+    # Display one clear run per selected excerpt/fit using the shared layout.
+    for fit in sorted(selected,key=lambda v:v.get('start_seconds') or 0):
+        title='Matched click locations'
+        if len(selected)>1:title+=' · '+timestamp(fit.get('start_seconds'))
+        graph+=click_alignment_html(fit,inner=True,label=title)
+    texture=surface_rotation_html(item.get('surface_rotation') or {})
+    if not graph and not texture:return ''
+    return '<div class="ac-rpm-plot"><div class="ac-rpm-title">Rotation pattern — clicks and noise</div>'+_rotation_legend()+graph+texture+'</div>'
 
 
 def rotation_evidence_details(item):
@@ -207,15 +212,17 @@ def rotation_evidence_details(item):
             summary.append((timestamp(start),len(positions),'Selected click fit' if selected else 'No selected click fit'))
         out+='<details class="ac-raw"><summary>Click screening by excerpt</summary>'+table(('Excerpt start','Distinct click candidates','Result'),summary)+'</details>'
     noise=item.get('rotation_noise_trials') or []
+    if not noise:
+        noise=[{'excerpt':v.get('excerpt'),'start_seconds':v.get('start_seconds'),'candidates':[v]} for v in (item.get('surface_rotation') or {}).get('excerpts',[])]
     if noise:
         chosen={(v.get('excerpt'),v.get('rpm')) for v in (item.get('surface_rotation') or {}).get('excerpts',[])}
         nrows=[]
         for section in noise:
             i=section.get('excerpt'); start=timestamp(section.get('start_seconds'))
             for v in section.get('candidates') or []:
-                nrows.append((i,start,f(v.get('rpm')),f(v.get('period_s'),5),f(v.get('correlation'),3),f(v.get('second_turn_correlation'),3),f(v.get('music_correlation'),3),'Matching excerpt' if (i,v.get('rpm')) in chosen else 'Unconfirmed candidate'))
-            if not section.get('candidates'):nrows.append((i,start,'—','—','—','—','—','No qualifying candidate'))
-        out+='<details class="ac-raw"><summary>All surface-noise measurements and alternatives</summary>'+table(('Excerpt','Start','RPM','Seconds/turn','One-turn similarity','Two-turn similarity','Music similarity','Evidence'),nrows)+'</details>'
+                nrows.append((i,start,f(v.get('rpm')),f(v.get('period_s'),5),f(v.get('correlation'),3),f(v.get('second_turn_correlation'),3),f(v.get('music_correlation'),3),'Matching excerpt' if (i,v.get('rpm')) in chosen else 'Unconfirmed candidate', ', '.join(timestamp((section.get('start_seconds') or 0)+t) for t in (v.get('noise_alignment') or {}).get('event_times_s',[])) or 'None localized'))
+            if not section.get('candidates'):nrows.append((i,start,'—','—','—','—','—','No qualifying candidate','—'))
+        out+='<details class="ac-raw"><summary>All noise measurements and alternatives</summary>'+table(('Excerpt','Start','RPM','Seconds/turn','After one turn','After two turns','Music similarity','Evidence','Matched noise burst times'),nrows)+'</details>'
     return out
 
 
@@ -252,7 +259,10 @@ def rotation_html(item, compact=False, show_graph=True):
     locations=', '.join(timestamp(t/1000) for t in times) or 'None detected'
     content=heading('Actual click positions',f'{len(times)} distinct timestamps from the start of the recording (minutes:seconds.milliseconds).',
                     '<div class="ac-click-list" style="color:#000;background:#fff">'+esc(locations)+'</div>')
-    return output+(f'<details class="ac-raw ac-click-measurements"><summary>Click measurements ({len(times)} detected)</summary>'+content+'</details>')
+    noise_times=sorted({round((v.get('start_seconds',0)+t)*1000) for v in texture.get('excerpts',[]) for t in (v.get('noise_alignment') or {}).get('event_times_s',[])})
+    if noise_times:content+=heading('Matched noise burst positions',f'{len(noise_times)} localized noise bursts (not confirmed clicks).','<div class="ac-click-list" style="color:#000;background:#fff">'+esc(', '.join(timestamp(t/1000) for t in noise_times))+'</div>')
+    label=(f'Click / noise measurements ({len(times)} clicks; {len(noise_times)} matched noise bursts)' if texture else f'Click measurements ({len(times)} detected)')
+    return output+('<details class="ac-raw ac-click-measurements"><summary>'+esc(label)+'</summary>'+content+'</details>')
 
 
 def analog_html(item,include_scores=True, origin=None, tests=None):
