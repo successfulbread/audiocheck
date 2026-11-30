@@ -1,4 +1,4 @@
-"""AudioCheQ v2.7.6 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.7.7 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.7.6"
-REQUIRED_ENGINE_VERSION = "2.7.6"
-st.set_page_config(page_title="AudioCheQ v2.7.6 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.7.7"
+REQUIRED_ENGINE_VERSION = "2.7.7"
+st.set_page_config(page_title="AudioCheQ v2.7.7 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.7.6 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.7.6 is missing its audio engine file.")
+    st.error("AudioCheQ v2.7.7 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.7.6 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.7.7 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.7.6 audio engine.")
+    st.error("AudioCheQ could not load its v2.7.7 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.7.6 package if your v2.7.6 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.7.7 package if your v2.7.7 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -293,7 +293,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.6</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.7</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -337,7 +337,6 @@ LABELS = {
     'NDR-style 10 kHz dip': ('10 kHz broadcast-filter dip', '&#9836;'),
     'Stereo / phase': ('Channels & phase balance', '&#8646;'),
     'Vinyl rotation': ('Record rotation', '&#9673;'),
-    'Audio bandwidth': ('Frequency range & cutoff', '&#8987;'),
     'Likely power system': ('Electrical hum', '&#9889;'),
     'Radio / TV signals': ('TV scanning signals', '&#9737;'),
     'FM stereo pilot': ('FM stereo pilot (19 kHz)', '&#9687;'),
@@ -472,12 +471,12 @@ def why(key, item):
         tested=fm.get('tested_sections') or 0
         nyquist=fm.get('nyquist_khz')
         if isinstance(cutoff,(float,int)):
-            ctext=f' Measured upper-frequency reach: approximately {cutoff:.1f} kHz'
+            ctext=f' Estimated frequency-response edge or reach: approximately {cutoff:.1f} kHz'
             if sharp:
                 ctext+=f'; a sharp high-frequency decline appeared in {sharp}/{tested} sampled sections'
             if isinstance(nyquist,(int,float)) and cutoff >= nyquist-1.3:
                 ctext+=f'. The {nyquist:.1f} kHz file Nyquist limit may explain this ceiling, not the original source'
-            elif 13<=cutoff<=17.5:
+            elif 13<=cutoff<=17.5 and sharp:
                 ctext+='. This is compatible with FM audio filtering around 15 kHz, but some MP3 encoding and later processing create similar limits'
             else:
                 ctext+='. That number alone does not identify the medium'
@@ -516,11 +515,11 @@ def why(key, item):
         period = number('fitted_rotation_period_s', 3)
         err = number('click_fit_error_ms', 1)
         if positive and count and period:
-            return (f'RPM means revolutions per minute. {count} short clicks repeat about every {period} seconds, '
-                    'a spacing that resembles a particular record rotation speed.'
+            return (f'RPM means revolutions per minute. {count} observed clicks fit a shared rotation period of {period} seconds. '
+                    'They may occupy several distinct angular positions, skip turns or start at different times.'
                     + (f' The fit varies by about {err} milliseconds (thousandths of a second).' if err else '')
                     + ' A scratch or defect can click once per revolution, but repeated percussion or editing can mimic the same pattern.')
-        return 'No convincing repeating click sequence matched 33⅓, 45 or 78 RPM. A quiet record transfer may have no usable rotational clicks.'
+        return (detail or 'No convincing repeating click pattern matched 33⅓, 45 or 78 RPM.') + ' A quiet record transfer may have no usable rotational clicks; a competing fit may also prevent a unique RPM estimate.'
 
     if key == 'Disc surface noise':
         if positive:
@@ -807,7 +806,9 @@ def card(label, item, key=None, evidence_plots=None):
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
         add_metric('Aligned clicks',m.get('click_events'))
-        add_metric('Click interval',m.get('fitted_rotation_period_s'),'{:.3f} s')
+        add_metric('Rotation period',m.get('fitted_rotation_period_s'),'{:.4f} s')
+        add_metric('Click groups',m.get('phase_group_count'))
+        add_metric('Linked pairs',m.get('linked_pairs'))
     elif key == 'Wow and flutter':
         add_metric('Wobble RMS',m.get('rms_cents'),'{:.2f} cents')
         add_metric('Wobble rate',m.get('rate_hz'),'{:.2f} Hz')
@@ -820,7 +821,8 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Likely audio source':
         add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
         freq=(item.get('frequency_clue') or {}).get('metrics') or {}
-        add_metric('Estimated cutoff / range',freq.get('estimated_cutoff_khz'),'{:.2f} kHz')
+        add_metric('Filter edge / spectral reach',freq.get('estimated_cutoff_khz'),'{:.2f} kHz')
+        add_metric('Raw spectral reach',freq.get('raw_reach_khz'),'{:.2f} kHz')
         add_metric('FM filter edge',freq.get('fm_edge_khz'),'{:.2f} kHz')
         add_metric('AM filter edge',freq.get('am_edge_khz'),'{:.2f} kHz')
         add_metric('Broad high-band excerpts',f"{freq.get('broad_high_sections')}/{freq.get('tested_sections')}" if freq.get('tested_sections') else None)
@@ -877,7 +879,8 @@ def card(label, item, key=None, evidence_plots=None):
         detail_html += bandwidth_html(item)
     if key=='Likely audio source':
         from evidence_ui import analog_html, bandwidth_html
-        detail_html += bandwidth_html(item.get('frequency_clue') or {})
+        freq=item.get('frequency_clue') or {}
+        detail_html += bandwidth_html(freq, source=item)
         if (item.get('analog_wear') or {}).get('analog_measurements'):
             detail_html += '<div class="ac-measure-head">Physical recording characteristics</div>' + analog_html(item['analog_wear'],include_scores=False)
         if item.get('rotation_evidence'):
@@ -1074,7 +1077,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.6 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.7 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     st.markdown('<div class="ac-grid">' + "".join(

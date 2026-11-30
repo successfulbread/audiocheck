@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.7.6"
+ANALYZER_VERSION = "2.7.7"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -428,7 +428,7 @@ def _click_candidates(x, fs):
     global_gate = max(med * 7.0, float(np.percentile(env, 99.3)) * 1.1)
     peaks, _ = signal.find_peaks(env, height=global_gate,
                                  prominence=global_gate * .6,
-                                 distance=max(1, int(.085 * rate / hop)))
+                                 distance=max(1, int(.035 * rate / hop)))
     if len(peaks) == 0:
         return np.empty(0, dtype=float)
     widths = signal.peak_widths(env, peaks, rel_height=.5)[0] * hop / rate
@@ -438,83 +438,169 @@ def _click_candidates(x, fs):
 
 
 def _rotation_matches(times, target_period, relaxed=False):
-    """Look for aligned *impulsive* clicks; relaxed matches stay tentative.
+    """Fit several recurring angular positions to a common revolution period.
 
-    A musical beat alone is not admissible: input times must already have passed
-    the short-duration high-pass click filter. Require consecutive turns, a
-    stable fitted period and reasonable coverage to reject accidental grids.
+    Every eligible impulse is compared with every other one. Integer-turn
+    separations propose periods; separate phase tracks may start/stop at any
+    turn, miss turns, and have more than one defect per revolution. An impulse
+    can support only one track. Timing alone cannot authenticate vinyl.
     """
-    min_events = 5 if relaxed else 9
-    if len(times) < min_events or len(times) > 320:
-        return None
-    speed_dev = .045 if relaxed else .025
-    periods = [target_period]
-    dt = times[:, None] - times[None, :]
-    positive = dt[dt > .2]
-    for mult in range(1, 14):
-        candidates = positive / mult
-        candidates = candidates[(candidates > target_period * (1-speed_dev)) &
-                                (candidates < target_period * (1+speed_dev))]
-        if candidates.size:
-            hist, edges = np.histogram(candidates, bins=30,
-                range=(target_period * (1-speed_dev), target_period * (1+speed_dev)))
-            for idx in np.argsort(hist)[-3:]:
-                if hist[idx] >= 2:
-                    periods.append(float((edges[idx] + edges[idx+1])/2))
-    best = None
-    for period in sorted(set(round(p, 5) for p in periods)):
-        tol = min(.035 if relaxed else .018, period * (.024 if relaxed else .012))
-        for anchor in times:
-            nturn = np.rint((times-anchor)/period).astype(int)
-            residual = np.abs(times-(anchor+nturn*period))
-            picked = residual < tol
-            if picked.sum() < min_events:
-                continue
-            keep = {}
-            for idx, t, err in zip(nturn[picked],times[picked],residual[picked]):
-                if idx not in keep or err < keep[idx][1]:
-                    keep[idx] = (float(t), float(err))
-            if len(keep) < min_events:
-                continue
-            keys = np.array(sorted(keep))
-            vals = np.array([keep[k][0] for k in keys])
-            span = (keys[-1]-keys[0])*period
-            coverage = len(keys)/(keys[-1]-keys[0]+1)
-            neighbors = int(np.count_nonzero(np.diff(keys)==1))
-            if span < (7 if relaxed else 15) or coverage < (.44 if relaxed else .60) or neighbors < (3 if relaxed else 7):
-                continue
-            slope, offset = np.polyfit(keys.astype(float),vals,1)
-            if abs(slope-target_period) > target_period*speed_dev:
-                continue
-            fiterr = float(np.sqrt(np.mean((vals-(slope*keys+offset))**2)))
-            if fiterr > (.023 if relaxed else .010):
-                continue
-            fraction = len(keys)/max(len(times),1)
-            if fraction < (.085 if relaxed else .17):
-                continue
-            score = len(keys)*coverage/(1+fiterr*80)
-            if best is None or score > best['score']:
-                best = {'score':score,'events':len(keys),'pairs':neighbors,
-                        'span':span,'period':float(slope), 'fit_ms':fiterr*1000,
-                        'relaxed':relaxed,'click_times_s':[round(float(v),4) for v in vals]}
+    from scipy.stats import binom
+    times=np.unique(np.asarray(times,dtype=float))
+    times=times[np.isfinite(times)]
+    if len(times)<5 or len(times)>600: return None
+    dev=.045 if relaxed else .025
+    lo,hi=target_period*(1-dev),target_period*(1+dev)
+    dt=(times[None,:]-times[:,None])[np.triu_indices(len(times),1)]
+    turns=np.maximum(1,np.rint(dt/target_period).astype(int))
+    # Evaluate all plausible integer separations, including long skips.
+    # At large separations speed drift can shift the nearest nominal integer.
+    proposed=[]
+    for shift in (-2,-1,0,1,2):
+        n=turns+shift; valid=n>0
+        p=dt[valid]/n[valid]; p=p[(p>=lo)&(p<=hi)]
+        if len(p): proposed.append(p)
+    if not proposed:return None
+    proposed=np.concatenate(proposed)
+    hist,edges=np.histogram(proposed,bins=max(24,int((hi-lo)/.0008)),range=(lo,hi))
+    peaks=signal.find_peaks(np.r_[0,hist,0])[0]-1
+    ranked=sorted(peaks,key=lambda i:hist[i],reverse=True)[:12]
+    periods=[target_period]
+    for i in ranked:
+        if hist[i]<2:continue
+        subset=proposed[(proposed>=edges[i])&(proposed<=edges[i+1])]
+        if len(subset):periods.append(float(np.median(subset)))
+    rate=len(times)/max(times[-1]-times[0],1.)
+    def tracks_for(period):
+        tol=min(.038 if relaxed else .022,period*(.030 if relaxed else .018))
+        # Fold all impulses around each candidate phase, including wraparound.
+        delta=times[None,:]-times[:,None]
+        revolutions=np.rint(delta/period).astype(int)
+        errors=np.abs(delta-revolutions*period)
+        counts=(errors<=tol).sum(axis=1)
+        order=np.argsort(-counts,kind='stable')
+        unused=np.ones(len(times),dtype=bool); tracks=[]
+        # Greedy disjoint phase groups, with one click at most per revolution
+        # within each group. Closely spaced groups still remain separate.
+        for anchor in order:
+            if counts[anchor]<4:break
+            inds=np.flatnonzero((errors[anchor]<=tol)&unused)
+            if len(inds)<4:continue
+            keep={}
+            for idx in inds:
+                turn=int(revolutions[anchor,idx]); err=errors[anchor,idx]
+                if turn not in keep or err<errors[anchor,keep[turn]]:keep[turn]=idx
+            keys=np.array(sorted(keep)); ix=np.array([keep[k] for k in keys]); vals=times[ix]
+            count=len(keys)
+            if count<4:continue
+            width=int(keys[-1]-keys[0]+1); coverage=count/width
+            gaps=np.diff(keys); adjacent=int(np.sum(gaps==1)); short=int(np.sum(gaps<=2))
+            span=(width-1)*period
+            # A later-starting track is judged over its own observed span.
+            if span<max(3*period,4.) or coverage<(.32 if relaxed else .44) or short<2:continue
+            # Reject chance clusters in dense click/crackle recordings.
+            chance=float(binom.sf(count-1,width,min(.85,2*tol*rate)))
+            if chance>(.025 if relaxed else .008):continue
+            slope,offset=np.polyfit(keys.astype(float),vals,1)
+            if not lo<=slope<=hi or abs(slope-period)>max(.0025,2*tol/max(width-1,1)):continue
+            err=float(np.sqrt(np.mean((vals-(period*keys+np.mean(vals-period*keys)))**2)))
+            if err>(.018 if relaxed else .010):continue
+            # Account for fitting the anchor, period and inspecting many phases.
+            # Use the measured residual to distinguish genuinely tight tracks
+            # from chance near-misses among dense crackle. This is an internal
+            # screening statistic, not a calibrated probability of vinyl.
+            effective_tol=max(.005, min(tol,2.8*err))
+            chance=min(1.,len(times)*float(binom.sf(count-2,width-1,min(.85,2*effective_tol*rate))))
+            tracks.append({'ix':ix,'turns':keys,'vals':vals,'coverage':coverage,'span':span,
+                           'adjacent':adjacent,'short':short,'error':err,'chance':chance})
+            unused[ix]=False
+            if len(tracks)>=12:break
+        return tracks
+    best=None
+    for period in sorted(set(round(p,6) for p in periods)):
+        tracks=tracks_for(period)
+        if not tracks:continue
+        # Refine the shared period using within-track centered regression,
+        # rather than fitting an artificial gap between separate defects.
+        num=den=0.
+        for t in tracks:
+            k=t['turns']-np.mean(t['turns']); v=t['vals']-np.mean(t['vals'])
+            num+=float(k@v); den+=float(k@k)
+        refined=num/den if den else period
+        if not lo<=refined<=hi:continue
+        tracks=tracks_for(refined)
+        if not tracks:continue
+        events=sum(len(t['ix']) for t in tracks)
+        max_events=max(len(t['ix']) for t in tracks)
+        all_ix=np.sort(np.concatenate([t['ix'] for t in tracks])); vals=times[all_ix]
+        span=float(vals[-1]-vals[0]); adjacent=sum(t['adjacent'] for t in tracks)
+        short=sum(t['short'] for t in tracks)
+        coverage=float(np.average([t['coverage'] for t in tracks],weights=[len(t['ix']) for t in tracks]))
+        err=float(np.sqrt(np.average([t['error']**2 for t in tracks],weights=[len(t['ix']) for t in tracks])))
+        if (events<(5 if relaxed else 9) or max_events< (5 if len(tracks)==1 else 4)
+                or span<(6 if relaxed else 10) or short<(3 if relaxed else 6)
+                or events/len(times)<(.075 if relaxed else .12)):
+            continue
+        # Four isolated coincidences cannot alone establish a speed. Multiple
+        # recurring phases count, but dense repeating musical grids are weak.
+        if len(tracks)>1 and max_events<5 and events<8:continue
+        if not relaxed and coverage<.53:continue
+        # Searching many possible periods and phase offsets creates accidental
+        # matches. Combine evidence only for disjoint tracks sharing one fitted
+        # period, and require evidence beyond the search multiplicity.
+        evidence_log=sum(-math.log10(max(t['chance'],1e-100)) for t in tracks)
+        if evidence_log < (3.5 if relaxed else 4.0):continue
+        phase_groups=[]
+        for t in tracks:
+            k=t['turns']; v=t['vals']; phase=float(np.mean(v-refined*k)%refined)
+            phase_groups.append({'phase_s':round(phase,5),'click_times_s':[round(float(x),4) for x in v],
+                                 'revolutions':[int(x-k[0]) for x in k], 'events':len(k),
+                                 'missing_turns':int(k[-1]-k[0]+1-len(k)),
+                                 'coverage':round(t['coverage'],3),'fit_ms':round(t['error']*1000,2),
+                                 'consecutive_pairs':t['adjacent'],'linked_pairs':int(len(k)*(len(k)-1)//2)})
+        phase_groups.sort(key=lambda t:t['phase_s'])
+        connections=sum(t['linked_pairs'] for t in phase_groups)
+        score=events*coverage/(1+err*80)*(1+.12*min(len(tracks)-1,3))
+        if best is None or score>best['score']:
+            best={'score':score,'events':events,'pairs':adjacent,'linked_pairs':connections,
+                  'short_links':short,'span':span,'period':float(refined),'fit_ms':err*1000,
+                  'relaxed':relaxed,'click_times_s':[round(float(v),4) for v in vals],
+                  'phase_groups':phase_groups,'candidate_count':len(times),'coverage':coverage,
+                  'missing_turns':sum(t['missing_turns'] for t in phase_groups)}
     return best
 
-def _vinyl_window(audio):
-    records = {}
-    for ch in range(2):
-        times = _click_candidates(audio[:, ch].astype(float), SAMPLE_RATE)
-        duration = len(audio) / SAMPLE_RATE
-        if len(times) < 5 or len(times) > duration * 10:
-            continue
-        for rpm, period in ((33.333, 1.8), (45.0, 4/3), (78.0, 60/78)):
-            strict = _rotation_matches(times, period, relaxed=False)
-            evidence = strict or _rotation_matches(times, period, relaxed=True)
-            if evidence and (rpm not in records or evidence['score'] > records[rpm]['score']):
-                records[rpm] = {**evidence,'channel': 'L' if ch==0 else 'R'}
-    if not records:
-        return None
-    ranked = sorted(records.items(),key=lambda item:(not item[1]['relaxed'],item[1]['score']),reverse=True)
-    if len(ranked)>1 and ranked[0][1]['relaxed']==ranked[1][1]['relaxed'] and ranked[0][1]['score'] < ranked[1][1]['score']*1.22:
+
+def _vinyl_window(audio, diagnostics=None):
+    # Detect every channel independently, then also search the union so defects
+    # that are clearer in different channels can still share a rotation fit.
+    channels=[_click_candidates(audio[:,ch].astype(float),SAMPLE_RATE) for ch in range(min(2,audio.shape[1]))]
+    names=['L','R'][:len(channels)]
+    if len(channels)==2:
+        joined=np.sort(np.concatenate(channels))
+        merged=[]
+        for t in joined:
+            if not merged or t-merged[-1]>.008: merged.append(float(t))
+        channels.append(np.array(merged)); names.append('L/R combined')
+    if diagnostics is not None:
+        diagnostics['channels']=[{'channel':name,'click_times_s':[round(float(t),4) for t in times]} for name,times in zip(names,channels)]
+        diagnostics['speed_trials']=[]
+    records={}
+    for name,times in zip(names,channels):
+        if len(times)<5 or len(times)>600: continue
+        # Identical mono/stereo candidate sets need not be tested three times.
+        prior=names.index(name)
+        if any(np.array_equal(times,x) for x in channels[:prior]):continue
+        for rpm,period in ((33.333,1.8),(45.0,4/3),(78.0,60/78)):
+            strict=_rotation_matches(times,period,relaxed=False)
+            evidence=strict or _rotation_matches(times,period,relaxed=True)
+            if evidence and (rpm not in records or (not evidence['relaxed'],evidence['score'])>(not records[rpm]['relaxed'],records[rpm]['score'])):
+                records[rpm]={**evidence,'channel':name}
+    ranked=sorted(records.items(),key=lambda x:x[1]['score']*(1.15 if not x[1]['relaxed'] else 1),reverse=True)
+    if diagnostics is not None:
+        diagnostics['speed_trials']=[{'rpm':rpm,**v} for rpm,v in ranked]
+    if not ranked:return None
+    if len(ranked)>1 and ranked[0][1]['score']*(1.15 if not ranked[0][1]['relaxed'] else 1)<ranked[1][1]['score']*(1.15 if not ranked[1][1]['relaxed'] else 1)*1.22:
+        if diagnostics is not None: diagnostics['ambiguous']=True
         return None
     return {'rpm':ranked[0][0],**ranked[0][1]}
 
@@ -736,30 +822,32 @@ def _consolidate_vinyl(windows):
     hits=[w['vinyl'] for w in windows if w['vinyl']]
     if not hits:
         return verdict('No reliable RPM clue','Not detected',
-            'No sufficiently repeatable, sharp click train aligned with 33⅓, 45 or 78 RPM. ' 
+            'No sufficiently repeatable groups of sharp clicks aligned with 33⅓, 45 or 78 RPM. ' 
             'Random surface crackle can indicate a record without giving its speed.')
-    # Strong matches outrank tentative matches; do not average distinct speeds.
-    strict=[h for h in hits if not h.get('relaxed')]
-    ranked_pool=strict if strict else hits
+    # Prefer better-supported speeds across excerpts without averaging distinct speeds.
+    ranked_pool=hits
     totals={}
     for h in ranked_pool:
-        totals[h['rpm']]=totals.get(h['rpm'],0)+h['score']
+        totals[h['rpm']]=totals.get(h['rpm'],0)+h['score']*(1.15 if not h.get('relaxed') else 1.)
     ranked=sorted(totals.items(), key=lambda kv:kv[1],reverse=True)
     if len(ranked)>1 and ranked[0][1] < ranked[1][1]*1.24:
         return verdict('Possible turntable pattern','Tentative',
             'Several rotation speeds fit similarly. Short rhythmic musical sounds may be responsible.')
     rpm=ranked[0][0]
     matched=[h for h in ranked_pool if h['rpm']==rpm]
-    events=max(h['events'] for h in matched)
+    best=max(matched,key=lambda h:h['score'])
+    events=best['events']
     name=('33⅓' if abs(rpm-33.333)<.2 else f'{rpm:g}')
-    high_match = bool(strict and any(h['events'] >= 10 and h['pairs'] >= 7 for h in matched))
-    good_match = bool(strict or any(h['events'] >= 7 and h['pairs'] >= 5
+    high_match = any(not h.get('relaxed') and h['events'] >= 10 and h.get('short_links',h['pairs']) >= 7 for h in matched)
+    good_match = bool(any(not h.get('relaxed') for h in matched) or any(h['events'] >= 7 and h.get('short_links',h['pairs']) >= 5
                                     and h['fit_ms'] <= 16 for h in matched))
     label = f'Likely {name} RPM' if good_match else f'Possible {name} RPM'
-    detail = (f'{events} quick clicks match the timing of a {name} RPM disc '
-              f'in {len(matched)} section(s). '
+    detail = (f'{events} quick clicks match the timing of a {name} RPM disc in the strongest excerpt; '
+              f'{len(best.get("phase_groups") or [])} recurring click group(s), {len(matched)} matching excerpt(s). '
               'Music or repeated drum sounds can sometimes imitate this pattern.')
-    return verdict(label, 'High' if high_match else 'Possible' if good_match else 'Tentative', detail)
+    result=verdict(label, 'High' if high_match else 'Possible' if good_match else 'Tentative', detail)
+    result['nominal_rpm']=rpm
+    return result
 
 def _consolidate_electrical(windows):
     """Report the best-supported family, including a transparent weak best guess."""
@@ -1188,7 +1276,10 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'codec_bitrate_kbps':bitrate,'fm_edge_khz':fm_edge,'fm_edge_drop_db':med('fm_edge_drop_db'),
              'am_edge_khz':am_edge,'am_edge_drop_db':med('am_edge_drop_db'),'am_sharp_sections':am_count,
              'broad_high_sections':high_count,'upper_band_db_relative':med('upper_band_db_relative'),
-             'raw_reach_khz':med('raw_reach_khz'),'excerpt_measurements':features}
+             'raw_reach_khz':med('raw_reach_khz'),'excerpt_measurements':features,
+             'response_kind':'FM-band steep edge' if sharp else 'AM-band steep edge' if am_sharp else 'Spectral reach only',
+             'frequency_scan_ceiling_khz':round(min(20000.,metadata['input_rate']/2)/1000,2),
+             'sample_rate_limited':bool(limit<18 and cutoff>=limit-1.2),'stored_codec':metadata.get('codec')}
     def result(label,certainty,detail):
         r=verdict(label,certainty,detail); r['metrics']=metrics; return r
     if limit<18 and cutoff>=limit-1.2:
@@ -1396,9 +1487,11 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                   if refs else None)
         drop_detail=guarded("interruption measurements",lambda:_dropout_details(audio),{'tested':0,'events':[]})
         analog_window=guarded("analog wear measurements",lambda:measure_window(audio,metadata['input_rate'],metadata['channels']),{})
+        rotation_diagnostics={}
         analyzed.append({
+            "rotation_diagnostics":rotation_diagnostics,
             "analog":analog_window,"dropout_detail":drop_detail,
-            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio),None),
+            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio),
                 {"quiet_frames":0,"crackly_frames":0,"frames":0,"clicks":0,
                  "quiet_clicks":0,"irregular":False,"high_frequency_ratio":0.0}),
@@ -1458,17 +1551,34 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     stereo = _stereo_format(analyzed, metadata['channels'])
     analog_data=consolidate_analog(analyzed,analyzed_intervals)
     # Save the actual fitted click positions, not hypothetical revolution ticks.
-    click_matches=[]
+    click_matches=[]; candidate_rows=[]; trials=[]
     for w,(start,duration) in zip(analyzed,analyzed_intervals):
-        fit=w.get('vinyl')
-        if fit:
-            click_matches.append({'start_seconds':round(start,3),'rpm':round(fit['rpm'],3),'period_s':round(fit['period'],5),
-                'fit_error_ms':round(fit['fit_ms'],2),'channel':fit.get('channel'),'strict':not fit['relaxed'],
-                'click_times_s':[round(start+t,3) for t in fit.get('click_times_s',[])]})
+        fit=w.get('vinyl'); diagnostics=w.get('rotation_diagnostics') or {}
+        def export_fit(fit):
+            groups=[]
+            for g in fit.get('phase_groups',[]):
+                groups.append({**g,'click_times_s':[round(start+t,4) for t in g['click_times_s']]})
+            return {'start_seconds':round(start,3),'rpm':round(fit['rpm'],3),'period_s':round(fit['period'],5),
+                'measured_rpm':round(60/fit['period'],3),'fit_error_ms':round(fit['fit_ms'],2),'channel':fit.get('channel'),
+                'strict':not fit['relaxed'],'score':round(fit['score'],2),'candidate_count':fit.get('candidate_count'),
+                'linked_pairs':fit.get('linked_pairs'),'missing_turns':fit.get('missing_turns'),'phase_groups':groups,
+                'click_times_s':[round(start+t,4) for t in fit.get('click_times_s',[])]}
+        if fit:click_matches.append(export_fit(fit))
+        for trial in diagnostics.get('speed_trials',[]):
+            trials.append({**export_fit(trial),'ambiguous':bool(diagnostics.get('ambiguous'))})
+        for ch in diagnostics.get('channels',[]):
+            candidate_rows.append({'start_seconds':round(start,3),'channel':ch['channel'],
+                'click_times_s':[round(start+t,4) for t in ch['click_times_s']]})
     rotation['click_matches']=click_matches
-    rotation['click_candidates_by_excerpt']=[{'start_seconds':round(start,3),'channel':(w.get('surface') or {}).get('channel'),
-        'click_times_s':[round(start+t,3) for t in (w.get('surface') or {}).get('click_times_s',[])]}
-        for w,(start,_) in zip(analyzed,analyzed_intervals)]
+    rotation['click_candidates_by_excerpt']=candidate_rows
+    rotation['speed_trials']=trials
+    winning_fits=[v for v in click_matches if v['rpm']==rotation.get('nominal_rpm')]
+    if winning_fits:
+        top=max(winning_fits,key=lambda f:f['score'])
+        rotation['metrics']={'phase_group_count':len(top['phase_groups']),'linked_pairs':top['linked_pairs'],
+            'missing_turns':top['missing_turns'],'candidate_count':top['candidate_count'],'measured_rpm':top['measured_rpm']}
+    if any((w.get('rotation_diagnostics') or {}).get('ambiguous') for w in analyzed) and not click_matches:
+        rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
     source = score_origin(rotation=rotation, surface=surface, broadcast=broadcast,
                          pilot=pilot, ndr=ndr, dropout=dropout, bandwidth=bandwidth,
                          metadata=metadata, stereo=stereo, phase=phase_summary,
@@ -1477,6 +1587,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.
+    source["rotation_evidence"] = rotation
     source["frequency_clue"] = bandwidth
     source["analog_wear"] = wear
     source["channel_format"] = stereo

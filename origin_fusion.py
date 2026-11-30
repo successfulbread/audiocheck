@@ -81,7 +81,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     rpm = str(rotation.get('result', ''))
     if rotation.get('certainty') in USABLE and re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b', rpm, re.I):
         w = 6.5 if rotation['certainty'] in CONFIRMED else 4.0 if rotation['certainty']=='Possible' else 2.0
-        add('Vinyl / Record', w, f'Repeated clicks fit {rpm}; musical rhythm can sometimes imitate a revolving disc.',
+        fits=rotation.get('click_matches') or []
+        if rotation.get('nominal_rpm') is not None:
+            fits=[v for v in fits if v.get('rpm')==rotation['nominal_rpm']]
+        best_fit=max(fits,key=lambda x:x.get('score',0),default={})
+        groups=best_fit.get('phase_groups') or []
+        extra=(f' {len(groups)} distinct recurring phase group(s), {best_fit.get("linked_pairs",0)} within-group click pairs and {best_fit.get("missing_turns",0)} missing turns in the strongest excerpt.' if groups else '')
+        add('Vinyl / Record', w, f'Repeated clicks fit {rpm}.'+extra+' Musical rhythm can sometimes imitate a revolving disc.',
             'specific' if w>=4 else 'support')
 
     # Broadband hiss is common on analog tape, but is not tape-specific. Only
@@ -189,8 +195,21 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     bw = str(bandwidth.get('result',''))
     fm_gate, fm_cut, fm_drop = _fm_cutoff(bandwidth,metadata)
-    if 'Limited highs' in bw or 'Narrow range' in bw:
-        add('Cassette / Tape', .9, 'Some treble is missing, which can result from aging tape or repeated analog copies.')
+    response=bandwidth.get('metrics') or {}
+    # A narrow abrupt filter is not inherently a cassette characteristic.
+    # Give only weak support to gradual treble loss, never to a sample-rate
+    # ceiling, a known broadcast-compatible edge, or a lossy-codec cutoff.
+    cutoff_type=response.get('response_kind')
+    codec_limited=str(metadata.get('codec','')).lower() in ('mp3','aac','opus','vorbis') and _number(response.get('codec_bitrate_kbps'),256)<176
+    if ('Limited highs' in bw or 'Narrow range' in bw) and not fm_gate and not response.get('sample_rate_limited') and not codec_limited:
+        if cutoff_type=='Spectral reach only' or (not cutoff_type and 'Limited highs' in bw):
+            add('Cassette / Tape', .9, 'Gradual loss of upper frequencies is weakly consistent with tape wear or copying; equalization, music content and digital filters can mimic it.')
+        else:
+            context.append('A sharp narrow filter is not evidence of tape wear by itself; AM reception or later filtering may explain the edge.')
+    if response.get('sample_rate_limited'):
+        context.append('The stored sample rate limits measurable bandwidth; this ceiling does not identify the recording source.')
+    elif codec_limited:
+        context.append('Lossy encoding may impose its own low-pass cutoff, distinct from the original medium.')
     if 'Wide range' in bw:
         context.append('Wide frequency range alone does not establish a digital original; record/tape hiss can extend above the music.')
 

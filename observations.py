@@ -76,13 +76,16 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         possible_interruptions=sum(w.get('dropouts', 0) for w in windows))
 
     rotations = [w['vinyl'] for w in windows if w.get('vinyl')]
+    nominal=(found.get('Vinyl rotation') or {}).get('nominal_rpm')
+    if nominal is not None: rotations=[v for v in rotations if v.get('rpm')==nominal]
     if rotations:
         top = max(rotations, key=lambda x: x.get('score', 0))
         add('Vinyl rotation',
             f'Accepted click-period matches in {len(rotations)}/{count} excerpts; '
             f'best: {top["rpm"]:.2f} RPM from {top["events"]} aligned click events, '
-            f'{top["pairs"]} consecutive-revolution pairs.',
-            f'Fitted click interval {top["period"]:.4f} s; RMS fit error {top["fit_ms"]:.2f} ms; '
+            f'{top["pairs"]} consecutive-revolution pairs, {top.get("linked_pairs",top["pairs"])} total within-group click connections, '
+            f'{len(top.get("phase_groups") or [])} recurring phase group(s), {top.get("missing_turns",0)} skipped turns within group spans.',
+            f'Fitted rotation period {top["period"]:.4f} s; RMS fit error {top["fit_ms"]:.2f} ms; '
             f'coverage span {top["span"]:.1f} s; ' + ('relaxed' if top['relaxed'] else 'strict') + ' interval gate.',
             matched_sections=len(rotations), click_events=top['events'],
             fitted_rotation_period_s=round(top['period'], 4), click_fit_error_ms=round(top['fit_ms'], 2))
@@ -255,7 +258,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         limits = [x['range_khz'] for x in bands]
         drops = [x['drop_db'] for x in bands if x.get('drop_db') is not None]
         add('Likely audio source',
-            f'Estimated high-frequency audible/noise extent {min(limits):.1f}–{max(limits):.1f} kHz '
+            f'Estimated filter edge or spectral reach {min(limits):.1f}–{max(limits):.1f} kHz '
             f'across {len(bands)} sections; ' +
             (f'FM-filter comparator median {sorted(drops)[len(drops)//2]:+.1f} dB.' if drops else 'FM-filter comparator unavailable.'),
             bandwidth_min_khz=round(min(limits), 1), bandwidth_max_khz=round(max(limits), 1))

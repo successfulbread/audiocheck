@@ -39,15 +39,32 @@ def score_table(contributions,only=None):
 def rotation_html(item):
     matches=item.get('click_matches') or []
     raw=item.get('click_candidates_by_excerpt') or []
-    output=heading('Actual click positions','Timestamps are offsets from the beginning of the uploaded recording, estimated by the click detector. A matched click is an observed impulse selected by the best periodic fit, not an artificial marker.')
+    trials=item.get('speed_trials') or []
+    output=heading('Actual click positions and rotation patterns','All eligible clicks in each continuous sampled excerpt are compared in pairs against 33⅓, 45 and 78 RPM. Clicks separated by whole numbers of turns can share a phase group. Several defects can recur at different points around the same disc, start later, or skip turns. Separate excerpts are tested independently because gaps or edits can shift phase. Timing alone cannot distinguish a scratch from a repeated musical transient.')
     if matches:
-        rows=[]
+        rows=[]; groups=[]; links=[]
         for v in matches:
-            rows.append((timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',f(v.get('rpm'),3),f(v.get('period_s'),4),f(v.get('fit_error_ms'),2),'Strict' if v.get('strict') else 'Relaxed',len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[]))))
-        output+=table(('Excerpt start','Channel','Candidate RPM','Period (s)','RMS fit error (ms)','Fit','Clicks','Matched click locations'),rows)
-    else:output+='<p>No click sequence passed the rotational fitting test. Individual impulsive candidates may still occur.</p>'
+            rows.append((timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',f(v.get('rpm'),3),f(v.get('measured_rpm'),3),f(v.get('period_s'),4),f(v.get('fit_error_ms'),2),'Strict' if v.get('strict') else 'Relaxed',len(v.get('phase_groups') or []),len(v.get('click_times_s',[])),v.get('linked_pairs','Unavailable'),', '.join(timestamp(t) for t in v.get('click_times_s',[]))))
+            period=v.get('period_s') or 0
+            for i,g in enumerate(v.get('phase_groups') or [],1):
+                ts=g.get('click_times_s') or []; revs=g.get('revolutions') or []
+                phase=g.get('phase_s')
+                angle=phase/period*360 if isinstance(phase,(int,float)) and period>0 else None
+                groups.append((timestamp(v.get('start_seconds')),i,f(angle,1),len(ts),g.get('missing_turns'),f(100*g['coverage'],1) if isinstance(g.get('coverage'),(int,float)) else 'Unavailable',f(g.get('fit_ms'),2),g.get('linked_pairs'),', '.join(timestamp(t) for t in ts)))
+                for j,(left,right) in enumerate(zip(ts,ts[1:])):
+                    n=revs[j+1]-revs[j] if len(revs)==len(ts) else None
+                    residual=(right-left-n*period)*1000 if n is not None and period else None
+                    links.append((timestamp(v.get('start_seconds')),i,timestamp(left),timestamp(right),f(right-left,4),n if n is not None else 'Unavailable',max(0,n-1) if n is not None else 'Unavailable',f(residual,2)))
+        output+=table(('Excerpt start','Channel','Nominal RPM','Fitted RPM','Period (s)','RMS error (ms)','Fit','Groups','Matched clicks','Linked pairs','Matched click locations'),rows)
+        if groups:
+            output+=heading('Recurring positions within a revolution','Phase in degrees is relative to the beginning of each excerpt, not a physical mark on the record. The click count and skipped turns refer only to each group’s observed span. A defect can begin or disappear partway through the excerpt.',table(('Excerpt','Group','Phase (°)','Clicks','Missing turns','Coverage (%)','RMS error (ms)','All linked pairs','Actual timestamps'),groups))
+        if links:
+            output+=heading('Successive observed click connections','Each row connects real detected clicks in the same group. The number of turns is the fitted integer gap, including missed revolutions; the residual is the difference from the fitted rotation timing. All within-group pairs contributed to the search, not just these successive links.',table(('Excerpt','Group','From','To','Gap (s)','Turns','Missed turns','Residual (ms)'),links))
+    else:output+='<p>No unique click pattern passed the rotational fitting test. Individual impulses and competing speed fits can still occur.</p>'
+    if trials:
+        output+=heading('Competing RPM fits','These are the strongest qualifying candidate patterns at each tested nominal speed. A close competing fit prevents a unique speed conclusion. Weighted timing scores are relative ranking values, not probabilities.',table(('Excerpt','Nominal RPM','Fitted RPM','Channel','Groups','Matched clicks','Timing score','Ambiguous excerpt'),[(timestamp(v.get('start_seconds')),f(v.get('rpm'),3),f(v.get('measured_rpm'),3),v.get('channel'),len(v.get('phase_groups') or []),len(v.get('click_times_s') or []),f(v.get('score'),2),'Yes' if v.get('ambiguous') else 'No') for v in trials]))
     if raw:
-        output+=heading('Individual click candidates (not necessarily periodic)','These impulses come from the surface-noise screen; percussion and other transients can be included.',table(('Excerpt start','Channel','Count','Candidate locations'),[(timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[])) or 'None') for v in raw]))
+        output+=heading('Individual click candidates (not necessarily periodic)','These are the actual inputs to the rotation search, including unmatched clicks. L/R combined merges coincident impulses within 8 ms so the same event is not counted twice. Percussion and other transients can be included. Extremely dense streams above 600 candidates per excerpt/channel are excluded from periodic fitting to bound runtime.',table(('Excerpt start','Channel','Count','Candidate locations'),[(timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[])) or 'None') for v in raw]))
     return output
 
 
@@ -86,9 +103,13 @@ def stage_html(item):
     return heading('Supported recording stages','Each stage has its own heuristic confidence, not a probability. Percentages need not add to 100%. Multiple stages may be present; their sequence cannot be inferred from these measurements.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
 
 
-def bandwidth_html(item):
+def bandwidth_html(item,source=None):
     m=item.get('metrics') or {}; rows=[]
     for i,v in enumerate(m.get('excerpt_measurements') or [],1):
         rows.append((str(i)+' / '+timestamp(v.get('start_seconds')),f(v.get('range_khz'),2),f(v.get('raw_reach_khz'),2),f(v.get('fm_edge_khz'),2),f(v.get('fm_edge_drop_db'),1),f(v.get('am_edge_khz'),2),f(v.get('am_edge_drop_db'),1),f(v.get('upper_band_db_relative'),1),'Yes' if v.get('broad_high_content') else 'No'))
-    if not rows:return ''
-    return heading('Measured frequency response and broadcast assessment','The estimated edge is the first sustained steep filter decline, not necessarily the highest detectable noise. Broadband energy at 18–20 kHz is measured relative to mid-band energy; sustained high-band content weighs against conventional FM. AM typically has narrower receiver bandwidth and is mono, although filters and compression can mimic it. Narrow pilot tones are excluded from the broadband measurement.',table(('Excerpt','Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band'),rows))
+    source=source or {}; gates=source.get('metrics') or {}; n=m.get('tested_sections') or 0
+    summary=[('Measured response',m.get('response_kind') or item.get('result') or 'Unavailable'),('Filter edge / spectral reach (kHz)',f(m.get('estimated_cutoff_khz'))),('Raw reach incl. noise (kHz)',f(m.get('raw_reach_khz'))),('File Nyquist ceiling (kHz)',f(m.get('nyquist_khz'))),('Analysis ceiling (kHz)',f(m.get('frequency_scan_ceiling_khz'))),('FM-compatible edge (kHz)',f(m.get('fm_edge_khz'))),('FM edge drop (dB)',f(m.get('fm_edge_drop_db'),1)),('FM edge persistence',f"{m.get('sharp_sections',0)}/{n}" if n else 'Unavailable'),('AM-compatible edge (kHz)',f(m.get('am_edge_khz'))),('AM edge drop (dB)',f(m.get('am_edge_drop_db'),1)),('AM edge persistence',f"{m.get('am_sharp_sections',0)}/{n}" if n else 'Unavailable'),('Broad 18–20 kHz excerpts',f"{m.get('broad_high_sections',0)}/{n}" if n else 'Unavailable'),('Stored codec',m.get('stored_codec') or 'Unavailable'),('Codec bitrate (kbps)',f(m.get('codec_bitrate_kbps'),0))]
+    if 'fm_cutoff_qualifies' in gates:summary.append(('FM origin bandwidth test','Passed' if gates['fm_cutoff_qualifies'] else 'Not established'))
+    if 'am_cutoff_qualifies' in gates:summary.append(('AM origin bandwidth and mono test','Passed' if gates['am_cutoff_qualifies'] else 'Not established'))
+    text=(str(item.get('detail') or '')+' The edge is the first persistent steep decline in spectral energy, not the last detectable frequency or a calibrated −3 dB filter specification. Raw reach includes residual hiss and noise. An isolated pilot or TV line is not broad high-frequency content. FM programme audio is nominally limited around 15 kHz; a steep 13–17.5 kHz edge is compatible, but also possible from codec filtering. Significant broad high-band energy weighs against conventional FM, not necessarily every earlier radio stage. Narrow mono audio can support AM; a sharp edge alone cannot distinguish AM from a later filter. Gradual treble loss is weak evidence of tape wear or copying, not proof. Vinyl and digital audio can also have narrow or wide responses. A sample-rate ceiling is a digital storage limit, not evidence of the original medium.').strip()
+    return heading('Measured frequency response and broadcast assessment',text,table(('Measurement','Result'),summary)+table(('Excerpt','Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band'),rows))
