@@ -27,7 +27,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow)
 
-ANALYZER_VERSION = "2.9.2"
+ANALYZER_VERSION = "2.9.3"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -959,6 +959,74 @@ def _consolidate_hiss(windows):
     return {'result':label,'certainty':cert,'detail':detail,'metrics':metric}
 
 
+def _rotational_noise_window(audio, original_rate):
+    """Find recurring broadband noise texture, independent of discrete clicks.
+
+    Compare high-band envelope autocorrelation with music-band modulation;
+    require agreement between two bands and across successive turns.
+    """
+    fs=SAMPLE_RATE/2
+    if len(audio)<SAMPLE_RATE*12 or original_rate<10000:return []
+    x=signal.resample_poly(np.asarray(audio[:,0],dtype=np.float32),1,2)
+    hop=int(fs*.005); rate=fs/hop
+    top=min(10000.,original_rate*.46,fs*.46)
+    bands=[(400,2200),(max(2300.,top*.45),top*.92),(max(3000.,top*.65),top)]
+    if any(b<=a for a,b in bands):return []
+    curves=[]
+    for lo,hi in bands:
+        y=signal.sosfilt(signal.butter(3,[lo,hi],fs=fs,btype='bandpass',output='sos'),x)
+        z=y[:len(y)//hop*hop].reshape(-1,hop)
+        power=np.mean(z*z,axis=1)
+        # Reject nearly empty/encoder-suppressed bands rather than measuring numerical residue.
+        if np.mean(power)<1e-12 or (curves and np.mean(power)<base_power*1e-6):return []
+        if not curves:base_power=np.mean(power)
+        e=np.log(power+1e-15);e-=ndimage.median_filter(e,size=41)
+        e=np.clip(e,*np.percentile(e,[2,98]));e-=e.mean()
+        c=signal.correlate(e,e,method='fft')[len(e)-1:]
+        if c[0]<1e-9:return []
+        curves.append(c[:int(rate*5.0)+5]/c[0])
+    low,a,b=curves; high=(a+b)/2
+    def nearby(v,k,r=2):return float(np.max(v[max(0,k-r):k+r+1]))
+    out=[]
+    for k in signal.find_peaks(high)[0]:
+        if not 25<=60*rate/k<=100:continue
+        one=min(nearby(a,k),nearby(b,k)); two=min(nearby(a,2*k),nearby(b,2*k))
+        music=nearby(low,k); contrast=one-max(0,music)
+        if one<.085 or two<.065 or contrast<.045:continue
+        score=.65*one+.35*two
+        out.append({'rpm':round(float(60*rate/k),3),'period_s':round(float(k/rate),5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':round(music,4),'score':round(score,4)})
+    return sorted(out,key=lambda v:v['score'],reverse=True)[:12]
+
+
+def _consolidate_rotational_noise(windows):
+    """Only score a stable texture across independently sampled excerpts."""
+    rows=[w.get('rotational_noise') or [] for w in windows]
+    clusters=[]
+    for seed in [v for row in rows for v in row]:
+        matched=[]
+        for i,row in enumerate(rows):
+            near=[v for v in row if abs(v['rpm']/seed['rpm']-1)<=.018]
+            if near:matched.append({**max(near,key=lambda v:v['score']),'excerpt':i+1})
+        if len(matched)<2 or len(matched)<math.ceil(len(rows)/2):continue
+        strongest=max(v['correlation'] for v in matched)
+        if strongest<.19:continue
+        score=sum(v['score'] for v in matched)
+        rpm=float(np.median([v['rpm'] for v in matched]))
+        clusters.append((score,rpm,matched))
+    if not clusters:return {}
+    score,rpm,matched=max(clusters,key=lambda v:v[0])
+    # An autocorrelation also peaks every second turn. Prefer a shorter
+    # supported period when its score is nearly as good; never assume 78 RPM.
+    faster=[v for v in clusters if abs(v[1]/rpm-2)<.045 and v[0]>=score*.78 and len(v[2])>=len(matched)-1]
+    if faster:score,rpm,matched=max(faster,key=lambda v:v[0])
+    # Reject similarly strong unrelated repetition rates.
+    for rival,other,_ in clusters:
+        ratio=max(rpm,other)/min(rpm,other)
+        if abs(rpm/other-1)>.035 and abs(ratio-round(ratio))>.045 and rival>=score*.85:return {}
+    strength='High' if len(matched)>=3 and max(v['correlation'] for v in matched)>=.27 else 'Possible'
+    return {'certainty':strength,'measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(matched),'tested_sections':len(rows),'excerpts':matched}
+
+
 def _consolidate_surface(windows):
     """Conservative qualitative disc-noise conclusion from independent clues."""
     reports = [w["surface"] for w in windows]
@@ -1041,7 +1109,7 @@ def _consolidate_vinyl(windows):
 def _finish_rpm_guess(rotation,source):
     vinyl=any(s.get('source')=='Vinyl / Record' for s in source.get('supported_stages',[]))
     trials=rotation.get('speed_trials') or []
-    if rotation.get('nominal_rpm') is None and vinyl and trials:
+    if rotation.get('nominal_rpm') is None and vinyl and trials and not rotation.get('surface_rotation'):
         # Prefer qualified trials; pool evidence across excerpts, do not assume
         # click phase continuity across unsampled gaps. Independent vinyl is
         # required before suggesting an RPM from these unaccepted fits.
@@ -1782,6 +1850,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         rotation_diagnostics={}
         analyzed.append({
             "rotation_diagnostics":rotation_diagnostics,
+            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"]),[]),
             "analog":analog_window,"dropout_detail":drop_detail,
             "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio),
@@ -1901,6 +1970,16 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                 trial={'start_seconds':0.,'rpm':fit['rpm'],'period_s':round(fit['period'],5),'measured_rpm':round(60/fit['period'],3),'fit_error_ms':fit['fit_ms'],'channel':'L/R full-file','score':fit['score'],'rank_score':fit['rank_score'],'strict':False,'tentative_fit':True,'wide_search':bool(fit.get('wide_search')),'phase_groups':fit.get('phase_groups',[]),'click_times_s':fit.get('click_times_s',[]),'linked_pairs':fit.get('linked_pairs'),'missing_turns':fit.get('missing_turns'),'candidate_count':fit.get('candidate_count'),'speed_error_percent':round((60/fit['period']/fit['rpm']-1)*100,3),'correction_percent':round((fit['rpm']*fit['period']/60-1)*100,3)}
                 rotation['speed_trials'].append(trial)
                 rotation['detail']+=' Full-recording screen found an additional timing candidate; it remains tentative without waveform corroboration.'
+    texture=_consolidate_rotational_noise(analyzed)
+    if texture:
+        rotation['surface_rotation']=texture
+        description=(f"Recurring high-frequency surface noise every {texture['period_s']:.3f} s "
+                     f"(about {texture['measured_rpm']:.1f} RPM) in {texture['matched_sections']} of {texture['tested_sections']} excerpts. "
+                     "This measures repeated noise texture rather than individual clicks; the original intended speed is unknown.")
+        if rotation.get('certainty') not in ('High','Possible'):
+            rotation.update(result=f"About {texture['measured_rpm']:.1f} RPM (surface noise)",certainty=texture['certainty'],detail=description)
+            rotation['nominal_rpm']=None
+        else:rotation['detail']+=' '+description
     # Broaden shifted technical searches only when another qualified timing
     # family independently predicts the shifted frequency. Never alter RPM.
     # A separate continuous scan can recover a line that was missed by

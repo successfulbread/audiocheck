@@ -1,4 +1,4 @@
-"""AudioCheQ v2.9.2 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.9.3 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.9.2"
-REQUIRED_ENGINE_VERSION = "2.9.2"
-st.set_page_config(page_title="AudioCheQ v2.9.2 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.9.3"
+REQUIRED_ENGINE_VERSION = "2.9.3"
+st.set_page_config(page_title="AudioCheQ v2.9.3 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.9.2 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.9.2 is missing its audio engine file.")
+    st.error("AudioCheQ v2.9.3 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.9.2 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.9.3 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.9.2 audio engine.")
+    st.error("AudioCheQ could not load its v2.9.3 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.9.2 package if your v2.9.2 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.9.3 package if your v2.9.3 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -299,7 +299,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.2</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.3</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -361,6 +361,8 @@ def display_result(key, item):
     item = item if isinstance(item, dict) else {}
     raw = str(item.get('result') or 'Unclear')
     metrics = item.get('metrics') if isinstance(item.get('metrics'), dict) else {}
+    if key == 'Likely audio source':
+        return raw.replace('Vinyl / Record','Vinyl')
     if key == 'Analog wear / transport':
         if not meaningful(item):
             return 'No strong analog-wear clue'
@@ -657,7 +659,7 @@ def card(label, item, key=None, evidence_plots=None):
     available = {
         'Likely audio source': ['Vinyl','Cassette','FM','AM','TV / video','Digital','Unclear'],
         'Analog wear / transport': ['Record-like','Tape-like','Mixed','No strong clue'],
-        'Vinyl rotation': ['33⅓ RPM','45 RPM','78 RPM','No pattern'],
+        'Vinyl rotation': ['33⅓ RPM','45 RPM','78 RPM','Other RPM','No pattern'],
         'Disc surface noise': ['Crackle','No clear crackle'],
         'Background hiss': ['Hiss-like','No clear hiss','Unmeasurable'],
         'Possible tape dropouts': ['Dropouts','No dropouts'],
@@ -689,7 +691,7 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Audio bandwidth':
         choice = 'FM-like cutoff' if 'fm-like' in raw or 'fm-compatible' in raw or 'sharp cutoff' in raw else 'Wide range' if 'wide range' in raw else 'Limited highs' if any(t in raw for t in ('limited highs','narrow range','mp3-like')) else 'Unclear'
     elif key == 'Vinyl rotation':
-        choice = next((v for v,w in [('33⅓ RPM','33⅓'),('45 RPM','45'),('78 RPM','78')] if w in raw), 'No pattern')
+        choice = 'Other RPM' if item.get('surface_rotation') and item.get('nominal_rpm') is None else next((v for v,w in [('33⅓ RPM','33⅓'),('45 RPM','45'),('78 RPM','78')] if w in raw), 'No pattern')
     elif key == 'Likely power system':
         choice = '50 Hz' if '50 hz' in raw else '60 Hz' if '60 hz' in raw else 'Unclear'
     elif key == 'Radio / TV signals':
@@ -770,6 +772,9 @@ def card(label, item, key=None, evidence_plots=None):
         if positive:
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
+        texture=item.get('surface_rotation') or {}
+        add_metric('Surface-noise rotation',texture.get('measured_rpm'),'{:.1f} RPM')
+        add_metric('Matching excerpts',f"{texture['matched_sections']}/{texture['tested_sections']}" if texture else None)
         add_metric('Aligned clicks',m.get('click_events'))
         add_metric('Rotation period',m.get('fitted_rotation_period_s'),'{:.4f} s')
         add_metric('Nominal record speed',m.get('nominal_rpm'),'{:.3f} RPM')
@@ -825,7 +830,7 @@ def card(label, item, key=None, evidence_plots=None):
                 'Recording media and broadcast transmission are evaluated separately. Both may be present; the sequence is unknown.</div>')
         elif supports:
             origin_summary=('<div class="ac-origin-summary"><strong>Why this ranks first:</strong> '
-                +html.escape(str((m.get('source_rank') or item.get('result'))))+' has the highest weighted score. See the measurements and totals below.</div>')
+                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl'))+' has the highest weighted score. See the measurements and totals below.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
     if key=='Likely audio source' and item.get('supported_stages'):
@@ -1059,7 +1064,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.2 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.3 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     groups=[('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Record rotation',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]

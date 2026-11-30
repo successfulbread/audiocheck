@@ -96,6 +96,10 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
             'Nominal revolution periods tested: 1.800, 1.333 and 0.769 s, with playback-speed deviations up to ±12%. This does not mean that zero individual clicks occurred.',
             matched_sections=0)
 
+    texture=(found.get('Vinyl rotation') or {}).get('surface_rotation') or {}
+    if texture:
+        add('Vinyl rotation',f"Surface-noise period {texture['period_s']:.4f} s, {texture['measured_rpm']:.2f} RPM in {texture['matched_sections']}/{texture['tested_sections']} excerpts; no nominal speed assumed.",surface_noise_matched_sections=texture['matched_sections'],surface_noise_measured_rpm=texture['measured_rpm'])
+
     surf = [w.get('surface') or {} for w in windows]
     quiet = sum(x.get('quiet_frames', 0) for x in surf)
     broad = sum(x.get('crackly_frames', 0) for x in surf)
@@ -154,8 +158,8 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
     passed = [r for r in pil if r and r.get('pass')]
     maybe = [r for r in pil if r and r.get('tentative') and not r.get('pass')]
     add('FM stereo pilot', f'19,000 Hz reference: {len(passed)} strong and {len(maybe)} tentative '
-        f'peak observations across {count} excerpt(s); original Nyquist {fs/2:,.0f} Hz.',
-        'The audio detector searches ±180 Hz of 19,000 and requires signal persistence across half-windows.',
+        f'standard-screen peak observations across {count} excerpt(s); original Nyquist {fs/2:,.0f} Hz.',
+        'The standard screen searches ±180 Hz of 19,000; the residual screen also tests stable two-second frames, isolation from neighbouring lines and cross-excerpt agreement.',
         sampled_sections=count, pilot_hits=len(passed), pilot_possible=len(maybe))
 
     dips = [w.get('ndr') for w in windows if w.get('ndr') and w['ndr'].get('freq') is not None]
@@ -276,6 +280,9 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
             r=(w.get('broadcast') or {}).get(name)
             if r:
                 add(key,f'{loc}: {name} candidate {r["freq"]:,.2f} Hz; {r["snr"]:.1f} dB above nearby spectrum; {r["relative"]:.1f} dB relative to signal power; persistence {"yes" if r.get("persistent") else "no"}; passed {"yes" if r.get("pass") else "no"}.')
+            elif name=='FM stereo pilot' and (w.get('broadcast') or {}).get('FM residual screen'):
+                q=w['broadcast']['FM residual screen']
+                add(key,f'{loc}: sensitive screen {q["freq"]:,.2f} Hz, {q["level_dbfs"]:.1f} dBFS, {q["snr"]:.1f} dB prominence, {q["matching_frames"]}/{q["frames"]} frames; {"qualified locally" if q["residual_qualified"] else "unqualified trace"}.')
             else:
                 add(key,f'{loc}: {name}, no qualifying candidate retained (or insufficient original bandwidth).')
         r=w.get('ndr') or {}

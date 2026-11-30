@@ -47,6 +47,9 @@ def rotation_html(item, compact=False):
     locations=', '.join(timestamp(t/1000) for t in times) or 'None detected'
     output=heading('Actual click positions',f'{len(times)} distinct timestamps (from the start of the recording).')
     output+='<p>'+esc(locations)+'</p>'
+    texture=item.get('surface_rotation') or {}
+    if texture:
+        output+=heading('Repeating surface noise',f"A consistent noise texture repeats every {texture['period_s']:.3f} s (60 / {texture['period_s']:.3f} ≈ {texture['measured_rpm']:.1f} RPM), in {texture['matched_sections']} of {texture['tested_sections']} excerpts. This is not a list of matched clicks and does not establish the intended playback speed.")
     nominal=item.get('nominal_rpm')
     if nominal is None:
         speeds={v.get('rpm') for v in matches if v.get('rpm') is not None}
@@ -126,7 +129,7 @@ def stage_html(item):
     if not stages:return ''
     sections=[]
     for stage in stages:
-        label=esc(stage.get('stage')); source=esc(stage.get('source'))
+        label=esc(stage.get('stage')); source=esc(str(stage.get('source')).replace('Vinyl / Record','Vinyl'))
         confidence=esc(stage.get('confidence')); points=esc(f(stage.get('score'),2))
         sections.append('<div class="ac-origin-stage"><div class="ac-stage-label">'+label+'</div><div class="ac-stage-title">'+source+' <strong>'+confidence+'%</strong></div><div class="ac-stage-reason">'+points+' weighted points. '+esc(stage.get('certainty') or 'Evidence estimate')+'.'+'</div></div>')
     return heading('Supported recording stages','Separate medium and transmission estimates; stages may coexist, sequence unknown. Tentative stages are not confirmed.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
@@ -219,7 +222,7 @@ TESTS={
  'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone supports TV-related equipment (1.5, 5.5 or 12 points). Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch weakly supports a filtered broadcast path (up to 2 FM points with compatible bandwidth), not a particular station.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
- 'rotation':('Record rotation','Recurring clicks support vinyl (1.2, 4.5 or 8.5 points by certainty); missing turns and off-speed patterns are allowed. Unscored tentative fits and musical rhythm are not proof.'),
+ 'rotation':('Record rotation','Recurring clicks support vinyl (1.2, 4.5 or 8.5 points). Repeated high-band noise texture across excerpts supports 6 or 12 rotation points, capped to avoid double-counting click matches. Musical rhythm or audio processing may imitate repetition.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
@@ -297,7 +300,7 @@ def origin_details(item):
     vinyl=analog_html(wear,include_scores=False,origin=item,tests={'crackle','rumble'})
     rot=item.get('rotation_evidence') or {}
     if rot:vinyl=origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rot.get('result') or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else ''))+vinyl
-    out+=origin_group('Tests supporting vinyl / record',vinyl)
+    out+=origin_group('Tests supporting vinyl',vinyl)
     out+=origin_group('Tests supporting cassette / tape',analog_html(wear,include_scores=False,origin=item,tests={'hiss','alignment','dropouts','treble'}))
     if any(test_points(item,'tape_corroboration').values()):
         out+=origin_group('Corroborating tape characteristics',origin_section(item,'tape_corroboration',TESTS['tape_corroboration'][0],table(('Evidence',),[(v['reason'],) for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='tape_corroboration']),'Independent mechanical effects agree'))
@@ -322,7 +325,7 @@ def origin_totals(item):
         for e in entries:
             if e.get('test') in ('conflict','fallback'):
                 adjustments.append((name,e.get('test'),f"{e['points']:+.2f}",e.get('reason','')))
-    return heading('Final weightings and conclusion','Independent clues means different evidence types. Heuristic weights: positive supports, negative opposes, zero is neutral.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning+'.')+'</p>')
+    return heading('Final weightings and conclusion','Independent clues means different evidence types. Heuristic weights: positive supports, negative opposes, zero is neutral.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl')+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

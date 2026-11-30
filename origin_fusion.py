@@ -119,6 +119,16 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('Vinyl / Record', w, f'Repeated clicks fit {rpm}.'+extra+' Musical rhythm can sometimes imitate a revolving disc.',
             'specific' if w>=4 else 'support', test='rotation')
 
+    texture=rotation.get('surface_rotation') or {}
+    texture_valid=texture.get('certainty') in CONFIRMED+('Possible',)
+    if texture_valid:
+        # Cap overlapping rotation evidence instead of scoring the same defect twice.
+        existing=sum(v['points'] for v in contributions['Vinyl / Record'] if v['test']=='rotation')
+        target=12.0 if texture['certainty'] in CONFIRMED else 6.0
+        w=max(0.,target-existing)
+        if w:
+            add('Vinyl / Record',w,f"Broadband high-frequency noise repeats every {texture['period_s']:.3f} seconds (about {texture['measured_rpm']:.1f} RPM) in {texture['matched_sections']} of {texture['tested_sections']} excerpts, more strongly than musical-band modulation. Consistent with revolving record surface noise; repeated audio processing may imitate it.", 'specific',test='rotation')
+
     # Broadband hiss is common on analog tape, but is not tape-specific. Only
     # a fairly steady broadband floor earns weight: high cymbals or electronic
     # music alone can resemble hiss.
@@ -231,7 +241,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     disc_crackle=surface.get('certainty') in CONFIRMED and 'crackle' in s and not s.startswith('no ')
     disc_wow=corroborated_wow
     repeat_rpm=sum(bool(f.get('strict')) for f in rotation.get('click_matches',[]) if nominal_rpm is not None and abs((_number(f.get('rpm'),0))-nominal_rpm)<.2)>=2
-    strong_disc=bool((disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
+    strong_disc=bool(texture.get("certainty") in CONFIRMED or (disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
     if variable and strong_disc:
         context.insert(0,'Both credible head-alignment and corroborated disc signatures are present; a record copied to tape is plausible.')
 
