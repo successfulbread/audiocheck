@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import numpy as np
 from scipy import signal
+from origin_fusion import record_speed_reference
 
 KNOWN_TONES={5:'AM stereo ID candidate (Magnavox)',10:'AM stereo ID candidate (Belar)',15:'AM stereo ID candidate (Kahn)',25:'AM stereo ID candidate (C-QUAM)',50:'50 Hz hum',60:'60 Hz hum',100:'100 Hz hum harmonic',120:'120 Hz hum harmonic',9000:'9 kHz AM whistle',10000:'10 kHz AM whistle',15000:'15 kHz identification-tone candidate',15625:'625-line TV scan',15734.26:'525-line TV scan',19000:'FM stereo pilot',38000:'FM stereo subcarrier-region line',54687.5:'A2 TV stereo-region line',57000:'RDS-region line (not decoded RDS)',67000:'FM auxiliary subcarrier-region line',92000:'FM auxiliary subcarrier-region line'}
 KNOWN_NOTCHES={50:'50 Hz hum suppression',60:'60 Hz hum suppression',100:'100 Hz hum suppression',120:'120 Hz hum suppression',9000:'9 kHz whistle suppression',10000:'10 kHz broadcast / whistle suppression',19000:'FM pilot suppression'}
@@ -174,7 +175,7 @@ def wide_reference_candidates(fingerprints, independent_refs, rotation):
     for r in independent_refs:
         if r.get('sections',0)>=2 and r.get('spread_percent',99)<=.15:ratios.append((r['kind'],r['observed']/r['nominal']))
     m=(rotation or {}).get('metrics') or {}; rpm=(rotation or {}).get('nominal_rpm')
-    if rpm and m.get('measured_rpm') and rotation.get('certainty') in ('High','Strong','Possible') and not rotation.get('display_only_guess'):
+    if record_speed_reference(rotation) and rpm and m.get('measured_rpm') and rotation.get('certainty') in ('High','Strong','Possible') and not rotation.get('display_only_guess'):
         ratios.append(('RPM',m['measured_rpm']/rpm))
     if not ratios:return []
     lines=[r for r in fingerprints.get('known',[])+fingerprints.get('unidentified',[]) if r['type']=='tone' and r['frames']>=2 and r['prominence_db']>=20]

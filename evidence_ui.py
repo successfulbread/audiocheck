@@ -1,6 +1,7 @@
 """Safe HTML for the measured-data areas of the existing Streamlit cards."""
 import html
 import math
+from origin_fusion import record_speed_nominal
 
 
 def esc(value):
@@ -129,12 +130,12 @@ def rotation_assessment(item):
     # A click fit was explicitly tested against its nominal speed (up to 12%).
     if method=='Matched clicks' and nominal and abs(rpm/nominal-1)<=.12:
         ref,label=nominal,('33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}')
-    near=abs(rpm/ref-1)<=(.12 if method=='Matched clicks' and nominal else .08)
+    near=record_speed_nominal(rpm) is not None and abs(rpm/ref-1)<=.03+1e-9
     far_from_standard=abs(rpm/ref-1)>.03
     uncertain=conflict or competing or weak_click or not strong or far_from_standard
     certainty='Tentative' if uncertain else 'High'
     prefix='Possible' if uncertain else 'Likely'
-    headline=f'{prefix} {label} RPM' if near else f'{prefix} rotation at {rpm:.1f} RPM'
+    headline=f'{prefix} {label} RPM' if near else f'Possible mechanical repetition at {rpm:.1f} RPM'
     return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
 
 
@@ -233,6 +234,15 @@ def rotation_html(item, compact=False, show_graph=True):
     if agreement.get('measurements'):
         measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())
         output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Relative evidence priority: sharp clicks (5), similar noise bursts (3), continuous noise texture (2). These are heuristic priorities, not probabilities; musical rhythm can mimic all three.')
+    mech=item.get('mechanical_interpretation') or {}
+    if mech:
+        explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No vinyl rotation points: the timing or disc evidence is insufficient.')
+        if mech.get('cassette_candidate'):explanation+=' A cassette mechanism is possible, not proven.'
+        if mech.get('median_envelope_burst_width_ms') is not None:explanation+=f" Median matched noise-envelope width: {mech['median_envelope_burst_width_ms']:.1f} ms (not a measured click duration)."
+        if mech.get('periodic_treble_losses'):explanation+=f" {mech['periodic_treble_losses']} treble-loss events match the interval."
+        if mech.get('pitch_match'):explanation+=' Tracked pitch modulation agrees with this rate.'
+        if mech.get('drift'):explanation+=f" Excerpt rate changes by {mech['drift']['change_percent']:+.2f}%: possible spool-speed change."
+        output+=heading('Mechanical interpretation',explanation)
     if selected:
         best=max(selected,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))))
         period=best['period_s']; rpm=best.get('measured_rpm') or 60/period

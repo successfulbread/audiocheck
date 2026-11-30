@@ -22,14 +22,14 @@ from file_history import inspect_file
 from metadata_inspector import inspect_metadata
 from rds_inspector import inspect_rds
 from observations import enrich_findings
-from origin_fusion import score_origin
+from origin_fusion import score_origin, mechanical_rotation_evidence
 from fm_evidence import encoder_filter, stereo_reception_window, consolidate_reception, spectral_edge_stability
 from spectral_fingerprints import matching_cluster, scan_file, wide_reference_candidates
 from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.0.2"
+ANALYZER_VERSION = "3.0.3"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1065,6 +1065,8 @@ def _noise_event_patterns(envelopes, rate):
     if count>240:peaks=np.sort(peaks[np.argsort(z[peaks])[-240:]])
     result={'candidate_count':int(count),'screened_count':len(peaks),'event_times_s':[round(float(q/rate),5) for q in peaks],'patterns':[]}
     if len(peaks)<5:return result
+    # Envelope width at half prominence, not a waveform-level click duration.
+    widths=signal.peak_widths(z,peaks,rel_height=.5)[0]*1000/rate
     shapes=bands[:,peaks[:,None]+np.arange(-half,half+1)]
     shapes=shapes-shapes.mean(axis=2,keepdims=True)
     shapes=shapes/np.maximum(np.linalg.norm(shapes,axis=2,keepdims=True),1e-9)
@@ -1123,7 +1125,7 @@ def _noise_event_patterns(envelopes, rate):
         if music>.22 and float(np.std(low))>.25:continue
         score=float(len(chain)*float(np.mean(similarities))*len(chain)/(rev[-1]+1)/(1+fit/.012))
         found.append({'rpm':round(float(60/period),3),'period_s':round(float(period),5),'score':round(score,4),
-                      'fit_error_ms':round(fit*1000,2),'event_count':len(chain),'coverage':round(float(len(chain)/(rev[-1]+1)),3),'music_correlation':round(music,3),
+                      'median_burst_width_ms':round(float(np.median(widths[chain])),1),'fit_error_ms':round(fit*1000,2),'event_count':len(chain),'coverage':round(float(len(chain)/(rev[-1]+1)),3),'music_correlation':round(music,3),
                       'noise_alignment':{'event_times_s':[round(float(t),5) for t in times],'revolutions':rev.tolist(),
                        'shape_similarity':[1.]+[round(s,3) for s in similarities],'tolerance_s':round(tol,5)}})
     for v in sorted(found,key=lambda v:v['score'],reverse=True):
@@ -2308,6 +2310,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     if texture:rotation['surface_rotation']=texture
     guarded("full-file click fitting",lambda:_recover_click_rotation(rotation,metadata['duration']),None)
     _combine_rotation_evidence(rotation)
+    rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Broaden shifted technical searches only when another qualified timing
     # family independently predicts the shifted frequency. Never alter RPM.
     # A separate continuous scan can recover a line that was missed by
@@ -2356,6 +2359,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     had_click_fit=bool(rotation.get('click_matches'))
     _finish_rpm_guess(rotation,source)
     if not had_click_fit and rotation.get('click_matches'):_combine_rotation_evidence(rotation)
+    rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # With no nominal click RPM, finalization cannot change the speed inputs.
     # Otherwise refresh the RPM-dependent measurements exactly as before.
     if rotation.get('nominal_rpm') or (rotation.get('metrics') or {}).get('nominal_rpm'):

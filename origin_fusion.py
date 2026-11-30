@@ -23,6 +23,103 @@ def _number(value, default=None):
         return default
 
 
+# A fitted period is not a medium identification. Use a deliberately narrow
+# nominal-speed gate for scoring and speed references, not for measuring RPM.
+RECORD_SPEED_TOLERANCE = .03
+RECORD_SPEEDS = (100/3, 45., 78.)
+
+
+def record_speed_nominal(rpm):
+    rpm=_number(rpm)
+    if rpm is None or rpm<=0:return None
+    nearest=min(RECORD_SPEEDS,key=lambda n:abs(rpm/n-1))
+    return nearest if abs(rpm/nearest-1)<=RECORD_SPEED_TOLERANCE+1e-9 else None
+
+
+def record_speed_reference(rotation):
+    """Only a measured click fit near a standard can imply record speed."""
+    r=rotation or {}; m=r.get('metrics') or {}
+    nominal=_number(r.get('nominal_rpm'),_number(m.get('nominal_rpm')))
+    measured=_number(m.get('measured_rpm'))
+    standard=record_speed_nominal(measured)
+    if nominal is None or standard is None or abs(standard-nominal)>.2:return False
+    return any(abs(_number(f.get('rpm'),-999)-nominal)<.2 and _number(f.get('measured_rpm'),0)>0
+               for f in r.get('click_matches',[]))
+
+
+def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
+    """Reuse measured event times, treble losses and tracked pitch; no new audio pass.
+
+    Noise repetition alone cannot identify a record or a cassette component.
+    """
+    r=rotation or {}; surface=surface or {}; analog=analog or {}; wow=wow or {}
+    event=r.get('event_rotation') or {}; texture=r.get('surface_rotation') or {}
+    m=r.get('metrics') or {}; agreement=r.get('rotation_agreement') or {}
+    nominal=record_speed_nominal(m.get('measured_rpm'))
+    click_ok=bool(record_speed_reference(r) and not r.get('display_only_guess') and
+                  r.get('certainty') in ('High','Strong','Possible') and not agreement.get('conflicting_pairs') and
+                  any(not any(f.get(k) for k in ('rhythm_like','ambiguous','tentative_fit')) for f in r.get('click_matches',[]) if abs(_number(f.get('rpm'),-999)-_number(r.get('nominal_rpm'),-998))<.2))
+    ep=_number(event.get('measured_rpm')); tp=_number(texture.get('measured_rpm'))
+    event_ok=bool(ep and event.get('certainty') in ('High','Strong','Possible') and not event.get('ambiguous'))
+    texture_ok=bool(tp and texture.get('certainty') in ('High','Strong','Possible'))
+    crackle=bool(surface.get('certainty') in ('High','Strong','Possible') and 'crackle' in str(surface.get('result','')).lower() and not str(surface.get('result','')).lower().startswith('no '))
+    event_standard=record_speed_nominal(ep) if event_ok else None
+    texture_standard=record_speed_nominal(tp) if texture_ok else None
+    # Noise-only fits get smaller weight and require a separate disc-like
+    # characteristic. Matching timing methods are not independent sources.
+    event_disc=bool(event_standard and crackle and not agreement.get('conflicting_pairs'))
+    texture_disc=bool(texture_standard and crackle and not agreement.get('conflicting_pairs'))
+    if click_ok:
+        event_disc=bool(event_standard==nominal and abs(ep/m['measured_rpm']-1)<=.02) if event_ok else False
+        texture_disc=bool(texture_standard==nominal and abs(tp/m['measured_rpm']-1)<=.02) if texture_ok else False
+    rpm=(_number(m.get('measured_rpm')) if click_ok else ep if event_ok else tp if texture_ok else None)
+    nonstandard=bool(rpm and record_speed_nominal(rpm) is None)
+    # A moderately off-speed record remains plausible; don't award tape
+    # points just because an old disc was transferred a few percent fast.
+    far_from_standard=bool(rpm and min(abs(rpm/n-1) for n in RECORD_SPEEDS)>.08)
+    # Detect a regular sequence of existing treble-only losses independently
+    # of noise-event fitting. Require at least four consecutive-ish losses;
+    # a single coincident dropout is not a periodic transport signature.
+    losses=sorted(set(round((_number(v.get('start'),0)+_number(v.get('end'),0))/2,3)
+                      for v in (analog.get('treble') or {}).get('events',[])
+                      if _number(v.get('loss_db'),0)>=3))
+    loss_matches=0
+    if rpm and rpm>0 and len(losses)>=4:
+        period=60/rpm; tol=min(.06,period*.06)
+        # Long gaps between excerpts cannot establish phase continuity.
+        for i,t in enumerate(losses):
+            n=1; last=t
+            for q in losses[i+1:]:
+                gap=q-last
+                if gap>2*period+tol:break
+                turns=round(gap/period)
+                if 1<=turns<=2 and abs(gap-turns*period)<=tol:n+=1;last=q
+            loss_matches=max(loss_matches,n)
+    loss_periodic=loss_matches>=4
+    wm=wow.get('metrics') or {}; rate=_number(wm.get('rate_hz')); cents=_number(wm.get('rms_cents')); prom=_number(wm.get('prominence_db'),0)
+    pitch_match=bool(rpm and rate and cents and .1<=cents<=12 and prom>=6 and wow.get('certainty') in ('High','Strong','Possible') and wm.get('reference_type')!='musical_harmonics' and wow.get('reference_type')!='musical_harmonics' and abs(rate*60/rpm-1)<=.045)
+    # A modest monotonic change in at least three independently fitted excerpt
+    # speeds is a possible reel clue; don't use it for a fixed record reference.
+    drift=None
+    for fit in (event if event_ok else {},texture if texture_ok else {}):
+        rows=sorted((v for v in fit.get('excerpts',[]) if _number(v.get('rpm')) and _number(v.get('start_seconds')) is not None),key=lambda v:v['start_seconds'])
+        if len(rows)<3 or rows[-1]['start_seconds']-rows[0]['start_seconds']<30:continue
+        values=[float(v['rpm']) for v in rows]
+        diffs=[b-a for a,b in zip(values,values[1:])]
+        change=(values[-1]/values[0]-1)*100
+        if all(18<=v<=45 for v in values) and abs(change)>=2 and (all(d>0 for d in diffs) or all(d<0 for d in diffs)):
+            drift={'start_rpm':values[0],'end_rpm':values[-1],'change_percent':round(change,2),'excerpts':len(rows)};break
+    if drift and not click_ok:event_disc=texture_disc=False
+    # Width is an envelope feature, not the physical duration of a click.
+    widths=[_number(v.get('median_burst_width_ms')) for v in event.get('excerpts',[])]
+    widths=sorted(v for v in widths if v is not None and v>=0)
+    return {'click_record':click_ok,'event_record':event_disc,'texture_record':texture_disc,
+            'measured_rpm':rpm,'standard_rpm':record_speed_nominal(rpm),'nonstandard':nonstandard,'far_from_standard':far_from_standard,
+            'periodic_treble_losses':loss_matches if loss_periodic else 0,'pitch_match':pitch_match,
+            'drift':drift,'median_envelope_burst_width_ms':widths[len(widths)//2] if widths else None,
+            'cassette_candidate':bool((far_from_standard and (event_ok or texture_ok) and not click_ok and not crackle) or (drift and not click_ok) or (loss_periodic and not click_ok))}
+
+
 def _fm_cutoff(bandwidth, metadata):
     """Adaptive FM-compatible edge, excluding broad surviving high-band audio."""
     m=bandwidth.get('metrics') or {}
@@ -84,12 +181,10 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     hiss = hiss or {}
 
     rpm = str(rotation.get('result', ''))
-    valid_rotation = bool(not rotation.get('display_only_guess') and rotation.get('certainty') in USABLE and re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b', rpm, re.I))
-    rpm_number=re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b',rpm,re.I)
+    transport=mechanical_rotation_evidence(rotation,surface,analog,wow)
+    valid_rotation=transport['click_record']
     nominal_rpm=_number(rotation.get('nominal_rpm'))
-    if nominal_rpm is None and rpm_number:
-        nominal_rpm=100/3 if rpm_number.group(1)=='33' else float(rpm_number.group(1))
-    fitted_rpm=_number((rotation.get('metrics') or {}).get('measured_rpm'),nominal_rpm)
+    fitted_rpm=_number((rotation.get('metrics') or {}).get('measured_rpm'))
     # A record's random surface crackle AND recurring RPM-related clicks are
     # strong, complementary clues; do not count percussion as conclusive.
     analog = analog or {}
@@ -109,7 +204,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('Vinyl / Record', w, 'Disc-like impulsive noise or granular crackle was measured; percussion and other noise can imitate it.'+why,
             'specific' if surface.get('certainty') in CONFIRMED else 'support', test='crackle')
     if valid_rotation:
-        w = 8.5 if rotation['certainty'] in CONFIRMED else 6.5 if rotation['certainty']=='Possible' else 1.2
+        w = 8.5 if rotation['certainty'] in CONFIRMED else 6.5
         fits=rotation.get('click_matches') or []
         if rotation.get('nominal_rpm') is not None:
             fits=[v for v in fits if v.get('rpm')==rotation['nominal_rpm']]
@@ -125,20 +220,35 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # quality clicks outrank localized bursts, which outrank texture alone.
     # A matching second method can add at most 2 points, not a second full score.
     existing=sum(v['points'] for v in contributions['Vinyl / Record'] if v['test']=='rotation')
-    event_valid=bool(event.get('certainty') in CONFIRMED+('Possible',) and not event.get('ambiguous') and event.get('measured_rpm'))
-    texture_valid=texture.get('certainty') in CONFIRMED+('Possible',)
+    event_valid=transport['event_record']
+    texture_valid=transport['texture_record']
     if event_valid:
-        w=max(0.,6.0-existing)
-        if w:add('Vinyl / Record',w,f"Similar noise bursts independently fitted a {event['measured_rpm']:.2f} RPM interval in {event['matched_sections']} of {event['tested_sections']} excerpts; musical attacks can imitate these events.",'specific',test='rotation')
+        w=max(0.,3.0-existing)
+        if w:add('Vinyl / Record',w,f"Similar noise bursts independently fitted a {event['measured_rpm']:.2f} RPM interval in {event['matched_sections']} of {event['tested_sections']} excerpts; musical attacks can imitate these events.",'support',test='rotation')
         existing+=w
     if texture_valid:
-        target=5.5 if texture['certainty'] in CONFIRMED else 4.0
+        target=2.0
         w=max(0.,target-existing)
         if w:add('Vinyl / Record',w,f"Broadband high-frequency noise repeats every {texture['period_s']:.3f} seconds (about {texture['measured_rpm']:.1f} RPM) in {texture['matched_sections']} of {texture['tested_sections']} excerpts. Repetition is compatible with a rotating record but not proof.",'specific' if w>=4 else 'support',test='rotation')
         existing+=w
     agreement=rotation.get('rotation_agreement') or {}
-    if agreement.get('agreeing_pairs') and not agreement.get('conflicting_pairs') and not event.get('ambiguous') and existing>=4:
+    if agreement.get('agreeing_pairs') and not agreement.get('conflicting_pairs') and not event.get('ambiguous') and existing>0 and (valid_rotation or (event_valid and texture_valid)):
         add('Vinyl / Record',min(2.,max(0.,10.5-existing)), 'Different rotation measurements agree within 2%; limited additional support because they use the same recording.', 'support',test='rotation')
+
+    if transport['cassette_candidate']:
+        if transport['far_from_standard'] and not (surface.get('certainty') in CONFIRMED and 'crackle' in s and not s.startswith('no ')):
+            add('Cassette / Tape',1.,f"Noise repetition at {transport['measured_rpm']:.2f} RPM is outside the close standard-record range; a tape mechanism is possible, but musical rhythm and other machinery can imitate it.",'support',test='mechanical_rotation')
+        if transport['drift']:
+            d=transport['drift']
+            add('Cassette / Tape',2.,f"Measured repetition changes monotonically from {d['start_rpm']:.2f} to {d['end_rpm']:.2f} RPM across {d['excerpts']} excerpts; a changing tape-spool diameter is possible, but not proven.",'support',test='mechanical_rotation')
+    if transport['periodic_treble_losses'] and not valid_rotation:
+        # Existing treble-loss detector already scores these events below;
+        # add only a small bonus for their timing rather than count twice.
+        add('Cassette / Tape',1.5,f"{transport['periodic_treble_losses']} measured treble-loss events repeat near the mechanical interval; compatible with tape contact variation.",'support',test='mechanical_rotation')
+    if transport['nonstandard'] and transport['pitch_match'] and not valid_rotation:
+        add('Cassette / Tape',1.,'Tracked pitch modulation agrees with the nonstandard noise repetition rate; this supports a possible tape mechanism, not identification of a specific roller.','support',test='mechanical_rotation')
+    if transport['measured_rpm'] and not any((valid_rotation,event_valid,texture_valid)):
+        context.append('The measured mechanical repetition is not sufficiently specific to a standard record speed; it contributes no vinyl rotation points.')
 
     # Broadband hiss is common on analog tape, but is not tape-specific. Only
     # a fairly steady broadband floor earns weight: high cymbals or electronic
@@ -190,7 +300,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         matched = next(((label, hz) for label,hz in (('33⅓ RPM', 1/1.8),
                          ('45 RPM', .75), ('78 RPM', 1.30))
                         if abs(wobble_rate-hz)/hz <= .045), None)
-        if corroborated_wow or (matched and wobble_rate <= 1.45):
+        if corroborated_wow or (matched and wobble_rate <= 1.45 and (valid_rotation or event_valid or texture_valid)):
             explanation=(f'consistent with the independently fitted {fitted_rpm:.2f} RPM click pattern' if corroborated_wow else f'near the {matched[0]} nominal rotation rate')
             add('Vinyl / Record', (3.5 if wow.get('certainty') in CONFIRMED else 2.5) if corroborated_wow else (2.0 if wow.get('certainty') in CONFIRMED else 1.2),
                 f'Pitch wobbles about {wobble_rate:.3f} times per second, {explanation}; an off-centre record can do this.', 'support', test='wow')
@@ -200,7 +310,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             add('Cassette / Tape', weight,
                 f'The measured pitch varies {wobble_cents:.1f} cents RMS at {wobble_rate:.2f} cycles/second, consistent with mechanical tape-transport instability.',
                 'support', test='wow')
-            add('Vinyl / Record',.6,'Turntable motors can cause similar pitch fluctuations.', test='wow')
+            # Non-specific motor variation does not count as record rotation.
     elif wobble_cents is not None and wobble_cents > 12:
         context.append('An implausibly large pitch variation was excluded because the tone tracker may have followed music instead of the reference.')
 
@@ -252,7 +362,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     disc_crackle=surface.get('certainty') in CONFIRMED and 'crackle' in s and not s.startswith('no ')
     disc_wow=corroborated_wow
     repeat_rpm=sum(bool(f.get('strict')) for f in rotation.get('click_matches',[]) if nominal_rpm is not None and abs((_number(f.get('rpm'),0))-nominal_rpm)<.2)>=2
-    strong_disc=bool(texture.get("certainty") in CONFIRMED or (disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
+    strong_disc=bool((texture_valid and texture.get("certainty") in CONFIRMED) or (disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
     if variable and strong_disc:
         context.insert(0,'Both credible head-alignment and corroborated disc signatures are present; a record copied to tape is plausible.')
 
