@@ -1,4 +1,4 @@
-"""AudioCheQ v2.7.7 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.7.8 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.7.7"
-REQUIRED_ENGINE_VERSION = "2.7.7"
-st.set_page_config(page_title="AudioCheQ v2.7.7 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.7.8"
+REQUIRED_ENGINE_VERSION = "2.7.8"
+st.set_page_config(page_title="AudioCheQ v2.7.8 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.7.7 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.7.7 is missing its audio engine file.")
+    st.error("AudioCheQ v2.7.8 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.7.7 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.7.8 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.7.7 audio engine.")
+    st.error("AudioCheQ could not load its v2.7.8 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.7.7 package if your v2.7.7 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.7.8 package if your v2.7.8 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -293,7 +293,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.7</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.7.8</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -518,7 +518,7 @@ def why(key, item):
             return (f'RPM means revolutions per minute. {count} observed clicks fit a shared rotation period of {period} seconds. '
                     'They may occupy several distinct angular positions, skip turns or start at different times.'
                     + (f' The fit varies by about {err} milliseconds (thousandths of a second).' if err else '')
-                    + ' A scratch or defect can click once per revolution, but repeated percussion or editing can mimic the same pattern.')
+                    + ' A scratch or defect can click once per revolution, but repeated percussion or editing can mimic the same pattern. '+detail)
         return (detail or 'No convincing repeating click pattern matched 33⅓, 45 or 78 RPM.') + ' A quiet record transfer may have no usable rotational clicks; a competing fit may also prevent a unique RPM estimate.'
 
     if key == 'Disc surface noise':
@@ -621,7 +621,7 @@ def why(key, item):
                     + (f', using {votes} candidate peaks' if isinstance(votes,int) else '') + f'. That is {direction}. '
                     'A cent is one hundredth of a semitone, so 100 cents would equal one full semitone. '
                     'In plain language, a negative value means the whole recording sits slightly lower in pitch than expected, and a positive value means it sits slightly higher. '
-                    + speed_note + ' The separate playback-speed card is stricter because it only acts when a known technical reference tone is present.')
+                    + speed_note + ' The playback-speed card uses this as a tentative fallback if no technical reference is available.')
         return 'The music did not contain a sufficiently consistent group of steady notes to estimate its overall tuning. Vocals, harmonics and instruments moving between notes make this uncertain.'
 
     if key == 'Playback speed':
@@ -629,12 +629,14 @@ def why(key, item):
         corr = m.get('correction_percent')
         obs = m.get('observed_hz')
         nom = m.get('nominal_hz')
-        if isinstance(err,(float,int)) and isinstance(corr,(float,int)):
+        if m.get('estimate_basis') in ('musical_pitch','musical_pitch_and_rotation','rotation'):
+            return detail
+        if all(isinstance(v,(float,int)) for v in (err,corr,obs,nom)):
             return (f'A suspected reference signal measures {obs:,.2f} Hz versus an expected {nom:,.2f} Hz, '
                     f'which would correspond to {err:+.2f}% apparent speed error and {corr:+.2f}% correction. '
                     'This only applies if the tone was present before the recording was sped up or slowed down. '
-                    'If it was added during a later transfer, the calculation says nothing about the original song speed.')
-        return 'No verified hum, TV scanning line or FM pilot provides a trustworthy absolute speed reference. Musical tuning alone is not enough to say the recording should be faster or slower.'
+                    'If it was added during a later transfer, the calculation says nothing about the original song speed. '+detail)
+        return detail or 'No usable technical reference or consistent musical pitch was found.'
 
     if key == 'Digital file history':
         facts = item.get('facts') if isinstance(item.get('facts'), dict) else {}
@@ -738,7 +740,7 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Pitch / musical tuning':
         choice = 'Near A440' if 'near a440' in raw else 'Flat' if 'flat' in raw else 'Sharp' if 'sharp' in raw else 'Unclear'
     elif key == 'Playback speed':
-        choice = 'Too slow' if 'slow' in raw else 'Too fast' if 'fast' in raw else 'Near normal' if 'near reference speed' in raw else 'Unknown'
+        choice = 'Too slow' if 'slow' in raw else 'Too fast' if 'fast' in raw else 'Near normal' if ('near reference speed' in raw or 'near normal speed' in raw) else 'Unknown'
     elif key == 'Digital file history':
         choice = 'Age clue' if positive else 'No age clue'
     elif key == 'Embedded metadata':
@@ -807,6 +809,10 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Vinyl rotation':
         add_metric('Aligned clicks',m.get('click_events'))
         add_metric('Rotation period',m.get('fitted_rotation_period_s'),'{:.4f} s')
+        add_metric('Nominal record speed',m.get('nominal_rpm'),'{:.3f} RPM')
+        add_metric('Measured rotation speed',m.get('measured_rpm'),'{:.3f} RPM')
+        add_metric('Implied speed deviation',m.get('rpm_speed_error_percent'),'{:+.2f}%')
+        add_metric('Conditional rate correction',m.get('rpm_correction_percent'),'{:+.2f}%')
         add_metric('Click groups',m.get('phase_group_count'))
         add_metric('Linked pairs',m.get('linked_pairs'))
     elif key == 'Wow and flutter':
@@ -816,7 +822,12 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('Relative to A440',m.get('deviation_cents'),'{:+.1f} cents')
         add_metric('Peak votes',m.get('votes'))
     elif key == 'Playback speed':
-        add_metric('Speed vs reference',m.get('speed_error_percent'),'{:+.2f}%')
+        add_metric('Estimate basis',m.get('reference_kind'))
+        add_metric('Apparent speed deviation',m.get('speed_error_percent'),'{:+.2f}%')
+        add_metric('Nearest semitone pitch offset',m.get('pitch_offset_cents'),'{:+.1f} cents')
+        add_metric('Pitch shift inferred with RPM',m.get('resolved_pitch_offset_cents'),'{:+.1f} cents')
+        add_metric('Pitch cluster',m.get('pitch_cluster_percent'),'{:.1f}%')
+        add_metric('Speed implied by click timing',m.get('rpm_implied_speed_error_percent'),'{:+.2f}%')
         add_metric('Conditional correction',m.get('correction_percent'),'{:+.2f}%')
     elif key == 'Likely audio source':
         add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
@@ -1077,7 +1088,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.7 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.7.8 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     st.markdown('<div class="ac-grid">' + "".join(

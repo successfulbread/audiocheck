@@ -356,10 +356,26 @@ def speed_assessment(windows, tuning=None):
                            'speed_error_percent':round(speed_error,3),
                            'correction_percent':round(correction,3),
                            'pitch_offset_cents':round(cents,2),
-                           'reference_kind':main['kind'],'references':refs}}
+                           'reference_kind':main['kind'],'references':refs,
+                           'estimate_basis':'technical_reference','speed_ratio':ratio}}
     if tuning and tuning.get('metrics',{}).get('deviation_cents') is not None:
         off=tuning['metrics']['deviation_cents']
-        return {'result':'Only tuning-based clue','certainty':'Unclear',
-                'detail':f'The music appears {off:+.1f} cents from A440, but the source may simply use nonstandard tuning. No confirmed 50/60 Hz, TV scan or FM pilot line establishes playback speed; no speed correction is warranted.'}
+        ratio=2**(off/1200)
+        error=(ratio-1)*100
+        correction=(1/ratio-1)*100
+        label=('Best guess: near normal speed' if abs(off)<9 else
+               f'Best guess: {abs(error):.2f}% {"slow" if error<0 else "fast"}')
+        return {'result':label,'certainty':'Tentative',
+                'detail':(f'Pitch-only estimate: {off:+.1f} cents relative to A440; apparent speed error {error:+.2f}%; '
+                          f'conditional correction {correction:+.2f}%. No confirmed 50/60 Hz, TV scan or FM pilot reference was available. '
+                          'Assumes the source was tuned to A440 and the nearest semitone is the intended note. '
+                          'Alternate tuning, deliberate transposition or pitch processing can produce the same measurement. '
+                          'The semitone grid repeats every 100 cents, so larger speed errors can be mistaken for smaller ones. '
+                          'Treat this as a starting point for listening tests, not a verified correction.'),
+                'metrics':{'speed_error_percent':round(error,3),'correction_percent':round(correction,3),
+                           'pitch_offset_cents':off,'reference_kind':'A440 musical tuning',
+                           'estimate_basis':'musical_pitch','speed_ratio':ratio,
+                           'pitch_cluster_percent':round(100*tuning['metrics'].get('fraction',0),1),
+                           'pitch_votes':tuning['metrics'].get('votes'), 'reference_families':0}}
     return {'result':'No reliable speed reference','certainty':'Not measurable',
             'detail':'No persistent calibrated pilot, TV-scanning or corroborated power-line harmonics were available. Musical tempo, apparent voice pitch and instrument brightness alone cannot determine absolute transfer speed.'}

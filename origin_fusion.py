@@ -79,7 +79,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('Vinyl / Record', w, 'Irregular disc-like crackle was measured, including quieter moments when drumbeats are less likely.',
             'specific' if w >= 3.5 else 'support')
     rpm = str(rotation.get('result', ''))
-    if rotation.get('certainty') in USABLE and re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b', rpm, re.I):
+    if not rotation.get('display_only_guess') and rotation.get('certainty') in USABLE and re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b', rpm, re.I):
         w = 6.5 if rotation['certainty'] in CONFIRMED else 4.0 if rotation['certainty']=='Possible' else 2.0
         fits=rotation.get('click_matches') or []
         if rotation.get('nominal_rpm') is not None:

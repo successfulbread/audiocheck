@@ -82,16 +82,18 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         top = max(rotations, key=lambda x: x.get('score', 0))
         add('Vinyl rotation',
             f'Accepted click-period matches in {len(rotations)}/{count} excerpts; '
-            f'best: {top["rpm"]:.2f} RPM from {top["events"]} aligned click events, '
+            f'best nominal: {top["rpm"]:.2f} RPM (measured {60/top["period"]:.3f} RPM) from {top["events"]} aligned click events, '
             f'{top["pairs"]} consecutive-revolution pairs, {top.get("linked_pairs",top["pairs"])} total within-group click connections, '
             f'{len(top.get("phase_groups") or [])} recurring phase group(s), {top.get("missing_turns",0)} skipped turns within group spans.',
             f'Fitted rotation period {top["period"]:.4f} s; RMS fit error {top["fit_ms"]:.2f} ms; '
             f'coverage span {top["span"]:.1f} s; ' + ('relaxed' if top['relaxed'] else 'strict') + ' interval gate.',
             matched_sections=len(rotations), click_events=top['events'],
             fitted_rotation_period_s=round(top['period'], 4), click_fit_error_ms=round(top['fit_ms'], 2))
+    elif (found.get('Vinyl rotation') or {}).get('display_only_guess'):
+        add('Vinyl rotation','Tentative best guess from the candidate table, based on independent vinyl evidence; this guess was not used to score the origin.')
     else:
         add('Vinyl rotation', f'0 of {count} excerpts yielded a qualifying 33⅓, 45 or 78 RPM click-train fit.',
-            'Reference revolution periods tested: 1.800, 1.333 and 0.769 s. This does not mean that zero individual clicks occurred.',
+            'Nominal revolution periods tested: 1.800, 1.333 and 0.769 s, with playback-speed deviations up to ±12%. This does not mean that zero individual clicks occurred.',
             matched_sections=0)
 
     surf = [w.get('surface') or {} for w in windows]
@@ -250,7 +252,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         add('Playback speed',
             f'0 confirmed frequency-reference families in {count} excerpts. '
             'Checked 50/60 Hz hum harmonics, 15,625/15,734.26 Hz TV lines and 19,000 Hz FM pilot.',
-            'Without a confirmed pre-existing reference, AudioCheQ cannot measure correct original playback speed.',
+            'A tentative pitch-based estimate is used if coherent musical tuning is available; otherwise a qualifying disc pattern may provide a conditional RPM-based estimate. Neither establishes absolute original playback speed.',
             reference_families=0)
 
     bands = [w['bandwidth_feature'] for w in windows if w.get('bandwidth_feature')]
