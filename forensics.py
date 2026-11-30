@@ -378,4 +378,4 @@ def speed_assessment(windows, tuning=None):
                            'pitch_cluster_percent':round(100*tuning['metrics'].get('fraction',0),1),
                            'pitch_votes':tuning['metrics'].get('votes'), 'reference_families':0}}
     return {'result':'No reliable speed reference','certainty':'Not measurable',
-            'detail':'No persistent calibrated pilot, TV-scanning or corroborated power-line harmonics were available. Musical tempo, apparent voice pitch and instrument brightness alone cannot determine absolute transfer speed.'}
+            'detail':'No persistent calibrated pilot, TV-scanning or corroborated power-line harmonics were available, and no coherent musical tuning estimate could be obtained. Musical tempo, voice pitch and record-click timing alone cannot establish original playback speed.'}

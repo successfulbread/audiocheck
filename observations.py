@@ -252,7 +252,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         add('Playback speed',
             f'0 confirmed frequency-reference families in {count} excerpts. '
             'Checked 50/60 Hz hum harmonics, 15,625/15,734.26 Hz TV lines and 19,000 Hz FM pilot.',
-            'A tentative pitch-based estimate is used if coherent musical tuning is available; otherwise a qualifying disc pattern may provide a conditional RPM-based estimate. Neither establishes absolute original playback speed.',
+            'A tentative pitch-based estimate is used if coherent musical tuning is available; otherwise speed remains unmeasurable. Record rotation is assessed independently and is not used to infer playback speed.',
             reference_families=0)
 
     bands = [w['bandwidth_feature'] for w in windows if w.get('bandwidth_feature')]

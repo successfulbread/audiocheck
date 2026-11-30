@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.7.8"
+ANALYZER_VERSION = "2.7.9"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -580,61 +580,38 @@ RPM_PERIODS=((33.333,1.8),(45.0,4/3),(78.0,60/78))
 RPM_SPEED_RANGE=(.88,1.12)
 
 
-def _rotation_rank(fit, speed=None):
-    """Rank actual timing evidence; gently prefer agreement with independent speed evidence."""
+def _rotation_rank(fit):
+    """Rank click timing alone, with a small preference for nominal speeds."""
     ratio=(60/fit['period'])/fit['rpm']
-    m=(speed or {}).get('metrics') or {}
-    hint=m.get('speed_ratio')
-    # Musical pitch repeats every semitone. A whole-semitone alias is possible;
-    # use nearest-grid tuning only as a soft prior, not a hard exclusion.
-    if hint and .7<hint<1.3:
-        distance=math.log2(ratio/hint)*1200
-        if m.get('estimate_basis')=='musical_pitch':
-            # Compare modulo a semitone; a larger shift can land on the same
-            # tuning grid. Prefer smaller corrections only weakly.
-            wrapped=abs((distance+50)%100-50)
-            prior=(.84+.16*math.exp(-.5*(wrapped/17)**2))*(.90+.10*math.exp(-.5*(distance/100)**2))
-        else:
-            prior=.74+.26*math.exp(-.5*(distance/20)**2)
-    else:
-        prior=.82+.18*math.exp(-.5*((ratio-1)/.045)**2)
+    prior=.82+.18*math.exp(-.5*((ratio-1)/.045)**2)
     return fit['score']*(1.15 if not fit['relaxed'] else 1)*prior
 
 
-def _rotation_channel(times, speed=None):
-    """Search nominal and shifted periods without forcing clicks onto a standard RPM."""
+def _rotation_channel(times):
+    """Compare all eligible click pairs over nominal and shifted periods.
+
+    No musical pitch or reference-tone estimate is used. Keep the wide search
+    even when a nominal-speed fit exists: another period may link more clicks.
+    """
     records=[]; weak=[]
-    hint=((speed or {}).get('metrics') or {}).get('speed_ratio')
-    # Broad search adds many trials; do not weaken its significance gate.
     for rpm,period in RPM_PERIODS:
         trials=[]
         base=_rotation_matches(times,period) or _rotation_matches(times,period,True)
         if base:trials.append(base)
-        if hint and .88<=hint<=1.12 and abs(hint-1)>.003:
-            predicted=period/hint
-            shifted=_rotation_matches(times,predicted) or _rotation_matches(times,predicted,True)
-            if shifted:trials.append(shifted)
-        if not any(not x['relaxed'] for x in trials):
-            broad=_rotation_matches(times,period,True,speed_range=RPM_SPEED_RANGE)
-            if broad:trials.append(broad)
-        # A predicted-period fit may extend slightly beyond the broad range.
-        # Bound all candidates to the advertised speed window.
+        broad=_rotation_matches(times,period,True,speed_range=RPM_SPEED_RANGE)
+        if broad:trials.append(broad)
         trials=[{**v,'rpm':rpm} for v in trials if .88<=period/v['period']<=1.12]
         if trials:
-            records.append(max(trials,key=lambda v:_rotation_rank(v,speed)))
+            records.append(max(trials,key=_rotation_rank))
         else:
-            # A sparse candidate can be displayed only if *other* evidence
-            # supports vinyl. Never let this exploratory fit create vinyl evidence.
-            candidate=_rotation_matches(times,period,True,tentative=True)
-            if hint and .88<=hint<=1.12 and abs(hint-1)>.003:
-                guided=_rotation_matches(times,period/hint,True,tentative=True)
-                if guided and (not candidate or guided['score']>candidate['score']):candidate=guided
-            if not candidate:
-                candidate=_rotation_matches(times,period,True,speed_range=RPM_SPEED_RANGE,tentative=True)
-            if candidate and .88<=period/candidate['period']<=1.12:
-                weak.append({**candidate,'rpm':rpm})
+            # These fits are display-only unless independently supported vinyl
+            # evidence exists. They must never create vinyl-origin points.
+            sparse=[v for v in (_rotation_matches(times,period,True,tentative=True),
+                                _rotation_matches(times,period,True,speed_range=RPM_SPEED_RANGE,tentative=True))
+                    if v and .88<=period/v['period']<=1.12]
+            if sparse:
+                weak.append({**max(sparse,key=lambda v:v['score']),'rpm':rpm})
     return records,weak
-
 
 
 def _adjust_rotation_aliases(records):
@@ -665,7 +642,7 @@ def _adjust_rotation_aliases(records):
         out.append({**fit,'rank_score':score,'alias_of_nominal_rpm':alias})
     return sorted(out,key=lambda v:v['rank_score'],reverse=True)
 
-def _vinyl_window(audio, diagnostics=None, speed=None):
+def _vinyl_window(audio, diagnostics=None):
     # Detect every channel independently, then also search the union so defects
     # that are clearer in different channels can still share a rotation fit.
     channels=[_click_candidates(audio[:,ch].astype(float),SAMPLE_RATE) for ch in range(min(2,audio.shape[1]))]
@@ -684,10 +661,10 @@ def _vinyl_window(audio, diagnostics=None, speed=None):
         if len(times)<4 or len(times)>600: continue
         prior=names.index(name)
         if any(np.array_equal(times,x) for x in channels[:prior]):continue
-        good,possible=_rotation_channel(times,speed)
+        good,possible=_rotation_channel(times)
         for group,pool in ((good,records),(possible,weak)):
             for fit in group:
-                rpm=fit['rpm'];fit={**fit,'channel':name,'rank_score':_rotation_rank(fit,speed)}
+                rpm=fit['rpm'];fit={**fit,'channel':name,'rank_score':_rotation_rank(fit)}
                 if rpm not in pool or fit['rank_score']>pool[rpm]['rank_score']:pool[rpm]=fit
     ranked=_adjust_rotation_aliases(list(records.values()))
     if diagnostics is not None:
@@ -944,12 +921,12 @@ def _consolidate_vinyl(windows):
     result['nominal_rpm']=rpm
     ratio=(60/best['period'])/rpm
     if abs(ratio-1)>.025:
-        result.update(result=f'Best guess: {name} RPM (speed shifted)',certainty='Possible' if high_match or good_match else 'Tentative')
-    result['detail']+=f' Actual fitted speed {60/best["period"]:.3f} RPM; relative to {name} RPM this implies {(ratio-1)*100:+.2f}% apparent speed difference if the nominal speed is correct.'
+        result.update(result=f'Best guess: {name} RPM (off nominal)',certainty='Possible' if high_match or good_match else 'Tentative')
+    result['detail']+=f' Actual fitted speed {60/best["period"]:.3f} RPM; relative to {name} RPM this implies {(ratio-1)*100:+.2f}% difference from the nominal RPM, if that interpretation is correct. This is a rotation-timing measurement, not an independent playback-speed estimate.'
     return result
 
 
-def _finish_rpm_guess(rotation,source,speed):
+def _finish_rpm_guess(rotation,source):
     vinyl=any(s.get('source')=='Vinyl / Record' for s in source.get('supported_stages',[]))
     trials=rotation.get('speed_trials') or []
     if rotation.get('nominal_rpm') is None and vinyl and trials:
@@ -977,57 +954,6 @@ def _finish_rpm_guess(rotation,source,speed):
         nominal_rpm=rpm,rpm_speed_error_percent=best['speed_error_percent'],rpm_correction_percent=best['correction_percent'],
         click_events=len(best['click_times_s']),fitted_rotation_period_s=best['period_s'],click_fit_error_ms=best['fit_error_ms'])
 
-
-def _compare_rpm_and_speed(rotation,speed):
-    """Make the relationship between speed and rotational timing explicit."""
-    m=rotation.get('metrics') or {}; sm=speed.get('metrics') or {}
-    error=m.get('rpm_speed_error_percent')
-    if error is None:return
-    hint=sm.get('speed_error_percent')
-    if hint is not None:
-        delta=error-hint
-        # A tuning grid only identifies pitch modulo a semitone. Strong, unique
-        # click timing can resolve the nearest-semitone alias if it corroborates
-        # a larger speed shift. Do not use a display-only or sparse RPM guess.
-        if (sm.get('estimate_basis')=='musical_pitch' and not rotation.get('display_only_guess')
-                and rotation.get('certainty') in ('High','Possible') and m.get('click_events',0)>=9):
-            observed_cents=1200*math.log2(1+error/100)
-            offset=sm['pitch_offset_cents']
-            semitones=round((observed_cents-offset)/100)
-            resolved=offset+100*semitones
-            if semitones and abs(observed_cents-resolved)<=12:
-                ratio=2**(resolved/1200); corrected=(ratio-1)*100;correction=(1/ratio-1)*100
-                sm.update(estimate_basis='musical_pitch_and_rotation',reference_kind='Musical pitch + rotation',
-                          nearest_semitone_speed_error_percent=hint,pitch_alias_semitones=semitones,
-                          resolved_pitch_offset_cents=resolved,speed_error_percent=round(corrected,3),
-                          correction_percent=round(correction,3),speed_ratio=ratio)
-                speed.update(result=f'Best guess: {abs(corrected):.2f}% {"slow" if corrected<0 else "fast"}',
-                             detail=(f'Musical tuning is {offset:+.1f} cents from the nearest semitone. The click pattern suggests a larger shift: '
-                                     f'{observed_cents:+.1f} cents assuming the nominal record speed. Allowing {semitones:+d} whole semitone(s), '
-                                     f'the pitch-based estimate becomes {resolved:+.1f} cents, or {corrected:+.2f}% apparent speed deviation '
-                                     f'and {correction:+.2f}% conditional correction. The two independent measurements support this interpretation, '
-                                     'but nonstandard tuning, rhythmic transients or a different nominal RPM could still explain it.'))
-                hint=sm['speed_error_percent'];delta=error-hint
-        m['independent_speed_error_percent']=hint
-        m['speed_comparison_delta_percent']=round(delta,3)
-        basis=sm.get('reference_kind','speed estimate')
-        comparison=(f' Click timing implies {error:+.2f}% speed deviation assuming {m["nominal_rpm"]:g} RPM. '
-                    f'The {basis} estimate is {hint:+.2f}% (difference {delta:+.2f} percentage points). '
-                    +('The estimates agree approximately, supporting a possible shared speed shift.' if abs(delta)<=.6 else
-                      'They differ; alternate tuning, semitone ambiguity, a different nominal RPM or separate recording stages may explain this.'))
-        rotation['detail']+=comparison
-        speed['detail']+=comparison
-        sm['rpm_implied_speed_error_percent']=error
-        sm['rpm_speed_comparison_delta_percent']=round(delta,3)
-    elif (speed.get('certainty')=='Not measurable' and not rotation.get('display_only_guess')
-          and rotation.get('certainty') in ('High','Possible') and abs(error)>.25):
-        correction=m['rpm_correction_percent']
-        speed.update(result=f'Best guess: {abs(error):.2f}% {"slow" if error<0 else "fast"} (RPM)',certainty='Tentative',
-                     detail=(f'No usable pitch or technical reference. The observed click spacing implies {m["measured_rpm"]:.3f} RPM. '
-                             f'If this is a {m["nominal_rpm"]:g} RPM disc, the speed difference is {error:+.2f}% and conditional correction {correction:+.2f}%. '
-                             'This assumes the repeating clicks are record defects and that the guessed nominal RPM is correct; it is not an absolute pitch measurement.'),
-                     metrics={'estimate_basis':'rotation','reference_kind':'Assumed nominal disc RPM','speed_error_percent':error,
-                              'correction_percent':correction,'observed_rpm':m['measured_rpm'],'nominal_rpm':m['nominal_rpm']})
 
 def _consolidate_electrical(windows):
     """Report the best-supported family, including a transparent weak best guess."""
@@ -1671,7 +1597,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         analyzed.append({
             "rotation_diagnostics":rotation_diagnostics,
             "analog":analog_window,"dropout_detail":drop_detail,
-            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,speed_assessment([preview],tuning)),None),
+            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio),
                 {"quiet_frames":0,"crackly_frames":0,"frames":0,"clicks":0,
                  "quiet_clicks":0,"irregular":False,"high_frequency_ratio":0.0}),
@@ -1771,8 +1697,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                          rds=metadata["rds"], hiss=hiss, analog=analog_data)
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.
-    _finish_rpm_guess(rotation,source,speed)
-    _compare_rpm_and_speed(rotation,speed)
+    _finish_rpm_guess(rotation,source)
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.
