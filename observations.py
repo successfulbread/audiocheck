@@ -112,7 +112,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         summary=(found.get('Background hiss') or {}).get('metrics') or {}
         median_noise=float(summary.get('quiet_hiss_dbfs',-100))
         add('Background hiss',
-            f'{quiet_count} quieter one-second frames gave a median high-band noise floor near '
+            f'{summary.get("floor_frames",0)} of {quiet_count} quieter one-second frames formed stable floor groups; measured high-band level near '
             f'{median_noise:.1f} dBFS in the 4.8–7.4 kHz range.',
             f'{sum(int(bool(x.get("possible"))) for x in measured_hiss)}/{len(measured_hiss)} sections '
             'showed a possible sustained broadband noise bed rather than only loud instrumental passages.')

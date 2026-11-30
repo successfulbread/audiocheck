@@ -169,7 +169,7 @@ def consolidate(windows, intervals):
         out['echo']['tested_templates']+=e.get('tested',0)
         out['echo']['events'] += [{**v,'quiet_time':at(v['quiet_time']),'loud_time':at(v['loud_time'])} for v in e.get('events',[])]
         h=w.get('hiss') or {}
-        if h.get('usable'):out['hiss']['sections'].append({'start':round(start,2),**{k:h.get(k) for k in ('quiet_frames','noise_dbfs','flatness','persistent','spread_db','possible','supported')},'quiet_readings':[{**v,'time':at(v['time'])} for v in h.get('quiet_readings',[])]})
+        if h:out['hiss']['sections'].append({'start':round(start,2),**{k:h.get(k) for k in ('frames','usable','quiet_frames','noise_dbfs','flatness','persistent','spread_db','quiet_spread_db','floor_frames','broadband_candidates','possible','supported')},'quiet_readings':[{**v,'time':at(v['time'])} for v in h.get('quiet_readings',[])]})
         s=w.get('surface') or {}
         if s:out['surface']['sections'].append({'start':round(start,2),**{k:s.get(k) for k in ('quiet_frames','crackly_frames','frames','clicks','quiet_clicks','irregular','channel')},'click_times_s':[at(v) for v in s.get('click_times_s',[])]})
         p=w.get('wow') or {}

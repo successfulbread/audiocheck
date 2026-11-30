@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.8.1"
+ANALYZER_VERSION = "2.8.2"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -765,89 +765,110 @@ def _surface_noise_window(audio):
 
 
 def _hiss_window(audio, original_rate):
-    """Look for a steady broad noise bed in *genuinely quiet* passages.
+    """Measure persistent broadband floor clusters, not the spread of all music.
 
-    Bright instruments and cymbals often look like hiss on a whole-song FFT.
-    We require quieter frames and sufficiently broadband, persistent high-band
-    noise. This is an indication of a transfer noise floor, not proof of tape.
+    Average channel *power*, not waveforms (uncorrelated/anti-phase hiss can
+    cancel in a mono mix). Compare contiguous quiet seconds, allowing music
+    to obscure the floor at other times. The same test can detect digital or
+    radio noise, so a positive reading is not a cassette identification.
     """
     if original_rate < 18000:
         return None
-    mono = np.asarray(audio.mean(axis=1), dtype=np.float64)
-    y = signal.resample_poly(mono, 160, 441)  # 16 kHz; 4.8–7.4 kHz band
-    fs=16000
-    blocks = len(y)//fs
-    if blocks < 6:
-        return None
+    audio=np.asarray(audio)
+    if audio.ndim==1: audio=audio[:,None]
+    y=signal.resample_poly(audio,160,441,axis=0) # 16 kHz
+    fs=16000; blocks=len(y)//fs
+    if blocks<4:return None
     arr=[]
     for ix in range(blocks):
         seg=y[ix*fs:(ix+1)*fs]
         rms=float(np.sqrt(np.mean(seg**2)))
-        ff, pp=signal.welch(seg,fs=fs,nperseg=4096,noverlap=2048)
-        high=(ff>=4800)&(ff<=7400)
-        mid=(ff>=1000)&(ff<=3900)
+        ff, pp=signal.welch(seg,fs=fs,nperseg=4096,noverlap=2048,axis=0)
+        pp=np.mean(pp,axis=1)
+        high=(ff>=4800)&(ff<=7400); mid=(ff>=1000)&(ff<=3900)
         hp=np.maximum(pp[high],1e-24)
-        # Integrate over band, rather than reporting an arbitrary FFT bin.
-        high_db=10*np.log10(max(float(integrate.trapezoid(hp,ff[high])),1e-22))
+        energy=max(float(integrate.trapezoid(hp,ff[high])),1e-22)
+        high_db=10*np.log10(energy)
         medium=max(float(integrate.trapezoid(pp[mid],ff[mid])),1e-22)
-        ratio_db=10*np.log10(max(float(integrate.trapezoid(hp,ff[high])),1e-22)/medium)
+        ratio_db=10*np.log10(energy/medium)
         flat=float(np.exp(np.mean(np.log(hp)))/np.mean(hp))
-        arr.append((rms,high_db,ratio_db,flat))
-    x=np.asarray(arr)
-    median_rms=float(np.median(x[:,0]))
-    # At least 7 dB quieter than the track's median; relaxed for inherently
-    # quiet input, but never infer noise from music-only loud passages.
-    quieter=(x[:,0] <= max(0.019, median_rms*.44))
+        bands=[10*np.log10(max(float(np.mean(pp[(ff>=lo)&(ff<hi)])),1e-24)) for lo,hi in ((4800,5650),(5650,6500),(6500,7400))]
+        arr.append((rms,high_db,ratio_db,flat,max(bands)-min(bands)))
+    x=np.asarray(arr); median_rms=float(np.median(x[:,0]))
+    quieter=x[:,0]<=max(.019,median_rms*.44)
+    # When no true silence exists, admit low-level passages only if there is
+    # actual programme-level contrast. Constant loud music is not a quiet bed.
+    if np.sum(quieter)<3 and np.percentile(x[:,0],25)<median_rms*.60:
+        quieter|=x[:,0]<=np.percentile(x[:,0],25)
     checked=int(np.sum(quieter))
-    if checked < 2:
-        return {'usable':False,'quiet_frames':checked,'frames':blocks}
-    q=x[quieter]
-    median_level=float(np.median(q[:,1]))
-    median_flat=float(np.median(q[:,3]))
-    typical_ratio=float(np.median(q[:,2]))
-    candidate=((q[:,1]>=-82)&(q[:,1]<=-28)&(q[:,3]>=.53)&(q[:,2]>=-32))
-    persistence=float(np.mean(candidate))
+    if checked<2:return {'usable':False,'quiet_frames':checked,'frames':blocks}
+    # A sufficiently flat, broad floor with nonzero energy. Require repeated
+    # similar levels; a single cymbal decay cannot establish the noise bed.
+    candidate=quieter & (x[:,1]>=-86) & (x[:,1]<=-28) & (x[:,3]>=.60) & (x[:,2]>=-42) & (x[:,4]<=12)
+    eligible=np.flatnonzero(candidate)
+    best=np.array([],dtype=int); best_rank=(-1,-1,-1)
+    for i in eligible:
+        ids=eligible[np.abs(x[eligible,1]-x[i,1])<=2.5]
+        if len(ids)<2:continue
+        # Count the longest uninterrupted run; allow recurring floor in quiet gaps.
+        run=longest=1
+        for left,right in zip(ids,ids[1:]):
+            run=run+1 if right==left+1 else 1
+            longest=max(longest,run)
+        if longest<3 and len(ids)<4:
+            # Three separated quiet seconds can independently reproduce the
+            # same floor. Require tighter level and flatness agreement.
+            if len(ids)<3 or np.ptp(x[ids,1])>2.0 or np.min(x[ids,3])<.75:continue
+        rank=(int(longest>=3),len(ids),-float(np.median(x[ids,1])))
+        # Prefer the actual lower floor over louder, music-contaminated groups
+        # when both have at least three consecutive seconds.
+        if len(best) and rank[0]==best_rank[0]==1 and np.median(x[ids,1])<np.median(x[best,1])-6:
+            best=ids; best_rank=rank
+        elif len(best) and rank[0]==best_rank[0]==1 and np.median(x[ids,1])>np.median(x[best,1])+6:
+            continue
+        elif rank>best_rank:
+            best=ids; best_rank=rank
+    q=x[best] if len(best) else x[quieter]
+    level=float(np.median(q[:,1])); flat=float(np.median(q[:,3])); ratio=float(np.median(q[:,2]))
     spread=float(np.percentile(q[:,1],75)-np.percentile(q[:,1],25))
-    supported=(checked>=4 and persistence>=.75 and median_flat>=.62 and
-               median_level>=-69 and spread<=9.0)
-    possible=(persistence>=.60 and median_flat>=.54 and median_level>=-80 and spread<=12)
+    possible=bool(len(best)>=3 and flat>=.64 and spread<=4.5)
+    supported=bool(possible and len(best)>=4 and level>=-72 and flat>=.72)
+    # Preserve every checked reading, even those obscured by music.
+    selected=set(best.tolist())
     return {'usable':True,'quiet_frames':checked,'frames':blocks,
-            'noise_dbfs':round(median_level,1),'flatness':round(median_flat,3),
-            'ratio_db':round(typical_ratio,1),'persistent':round(persistence,3),
-            'spread_db':round(spread,1),'quiet_readings':[{'time':float(i)+.5,'noise_dbfs':round(float(x[i,1]),1),'flatness':round(float(x[i,3]),3)} for i in np.flatnonzero(quieter)],'supported':bool(supported),
-            'possible':bool(possible)}
+            'noise_dbfs':round(level,1),'flatness':round(flat,3),'ratio_db':round(ratio,1),
+            'persistent':round(len(best)/checked,3),'spread_db':round(spread,1),
+            'floor_frames':len(best),'broadband_candidates':len(eligible),
+            'quiet_spread_db':round(float(np.percentile(x[quieter,1],75)-np.percentile(x[quieter,1],25)),1),
+            'quiet_readings':[{'time':float(i)+.5,'noise_dbfs':round(float(x[i,1]),1),'flatness':round(float(x[i,3]),3),'band_spread_db':round(float(x[i,4]),1),'in_floor_group':int(i) in selected} for i in np.flatnonzero(quieter)],
+            'supported':supported,'possible':possible}
 
 
 def _consolidate_hiss(windows):
     measured=[w.get('hiss') for w in windows if w.get('hiss') and w['hiss'].get('usable')]
     if not measured:
         return verdict('Hiss not measurable','Not measurable',
-            'There were too few genuinely quiet passages to separate a steady noise floor from cymbals and instruments.')
+            'Too few sufficiently quiet passages or insufficient bandwidth to isolate a broadband noise floor.')
     supported=[x for x in measured if x.get('supported')]
     possible=[x for x in measured if x.get('possible')]
-    levels=[x['noise_dbfs'] for x in measured]
-    best=max(possible or measured,key=lambda x:x.get('persistent',0))
-    metric={'quiet_hiss_dbfs':round(float(np.median(levels)),1),
+    readings=possible or measured
+    metric={'quiet_hiss_dbfs':round(float(np.median([x['noise_dbfs'] for x in readings])),1),
             'quiet_frames':sum(x['quiet_frames'] for x in measured),
-            'persistent_percent':round(float(np.mean([x['persistent'] for x in measured]))*100,0),
-            'spectral_flatness':round(float(np.median([x['flatness'] for x in measured])),2),
-            'assessed_sections':len(measured),
-            'positive_sections':len(possible)}
+            'floor_frames':sum(x.get('floor_frames',0) for x in possible),
+            'persistent_percent':round(100*sum(x.get('floor_frames',0) for x in possible)/max(1,sum(x['quiet_frames'] for x in measured)),1),
+            'spectral_flatness':round(float(np.median([x['flatness'] for x in readings])),3),
+            'assessed_sections':len(measured),'positive_sections':len(possible)}
     if supported:
-        cert='High' if len(supported)>=2 else 'Possible'
+        cert='High' if len(supported)>=2 or sum(x.get('floor_frames',0) for x in supported)>=8 else 'Possible'
         label='Steady background hiss detected'
     elif possible:
-        cert='Possible'
-        label='Possible broadband hiss'
+        cert='Possible'; label='Possible broadband hiss'
     else:
-        cert='Not detected'
-        label='No clear background hiss'
-    description=(f'In {metric["quiet_frames"]} genuinely quieter one-second passages, '
-                 f'the 4.8–7.4 kHz noise floor was approximately {metric["quiet_hiss_dbfs"]:.1f} dBFS; '
-                 f'broadband shape was consistent in about {metric["persistent_percent"]:.0f}% of these frames. '
-                 'A steady high-frequency noise bed can survive from tape, records or a radio transfer. '
-                 'Cymbals, remastering, and compression can produce similar noise; this measurement alone does not identify cassette.')
-    return {'result':label,'certainty':cert,'detail':description,'metrics':metric}
+        cert='Not detected'; label='No clear background hiss'
+    detail=(f'{metric["floor_frames"]} of {metric["quiet_frames"]} checked quieter one-second passages form stable broadband floor groups; '
+            f'4.8–7.4 kHz level {metric["quiet_hiss_dbfs"]:.1f} dBFS, spectral flatness {metric["spectral_flatness"]:.3f}. '
+            'Hiss can originate in tape, vinyl, radio reception or electronics; absence of a qualifying floor is not proof of silence.')
+    return {'result':label,'certainty':cert,'detail':detail,'metrics':metric}
 
 
 def _consolidate_surface(windows):

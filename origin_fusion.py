@@ -50,7 +50,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     contributions = {name: [] for name in LABELS}
 
     def add(which, weight, reason, strength='support', *, test):
-        scores[which] += float(weight)
+        weight = round(float(weight), 2)
+        scores[which] += weight
         evidence[which].append(reason)
         evidence_strengths[which].append(strength)
         contributions[which].append({"points":round(float(weight),2),"reason":reason,"strength":strength,"test":test})
@@ -71,16 +72,24 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     rds = rds or {}
     hiss = hiss or {}
 
+    rpm = str(rotation.get('result', ''))
+    valid_rotation = bool(not rotation.get('display_only_guess') and rotation.get('certainty') in USABLE and re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b', rpm, re.I))
+    rpm_number=re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b',rpm,re.I)
+    nominal_rpm=_number(rotation.get('nominal_rpm'))
+    if nominal_rpm is None and rpm_number:
+        nominal_rpm=100/3 if rpm_number.group(1)=='33' else float(rpm_number.group(1))
+    fitted_rpm=_number((rotation.get('metrics') or {}).get('measured_rpm'),nominal_rpm)
     # A record's random surface crackle AND recurring RPM-related clicks are
     # strong, complementary clues; do not count percussion as conclusive.
     s = str(surface.get('result', '')).lower()
     if surface.get('certainty') in USABLE and 'crackle' in s and not s.startswith('no '):
-        w = 7.2 if surface['certainty'] in CONFIRMED else 3.6 if surface['certainty']=='Possible' else 1.7
+        w = 6.0 if surface['certainty'] in CONFIRMED else 3.0 if surface['certainty']=='Possible' else .8
+        # Both detectors use short impulses; discount overlap, not the RPM fit.
+        if valid_rotation and rotation.get('certainty') in CONFIRMED: w *= .75
         add('Vinyl / Record', w, 'Irregular disc-like crackle was measured, including quieter moments when drumbeats are less likely.',
-            'specific' if w >= 3.5 else 'support', test='crackle')
-    rpm = str(rotation.get('result', ''))
-    if not rotation.get('display_only_guess') and rotation.get('certainty') in USABLE and re.search(r'\b(33|45|78)\s*(?:⅓\s*)?RPM\b', rpm, re.I):
-        w = 6.5 if rotation['certainty'] in CONFIRMED else 4.0 if rotation['certainty']=='Possible' else 2.0
+            'specific' if surface.get('certainty') in CONFIRMED else 'support', test='crackle')
+    if valid_rotation:
+        w = 8.5 if rotation['certainty'] in CONFIRMED else 4.5 if rotation['certainty']=='Possible' else 1.2
         fits=rotation.get('click_matches') or []
         if rotation.get('nominal_rpm') is not None:
             fits=[v for v in fits if v.get('rpm')==rotation['nominal_rpm']]
@@ -97,7 +106,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     hiss_result = str(hiss.get('result', '')).lower()
     if hiss.get('certainty') in USABLE and 'hiss' in hiss_result and 'no ' not in hiss_result:
         strength = 'support'  # a noise bed alone is not tape-specific
-        w = 4.8 if hiss.get('certainty') in CONFIRMED else 2.8 if hiss.get('certainty')=='Possible' else 1.3
+        w = 3.8 if hiss.get('certainty') in CONFIRMED else 2.6 if hiss.get('certainty')=='Possible' else .9
         pers = _number(hm.get('persistent_percent'))
         level = _number(hm.get('quiet_hiss_dbfs'))
         pieces = []
@@ -105,15 +114,15 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if level is not None: pieces.append(f'around {level:.0f} dBFS')
         at = ' ('+', '.join(pieces)+')' if pieces else ''
         add('Cassette / Tape',w,'A sustained broadband hiss-like noise floor'+at+' is consistent with tape copying, but not unique to cassette.',strength, test='hiss')
-        add('Vinyl / Record', .35 if w>=3 else .20, 'Records and analog transfers can also retain broadband background hiss.', test='hiss')
+        add('Vinyl / Record', .35 if w>=3 else .25, 'Records and analog transfers can also retain broadband background hiss.', test='hiss')
 
     # Intermittent losses favour tape; a few cuts could instead be an edit.
     drops_match = re.search(r'(\d+)', str(dropout.get('result','')))
-    drops = int(drops_match.group(1)) if drops_match else 0
+    drops = int(drops_match.group(1)) if drops_match and dropout.get('certainty') in USABLE else 0
     if drops >= 2:
-        add('Cassette / Tape', min(5.4, 2.6 + .40*drops),
+        add('Cassette / Tape', min(3.6, 1.5 + .30*drops),
             f'{drops} brief sound dropouts can be caused by damaged or poorly contacting tape.',
-            'specific' if drops >= 3 else 'support', test='dropouts')
+            'support', test='dropouts')
 
     wm = wow.get('metrics') or {}
     wobble_cents = _number(wm.get('rms_cents'))
@@ -124,20 +133,22 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                    and 0.30 <= wobble_rate <= 25.0 and wobble_pm >= 6
                    and ('wow' in str(wow.get('result','')).lower() or
                         'flutter' in str(wow.get('result','')).lower()))
+    corroborated_wow=bool(valid_rotation and wobble_good and fitted_rpm and abs(wobble_rate-fitted_rpm/60)/(fitted_rpm/60)<=.045)
     if wobble_good:
         matched = next(((label, hz) for label,hz in (('33⅓ RPM', 1/1.8),
                          ('45 RPM', .75), ('78 RPM', 1.30))
                         if abs(wobble_rate-hz)/hz <= .045), None)
-        if matched and wobble_rate <= 1.45:
-            add('Vinyl / Record', 4.9 if wow.get('certainty') in CONFIRMED else 3.4,
-                f'Pitch wobbles about {wobble_rate:.3f} times per second, near the {matched[0]} rotation rate; an off-centre record can do this.', 'specific', test='wow')
+        if corroborated_wow or (matched and wobble_rate <= 1.45):
+            explanation=(f'consistent with the independently fitted {fitted_rpm:.2f} RPM click pattern' if corroborated_wow else f'near the {matched[0]} nominal rotation rate')
+            add('Vinyl / Record', (3.5 if wow.get('certainty') in CONFIRMED else 2.5) if corroborated_wow else (2.0 if wow.get('certainty') in CONFIRMED else 1.2),
+                f'Pitch wobbles about {wobble_rate:.3f} times per second, {explanation}; an off-centre record can do this.', 'support', test='wow')
             add('Cassette / Tape', .5, 'Tape transports can also produce regular pitch wobble.', test='wow')
         else:
-            weight = (4.4 if wobble_rate>=6 else 3.9) if wow.get('certainty') in CONFIRMED else (3.5 if wobble_rate>=6 else 2.9)
+            weight = (3.4 if wobble_rate>=6 else 2.3) if wow.get('certainty') in CONFIRMED else (2.4 if wobble_rate>=6 else 1.6)
             add('Cassette / Tape', weight,
                 f'The measured pitch varies {wobble_cents:.1f} cents RMS at {wobble_rate:.2f} cycles/second, consistent with mechanical tape-transport instability.',
-                'specific' if wow.get('certainty') in CONFIRMED else 'support', test='wow')
-            add('Vinyl / Record',1.2,'Turntable motors can cause similar pitch fluctuations.', test='wow')
+                'support', test='wow')
+            add('Vinyl / Record',.6,'Turntable motors can cause similar pitch fluctuations.', test='wow')
     elif wobble_cents is not None and wobble_cents > 12:
         context.append('An implausibly large pitch variation was excluded because the tone tracker may have followed music instead of the reference.')
 
@@ -152,43 +163,42 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         spans=[a.get('span_ms') for a in al.get('sections',[]) if a.get('span_ms') is not None and (a.get('variable') or a.get('fixed'))]
         span=max(spans,default=0)
         n=len(al.get('frames',[]))
-        add('Cassette / Tape', 8.5 if variable else 5.2 if fixed>=2 else 4.3,
+        add('Cassette / Tape', 8.5 if variable else 3.0 if fixed>=2 else 2.0,
             f'Coherent interchannel timing differences in two frequency bands: {n} accepted half-second frames; {variable} varying and {fixed} fixed-delay excerpt(s), largest measured delay span {span:.3f} ms. Compatible with tape-head alignment; stereo processing remains an alternative.',
-            'specific' if variable or fixed>=2 else 'support', test='alignment')
+            'specific' if variable else 'support', test='alignment')
     treble_events=tr.get('events') or []
     if treble_events:
         depth=max(float(v.get('loss_db',0)) for v in treble_events)
         repeat=len(treble_events)>=2
-        add('Cassette / Tape', min(5.8,2.0+1.25*len(treble_events)) if repeat else 1.2,
+        add('Cassette / Tape', min(4.8,1.6+1.0*len(treble_events)) if repeat else .8,
             f'{len(treble_events)} short treble-only loss candidate(s), up to {depth:.1f} dB relative to lower frequencies. Lower-band sound remained present; tape contact loss is plausible, although changes in the music or editing can mimic this.',
             'support', test='treble')
     # Separately measured high-rate flutter only earns additional weight when
     # the slow peak was scored instead, to avoid double-counting the same track.
     fast=_number(wm.get('fast_rms_cents')); fast_prom=_number(wm.get('fast_prominence_db'),0); fast_peak=_number(wm.get('fast_peak_hz'))
     if wow.get('certainty') in USABLE and fast is not None and .35<=fast<=12 and fast_peak is not None and fast_prom>=12 and (not wobble_good or wobble_rate<6):
-        add('Cassette / Tape',1.8,f'Separate faster 6–25 Hz variation: {fast:.2f} cents RMS, peak {fast_peak:.2f} Hz. This can be compatible with tape transport but shares the same reference-tone measurement.','support', test='wow')
+        add('Cassette / Tape',1.1,f'Separate faster 6–25 Hz variation: {fast:.2f} cents RMS, peak {fast_peak:.2f} Hz. This can be compatible with tape transport but shares the same reference-tone measurement.','support', test='wow')
     rsecs=[r for r in ru.get('sections',[]) if r.get('candidate')]
     if rsecs:
-        add('Vinyl / Record',1.2 if len(rsecs)>=2 else .7,
+        add('Vinyl / Record',.8 if len(rsecs)>=2 else .4,
             f'Persistent 10–35 Hz low-frequency energy in {len(rsecs)} excerpt(s) could be turntable rumble; bass, handling and other machinery can mimic it.', test='rumble')
-    # Hiss variation is a weak clue, not a diagnosis of Dolby settings.
-    noisy=[r for r in (analog.get('hiss') or {}).get('sections',[]) if r.get('possible') and (r.get('spread_db') or 0)>=5]
-    if noisy and (alignment_supported or len(treble_events)>=2):
-        add('Cassette / Tape',.7,f'Noise-floor variation in {len(noisy)} excerpt(s) accompanies more persuasive tape-like clues; noise reduction or copying can alter hiss.', test='hiss')
+    # Changes in the measured high-band level are not independent evidence of
+    # hiss modulation: the music itself can raise the noise-floor estimate.
+    # Report those readings but award no extra points for variation.
     # The user's preference: credible head-alignment evidence outranks isolated
     # disc-like noise. Strong independent disc signatures can still win, e.g.
     # a disc subsequently recorded onto tape. Keep the adjustment transparent.
-    disc_pattern=rotation.get('certainty') in CONFIRMED and bool(re.search(r'RPM',rpm,re.I))
+    disc_pattern=valid_rotation and rotation.get('certainty') in CONFIRMED
     disc_crackle=surface.get('certainty') in CONFIRMED and 'crackle' in s and not s.startswith('no ')
-    disc_wow=bool(wobble_good and any(abs(wobble_rate-f)/f<=.045 for f in (1/1.8,.75,1.3)))
-    repeat_rpm=sum(bool(f.get('strict')) for f in rotation.get('click_matches',[]))>=2
+    disc_wow=corroborated_wow
+    repeat_rpm=sum(bool(f.get('strict')) for f in rotation.get('click_matches',[]) if nominal_rpm is not None and abs((_number(f.get('rpm'),0))-nominal_rpm)<.2)>=2
     strong_disc=bool((disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
-    if alignment_supported and strong_disc:
+    if variable and strong_disc:
         context.insert(0,'Both credible head-alignment and corroborated disc signatures are present; a record copied to tape is plausible.')
 
-    phase_result = str(phase.get('result','')).lower()
-    if ('delay' in phase_result or 'polarity' in phase_result) and phase.get('certainty') in USABLE:
-        add('Cassette / Tape', .4, 'The channels differ slightly in timing or polarity; tape azimuth or later stereo processing may cause this.', test='phase')
+    # Generic polarity or fixed channel offset does not discriminate a medium.
+    # The dedicated two-band alignment test above is more selective; avoid
+    # counting the same channel delay again. Mono is assessed with AM bandwidth.
 
     bw = str(bandwidth.get('result',''))
     fm_gate, fm_cut, fm_drop = _fm_cutoff(bandwidth,metadata)
@@ -212,18 +222,20 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     # A 19k pilot and a 10k notch are recorded as observations regardless of
     # the result. For an *FM verdict*, additionally require a measured FM-like
-    # 15k audio cutoff not explained by low-bitrate encoding.
+    # 15k audio cutoff not explained by low-bitrate encoding. Repeated decoded
+    # RDS is direct multiplex evidence, not merely a pilot-like spectral peak.
     pr = str(pilot.get('result','')).lower()
     pilot_found = (pilot.get('certainty') in USABLE and 'pilot' in pr
-                   and not pr.startswith('no ') and 'unavailable' not in pr)
-    ndr_found = (ndr.get('certainty') in USABLE and 'detected' in str(ndr.get('result','')).lower())
+                   and not pr.startswith('no ') and 'unavailable' not in pr and 'not detected' not in pr)
+    ndr_result=str(ndr.get('result','')).lower()
+    ndr_found = (ndr.get('certainty') in USABLE and 'detected' in ndr_result and 'not detected' not in ndr_result and not ndr_result.startswith('no '))
     decoded = rds.get('decoded') if isinstance(rds.get('decoded'),dict) else {}
     groups = _number((rds.get('metrics') or {}).get('rds_groups'),0)
-    rds_real = bool(decoded and groups>=1)
+    rds_real = bool(decoded and groups>=2 and rds.get('certainty') in CONFIRMED)
     if fm_gate:
-        add('FM radio', (2.4 if pilot_found or ndr_found or rds_real else 5.0) * (0.8 if fm_cut>17 else 1.0),
+        add('FM radio', (2.4 if pilot_found or rds_real else 4.5) * (0.8 if fm_cut>17 else 1.0),
             f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline) is compatible with FM filtering; the nominal limit is about 15 kHz, not a universal exact cutoff. A digital low-pass can imitate this.', test='bandwidth')
-        if pilot_found:
+        if pilot_found and not rds_real:
             # A persistent technical reference is much more discriminating than
             # hiss, generic treble loss, or a plausible low-pass edge alone.
             w = 18.0 if pilot['certainty'] in CONFIRMED else 9.0 if pilot['certainty']=='Possible' else 2.3
@@ -238,20 +250,23 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             occ = _number(m.get('notch_sections'),0)
             total = _number(m.get('notch_tested_sections'),0)
             repeat = bool(total and occ/total>=.67)
-            w=3.2 if ndr.get('certainty') in CONFIRMED and repeat else 2.1 if ndr.get('certainty') in CONFIRMED else 1.1
+            w=2.0 if ndr.get('certainty') in CONFIRMED and repeat else 1.2 if ndr.get('certainty') in CONFIRMED else .6
             add('FM radio',w,
                 f'A repeated broadcast-chain filter dip near {cen:,.0f} Hz supports a filtered radio path.' if cen else
                 'A 10 kHz-band filter dip supports a radio-processing path, but is not specific to FM.',
                 'support', test='notch')
-        if rds_real:
-            add('FM radio',20.,f'{int(groups)} RDS group(s) actually decoded from raw FM multiplex data.', 'specific', test='rds')
     else:
-        if (bandwidth.get('metrics') or {}).get('broad_high_sections',0):
+        if not rds_real and (bandwidth.get('metrics') or {}).get('broad_high_sections',0):
             context.append('Broadband energy above 18 kHz was measured; without a persistent qualifying FM filter, ordinary FM programme audio is unlikely. Narrow pilots, scan tones and weak residual hiss do not count as broad high-frequency content.')
-        if pilot_found or ndr_found or rds_real:
+        if (pilot_found or ndr_found) and not rds_real:
             # This explicit gate matters: without cutoff the presence of
             # 19k electronic noise or 10k notch cannot force an FM verdict.
             context.append('FM was not ranked because a reliable FM-style ~15 kHz audio cutoff was not measured. A pilot-like tone or 10 kHz filter dip alone does not meet this requirement.')
+    # Repeated decoded RDS groups are direct FM multiplex evidence; a raw
+    # MPX file contains energy above programme bandwidth by design.
+    if rds_real:
+        add('FM radio',20.,f'{int(groups)} validated RDS groups decoded from FM multiplex data; a separate pilot score is unnecessary.', 'specific', test='rds')
+        if not fm_gate:context.append('Decoded RDS identifies an FM multiplex even when the ordinary programme-audio cutoff test does not apply.')
     if ndr_found:
         context.append('A 10 kHz-band notch is a broadcast/copying filter clue, not proof of NDR or FM.')
     if fm_gate and not (pilot_found or ndr_found or rds_real):
@@ -259,7 +274,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     tv_result = str(broadcast.get('result','')).lower()
     tv_found = (any(name in tv_result for name in ('ntsc', 'pal/secam', 'tv interference'))
-                and broadcast.get('certainty') in USABLE)
+                and broadcast.get('certainty') in USABLE and not tv_result.startswith('no ') and 'not detected' not in tv_result)
     tv_strong = tv_found and broadcast.get('certainty') in CONFIRMED
     if tv_found:
         # Strong scan-line evidence should outrank generic analog artifacts.
@@ -278,8 +293,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         cutoff=_number(narrow.group(1)) if narrow else None
     sr=_number(metadata.get('input_rate'),0); nyq=_number(bm.get('nyquist_khz'),sr/2000)
     corr=_number((stereo.get('metrics') or {}).get('median_correlation'),_number((phase.get('metrics') or {}).get('median_zero_corr')))
-    mono=metadata.get('channels')==1 or 'mono' in str(stereo.get('result','')).lower()
-    near_mono=not mono and corr is not None and corr>=.98
+    mono=metadata.get('channels')==1 or str(stereo.get('result','')).strip().lower()=='mono'
+    near_mono=not mono and (str(stereo.get('result','')).lower()=='dual mono / near-mono' or (corr is not None and corr>=.98))
     count=_number(bm.get('tested_sections'),0); am_count=_number(bm.get('am_sharp_sections'),0)
     am_drop=_number(bm.get('am_edge_drop_db'))
     am_sharp=bool(count>=1 and am_count>=max(1,math.ceil(count*.5)) and am_drop is not None and am_drop>=15)
@@ -289,12 +304,12 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # An AM-like edge must be clearly below the file's Nyquist limit. Above
     # ~10.5 kHz is atypical for conventional AM reception. Very narrow audio
     # (<2 kHz) has too many competing explanations.
-    am_gate=bool(cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and 'sample rate limits' not in bw.lower() and (am_sharp or 'Narrow range' in bw) and (mono or near_mono))
+    am_gate=bool(not rds_real and cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and 'sample rate limits' not in bw.lower() and (am_sharp or 'Narrow range' in bw) and (mono or near_mono))
     if am_gate:
-        weight=(5.8 if am_sharp else 3.0)*(1 if mono else .75)
+        weight=(5.4 if am_sharp else 2.5)*(1 if mono else .75)
         if cutoff<2.7 or cutoff>9.5: weight*=.8
         if low_bit: weight*=.80 if mono and cutoff<=6.5 and bitrate>=48 else .60
-        channel_text='one stored or effectively identical mono channel' if mono else f'near-mono channel correlation {corr:.3f}'
+        channel_text='one stored or effectively identical mono channel' if mono else (f'near-mono channel correlation {corr:.3f}' if corr is not None else 'near-mono channel format')
         edge_text=f'; {int(am_count)}/{int(count)} excerpts have a repeated {am_drop:.1f} dB filter edge' if am_sharp else '; a repeatable steep edge was not established'
         add('AM radio',weight,f'Audio is restricted to approximately {cutoff:.2f} kHz with {channel_text}{edge_text}. This is consistent with AM receiver audio, but tape, voice filters and codec filtering may imitate it.', test='bandwidth')
         if low_bit: context.append('Low-bitrate encoding can contribute to the AM-like bandwidth; confidence is reduced.')
@@ -302,7 +317,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     elif cutoff is not None and 2<=cutoff<=10.5 and not (mono or near_mono):
         context.append('The narrow bandwidth resembles some AM receivers, but materially different stereo channels weaken the conventional AM interpretation.')
 
-    if alignment_supported and not strong_disc and scores['Vinyl / Record']>=scores['Cassette / Tape']:
+    if variable and not strong_disc and scores['Vinyl / Record']>=scores['Cassette / Tape']:
         adjustment=scores['Cassette / Tape']-.5-scores['Vinyl / Record']
         scores['Vinyl / Record']+=adjustment
         reason='Head-alignment evidence is more discriminating than uncorroborated record-like noise; vinyl is ranked below tape unless independent disc signatures are strong.'
@@ -335,7 +350,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
         if name=='TV / Video signal': pct=min(pct,82 if tv_strong else 64)
-        if name=='FM radio' and not (pilot_found or rds_real): pct=min(pct,72)
+        if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if pilot_found else 65)
         if name=='Cassette / Tape' and len(evidence[name])<2: pct=min(pct,60)
         return max(26,min(95,pct))
     percent=confidence(winner)
@@ -347,12 +362,12 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         for stage in (medium,transmission):
             if stage not in selected and scores[stage]>=3.8 and confidence(stage)>=48:
                 selected.append(stage)
-        if tv_strong and fm_gate and (rds_real or (pilot_found and pilot.get('certainty') in CONFIRMED)):
+        if tv_strong and (rds_real or (fm_gate and pilot_found and pilot.get('certainty') in CONFIRMED)):
             for stage in ('FM radio','TV / Video signal'):
                 if stage not in selected:
                     selected.append(stage)
             context.insert(0,'Both FM and TV-related technical signals are supported. The TV tone may reflect nearby equipment rather than a second broadcast.')
-        if alignment_supported and strong_disc and scores['Vinyl / Record']>=4 and scores['Cassette / Tape']>=4:
+        if variable and strong_disc and scores['Vinyl / Record']>=4 and scores['Cassette / Tape']>=4:
             for stage in media:
                 if stage not in selected: selected.append(stage)
     ranked_stages=[{'source':x,'score':round(scores[x],2),'confidence':confidence(x),
@@ -387,7 +402,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                        'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),
                        'score_margin':round(margin,2),'independent_supports':independent,
                        'specific_supports':specific,'confidence_percent':int(percent),
-                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,
+                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'rds_validated':rds_real,
                        'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,
                        'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,
                        'broad_high_sections':int(_number(bm.get('broad_high_sections'),0))}}
