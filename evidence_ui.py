@@ -37,54 +37,67 @@ def score_table(contributions,only=None):
 
 
 def rotation_html(item, compact=False):
-    """Present the existing rotation fit without competing-candidate diagnostics."""
+    """Explain RPM first; keep all actual measurements in one disclosure."""
     matches=item.get('click_matches') or []
     raw=(item.get('click_candidates_by_excerpt') or [])+(item.get('full_file_screen') or [])
-    # Times are absolute. Merge only timestamps identical at display precision.
-    # Include fitted events as a fallback for older reports without raw lists.
     times=sorted({round(t*1000) for v in raw+matches for t in v.get('click_times_s',[])
                   if isinstance(t,(int,float)) and math.isfinite(t) and t>=0})
-    locations=', '.join(timestamp(t/1000) for t in times) or 'None detected'
-    output=heading('Actual click positions',f'{len(times)} distinct timestamps (from the start of the recording).')
-    output+='<p>'+esc(locations)+'</p>'
     texture=item.get('surface_rotation') or {}
-    if texture:
-        output+=heading('Repeating surface noise',f"A consistent noise texture repeats every {texture['period_s']:.3f} s (60 / {texture['period_s']:.3f} ≈ {texture['measured_rpm']:.1f} RPM), in {texture['matched_sections']} of {texture['tested_sections']} excerpts. This is not a list of matched clicks and does not establish the intended playback speed.")
     nominal=item.get('nominal_rpm')
-    if nominal is None:
+    if nominal is None and 'nominal_rpm' not in item:
         speeds={v.get('rpm') for v in matches if v.get('rpm') is not None}
-        if len(speeds)==1 and 'nominal_rpm' not in item:nominal=next(iter(speeds))
-    selected=[v for v in matches if nominal is not None and v.get('rpm')==nominal]
-    if not selected:
-        return output+'<p>No sufficiently consistent click spacing was selected for an RPM estimate.</p>'
-    summaries=[]; rows=[]; group_no=0
-    for v in selected:
-        period=v.get('period_s') or 0
-        if period<=0:continue
-        rpm=v.get('measured_rpm') or 60/period
-        groups=v.get('phase_groups') or [{'click_times_s':v.get('click_times_s',[])}]
-        fit_groups=[]
-        for g in groups:
-            ts=g.get('click_times_s') or []; revs=g.get('revolutions') or []
-            if not ts:continue
-            group_no+=1; fit_groups.append(group_no)
-            for j,t in enumerate(ts):
-                gap=expected=None; n=None
-                if j:
-                    gap=t-ts[j-1]
-                    n=revs[j]-revs[j-1] if len(revs)==len(ts) else max(1,round(gap/period))
-                    expected=n*period
-                rows.append((group_no,timestamp(t),f(gap,4) if gap is not None else '—',
-                             f'{expected:.4f} ({n} turn{"s" if n!=1 else ""})' if expected is not None else '—'))
-        if fit_groups:
-            group_label=', '.join(str(g) for g in fit_groups)
-            summaries.append(f'Group{"s" if len(fit_groups)>1 else ""} {group_label}: gaps fit a {period:.5f} s rotation (60 / {period:.5f} = {rpm:.3f} RPM), near {v["rpm"]:g} RPM nominal')
-    if not rows:return output+'<p>No usable matched click timings were available.</p>'
-    intro='Tentative match. ' if item.get('display_only_guess') or item.get('certainty')=='Tentative' else ''
-    explanation=intro+'; '.join(summaries)+'. Each group represents a recurring click position; gaps of two or more turns can occur when a click is missing. The table compares actual gaps within each group with the fitted spacing.'
-    if any(v.get('rhythm_like') for v in selected):explanation+=' Repeated percussion may imitate the pattern.'
-    output+=heading('Matched click locations',explanation,table(('Group','Click time','Gap (s)','Expected gap (s)'),rows))
-    return output
+        if len(speeds)==1:nominal=next(iter(speeds))
+    selected=[v for v in matches if nominal is not None and v.get('rpm')==nominal and v.get('period_s',0)>0]
+    output=''; rows=[]; group_no=0; summaries=[]
+    if selected:
+        # Summarize the strongest actual fit, not an average of unlike periods.
+        best=max(selected,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))))
+        period=best['period_s']; rpm=best.get('measured_rpm') or 60/period
+        matched=len({round(t*1000) for v in selected for t in v.get('click_times_s',[])})
+        prefix='Tentative match. ' if item.get('display_only_guess') or item.get('certainty')=='Tentative' else ''
+        explanation=(f'{prefix}{matched} detected clicks fit a repeating pattern. The strongest fit gives one rotation every '
+                     f'{period:.5f} seconds. RPM = 60 / {period:.5f} = {rpm:.3f}. '
+                     f'This is closest to the standard {nominal:g} RPM speed.')
+        if len(selected)>1:explanation+=' Other matching excerpts may have slightly different fitted intervals.'
+        if any(v.get('rhythm_like') for v in selected):explanation+=' Repeating percussion may imitate this pattern.'
+        output+=heading('How RPM was calculated',explanation)
+        if not compact:
+            for v in selected:
+                p=v['period_s']; measured=v.get('measured_rpm') or 60/p
+                groups=v.get('phase_groups') or [{'click_times_s':v.get('click_times_s',[])}]
+                fit_groups=[]
+                for g in groups:
+                    ts=g.get('click_times_s') or []; revs=g.get('revolutions') or []
+                    if not ts:continue
+                    group_no+=1; fit_groups.append(str(group_no))
+                    for j,t in enumerate(ts):
+                        gap=expected=None; n=None
+                        if j:
+                            gap=t-ts[j-1]
+                            n=revs[j]-revs[j-1] if len(revs)==len(ts) else max(1,round(gap/p))
+                            expected=n*p
+                        rows.append((group_no,timestamp(t),f(gap,4) if gap is not None else '—',
+                                     f'{expected:.4f} ({n} turn{"s" if n!=1 else ""})' if expected is not None else '—'))
+                if fit_groups and len(selected)>1:
+                    summaries.append(f'Group {", ".join(fit_groups)}: {p:.5f} s per turn = {measured:.2f} RPM.')
+    if texture:
+        output+=heading('Repeating surface noise',f"Noise repeats every {texture['period_s']:.3f} s: 60 / {texture['period_s']:.3f} ≈ {texture['measured_rpm']:.1f} RPM. Found in {texture['matched_sections']} of {texture['tested_sections']} excerpts. This is measured noise repetition, not a matched click sequence or an assumed original playback speed.")
+    if not selected and not texture:
+        output+='<p>No sufficiently consistent click spacing was selected for an RPM estimate.</p>'
+    elif not selected:
+        output+='<p>No separate repeating click sequence was established.</p>'
+    if compact:
+        return output+'<p>Open Record rotation below for the complete click measurements.</p>'
+    # All click data is collapsed together and shown once in the dedicated card.
+    locations=', '.join(timestamp(t/1000) for t in times) or 'None detected'
+    content=heading('Actual click positions',f'{len(times)} distinct timestamps from the start of the recording.',
+                    '<div class="ac-click-list">'+esc(locations)+'</div>')
+    if rows:
+        explanation=('The gap is the time since the previous matched click in the same group. '
+                     'Expected gap = rotation interval × number of turns. A two-turn gap means a click may have been missed.')
+        if summaries:explanation+=' '+' '.join(summaries)
+        content+=heading('Matched click locations',explanation,table(('Group','Click time','Gap (s)','Expected gap (s)'),rows))
+    return output+(f'<details class="ac-raw ac-click-measurements"><summary>Click measurements ({len(times)} detected)</summary>'+content+'</details>')
 
 
 def analog_html(item,include_scores=True, origin=None, tests=None):

@@ -13,6 +13,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import logging
+import time
+from bisect import bisect_left, insort
 
 import numpy as np
 from scipy import ndimage, signal, integrate
@@ -27,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow)
 
-ANALYZER_VERSION = "2.9.3"
+ANALYZER_VERSION = "2.9.4"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -210,7 +212,7 @@ def _mains_channel(x):
     return results
 
 
-def _scan_broadcast_tone(ch, target, margin, original_rate):
+def _scan_broadcast_tone(ch, target, margin, original_rate, cache=None):
     """Find a persistent *narrow* line near a broadcast standard.
 
     Offset permits moderately mis-speeded analog copies; persistence and
@@ -218,14 +220,16 @@ def _scan_broadcast_tone(ch, target, margin, original_rate):
     """
     if original_rate / 2 < target + margin + 55:
         return None
-    x=ch.astype(float)
-    f,p=_psd(x,SAMPLE_RATE,7)
+    cache={} if cache is None else cache
+    if "whole" not in cache:
+        x=ch.astype(float)
+        cache["whole"]=(_psd(x,SAMPLE_RATE,7),max(float(np.mean(x*x)),1e-20))
+    (f,p),rms=cache["whole"]
     candidates=np.where(np.abs(f-target)<=margin)[0]
     if not len(candidates): return None
     # Several adjacent FFT bins may contain the same physical line.
     selected=candidates[np.argsort(p[candidates])[-10:]]
     options=[]
-    rms=max(float(np.mean(x*x)),1e-20)
     for idx in selected:
         hz=float(f[idx]); peak=float(p[idx]);
         floorband=(np.abs(f-hz)>=7)&(np.abs(f-hz)<=55)
@@ -236,15 +240,16 @@ def _scan_broadcast_tone(ch, target, margin, original_rate):
         if snr<8 or relative < -106:
             continue
         half_results=[]
-        for half in np.array_split(x,2):
-            fh,ph=_psd(half,SAMPLE_RATE,5)
+        if "halves" not in cache:
+            cache["halves"]=[(*_psd(h,SAMPLE_RATE,5),max(float(np.mean(h*h)),1e-20)) for h in np.array_split(ch.astype(float),2)]
+        for fh,ph,half_rms in cache["halves"]:
             near=np.where(np.abs(fh-hz)<2.7)[0]
             if not len(near): half_results.append(False);continue
             j=near[np.argmax(ph[near])]
             away=(np.abs(fh-fh[j])>=7)&(np.abs(fh-fh[j])<=55)
             if np.count_nonzero(away)<20: half_results.append(False);continue
             hsnr=10*np.log10((float(ph[j])+1e-22)/(float(np.median(ph[away]))+1e-22))
-            hrelative=10*np.log10((float(ph[j])+1e-22)/(max(float(np.mean(half*half)),1e-20)+1e-22))
+            hrelative=10*np.log10((float(ph[j])+1e-22)/(half_rms+1e-22))
             half_results.append(bool(hsnr>=7.5 and hrelative>=-111))
         persistent=all(half_results)
         passed=bool(snr>=12 and relative>=-102 and persistent)
@@ -308,7 +313,8 @@ def _residual_pilot_channel(ch, original_rate):
 
 
 def _spectrum_window(x, original_rate):
-    channels=(x[:,0],x[:,1]); reports=[_mains_channel(ch) for ch in channels]
+    channels=(x[:,0],) if np.array_equal(x[:,0],x[:,1]) else (x[:,0],x[:,1])
+    caches=[{} for ch in channels]; reports=[_mains_channel(ch) for ch in channels]
     electrical={}
     for base in (50,60):
         electrical[base]=max((r[base] for r in reports),
@@ -318,7 +324,7 @@ def _spectrum_window(x, original_rate):
            ('625-line TV',15625.0,30.0),
            ('525-line TV',15734.26,30.0))
     for name,target,tol in specs:
-        attempts=[_scan_broadcast_tone(ch,target,tol,original_rate) for ch in channels]
+        attempts=[_scan_broadcast_tone(ch,target,tol,original_rate,cache) for ch,cache in zip(channels,caches)]
         if name == 'FM stereo pilot':
             # A wider ±180-Hz speed-offset search examines many FFT bins:
             # stronger prominence is required to avoid random-noise maxima.
@@ -468,6 +474,21 @@ def _ndr_notch_window(audio, input_rate):
             'left_shoulder_db':round(left_db,2),
             'right_shoulder_db':round(right_db,2)}
 
+def _rolling_median_1d(x, size):
+    """Exact odd-width median with ndimage reflect boundary convention."""
+    if size % 2 != 1 or len(x) < size or not np.all(np.isfinite(x)):
+        return ndimage.median_filter(x,size=size,mode="reflect")
+    half=size//2
+    padded=np.pad(x,(half,half),mode='symmetric').tolist()
+    ordered=sorted(padded[:size]); out=np.empty_like(x); out[0]=ordered[half]
+    for i in range(1,len(x)):
+        old,new=padded[i-1],padded[i+size-1]
+        if old!=new:
+            ordered.pop(bisect_left(ordered,old)); insort(ordered,new)
+        out[i]=ordered[half]
+    return out
+
+
 def _click_candidates(x, fs, min_seconds=10):
     """Impulsive outliers from a short linear-prediction residual.
 
@@ -485,7 +506,7 @@ def _click_candidates(x, fs, min_seconds=10):
         return np.empty(0, dtype=float)
     env = np.max(np.abs(residual[:n * hop].reshape(n, hop)), axis=1)
     med = float(np.median(env)) + 1e-12
-    local = ndimage.median_filter(env, size=401, mode="reflect") + med * .1
+    local = _rolling_median_1d(env,401) + med * .1
     excess = np.maximum(env - local, 0)
     global_gate = max(med * 7.0, float(np.percentile(env, 99.3)) * 1.1)
     peaks, _ = signal.find_peaks(env, height=global_gate,
@@ -507,7 +528,7 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
     turn, miss turns, and have more than one defect per revolution. An impulse
     can support only one track. Timing alone cannot authenticate vinyl.
     """
-    from scipy.stats import binom
+    from scipy.special import betainc
     times=np.unique(np.asarray(times,dtype=float))
     times=times[np.isfinite(times)]
     if len(times)<(4 if tentative else 5) or len(times)>600: return None
@@ -516,7 +537,8 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
     if speed_range is not None:
         # Speed scales the measured RPM and inversely scales the interval.
         lo,hi=target_period/speed_range[1],target_period/speed_range[0]
-    dt=(times[None,:]-times[:,None])[np.triu_indices(len(times),1)]
+    delta=times[None,:]-times[:,None]
+    dt=delta[np.triu_indices(len(times),1)]
     turns=np.maximum(1,np.rint(dt/target_period).astype(int))
     # Evaluate all plausible integer separations, including long skips.
     # At large separations speed drift can shift the nearest nominal integer.
@@ -540,33 +562,48 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
     def tracks_for(period):
         tol=min(.038 if relaxed else .022,period*(.030 if relaxed else .018))
         # Fold all impulses around each candidate phase, including wraparound.
-        delta=times[None,:]-times[:,None]
-        revolutions=np.rint(delta/period).astype(int)
+        revolutions=np.rint(delta/period).astype(np.int32)
         errors=np.abs(delta-revolutions*period)
-        counts=(errors<=tol).sum(axis=1)
+        mask=errors<=tol
+        counts=mask.sum(axis=1)
         order=np.argsort(-counts,kind='stable')
         unused=np.ones(len(times),dtype=bool); tracks=[]
+        # Before assigning a track, all impulses are still available. Reject
+        # impossible anchors in one vectorized pass: duplicate turns can only
+        # reduce the count and coverage, not improve these optimistic bounds.
+        axis=np.arange(len(times)); first=mask.argmax(axis=1); last=len(times)-1-mask[:,::-1].argmax(axis=1)
+        widths=revolutions[axis,last]-revolutions[axis,first]+1
+        optimistic=np.minimum(counts,widths)
+        p_chance=min(.85,2*tol*rate)
+        eligible=((counts>=4)&((widths-1)*period>=max(3*period,4.))&
+                  (optimistic/widths>=(.32 if relaxed else .44))&
+                  (betainc(optimistic,widths-optimistic+1,p_chance)<=(.025 if relaxed else .008)))
         # Greedy disjoint phase groups, with one click at most per revolution
         # within each group. Closely spaced groups still remain separate.
         for anchor in order:
             if counts[anchor]<4:break
-            inds=np.flatnonzero((errors[anchor]<=tol)&unused)
+            # Once a track claims clicks, the remaining span can shrink, so
+            # the optimistic pre-screen is no longer valid. Re-evaluate then.
+            if not tracks and not eligible[anchor]:continue
+            inds=np.flatnonzero(mask[anchor]&unused)
             if len(inds)<4:continue
             keep={}
             for idx in inds:
                 turn=int(revolutions[anchor,idx]); err=errors[anchor,idx]
                 if turn not in keep or err<errors[anchor,keep[turn]]:keep[turn]=idx
-            keys=np.array(sorted(keep)); ix=np.array([keep[k] for k in keys]); vals=times[ix]
-            count=len(keys)
+            key_list=list(keep)  # insertion order is chronological turn order
+            count=len(key_list)
             if count<4:continue
-            width=int(keys[-1]-keys[0]+1); coverage=count/width
-            gaps=np.diff(keys); adjacent=int(np.sum(gaps==1)); short=int(np.sum(gaps<=2))
+            width=key_list[-1]-key_list[0]+1; coverage=count/width
             span=(width-1)*period
-            # A later-starting track is judged over its own observed span.
-            if span<max(3*period,4.) or coverage<(.32 if relaxed else .44) or short<2:continue
-            # Reject chance clusters in dense click/crackle recordings.
-            chance=float(binom.sf(count-1,width,min(.85,2*tol*rate)))
+            if span<max(3*period,4.) or coverage<(.32 if relaxed else .44):continue
+            gaps=[b-a for a,b in zip(key_list,key_list[1:])]
+            short=sum(g<=2 for g in gaps)
+            if short<2:continue
+            chance=float(betainc(count,width-count+1,p_chance))
             if chance>(.025 if relaxed else .008):continue
+            adjacent=sum(g==1 for g in gaps)
+            keys=np.array(key_list); ix=np.array([keep[k] for k in key_list]); vals=times[ix]
             slope,offset=np.polyfit(keys.astype(float),vals,1)
             if not lo<=slope<=hi or abs(slope-period)>max(.0025,2*tol/max(width-1,1)):continue
             err=float(np.sqrt(np.mean((vals-(period*keys+np.mean(vals-period*keys)))**2)))
@@ -576,7 +613,7 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
             # from chance near-misses among dense crackle. This is an internal
             # screening statistic, not a calibrated probability of vinyl.
             effective_tol=max(.005, min(tol,2.8*err))
-            chance=min(1.,len(times)*float(binom.sf(count-2,width-1,min(.85,2*effective_tol*rate))))
+            chance=min(1.,len(times)*float(betainc(count-1,width-count+1,min(.85,2*effective_tol*rate))))
             tracks.append({'ix':ix,'turns':keys,'vals':vals,'coverage':coverage,'span':span,
                            'adjacent':adjacent,'short':short,'error':err,'chance':chance})
             unused[ix]=False
@@ -704,10 +741,15 @@ def _adjust_rotation_aliases(records):
         out.append({**fit,'rank_score':score,'alias_of_nominal_rpm':alias})
     return sorted(out,key=lambda v:v['rank_score'],reverse=True)
 
-def _vinyl_window(audio, diagnostics=None):
+def _vinyl_window(audio, diagnostics=None, click_cache=None):
     # Detect every channel independently, then also search the union so defects
     # that are clearer in different channels can still share a rotation fit.
-    channels=[_click_candidates(audio[:,ch].astype(float),SAMPLE_RATE) for ch in range(min(2,audio.shape[1]))]
+    channels=[]
+    for ch in range(min(2,audio.shape[1])):
+        if ch==1 and np.array_equal(audio[:,0],audio[:,1]): events=channels[0]
+        else: events=_click_candidates(audio[:,ch].astype(float),SAMPLE_RATE)
+        channels.append(events)
+    if click_cache is not None: click_cache.extend(channels)
     names=['L','R'][:len(channels)]
     if len(channels)==2:
         joined=np.sort(np.concatenate(channels))
@@ -787,7 +829,7 @@ def _crackle_window(audio):
     return max(channel_counts, default=0)
 
 
-def _surface_noise_window(audio):
+def _surface_noise_window(audio, click_cache=None):
     """Screen for irregular broadband disc surface crackle.
 
     Unlike RPM detection, this does NOT require one defect per revolution.
@@ -798,7 +840,7 @@ def _surface_noise_window(audio):
     Output is an evidence feature set, NOT a calibrated probability.
     """
     channel_reports = []
-    for channel in range(audio.shape[1]):
+    for channel in range(1 if audio.shape[1]==2 and np.array_equal(audio[:,0],audio[:,1]) else audio.shape[1]):
         work = signal.resample_poly(audio[:, channel].astype(np.float64), 160, 441)
         fs = 16000
         high = signal.sosfilt(
@@ -824,7 +866,7 @@ def _surface_noise_window(audio):
         crackly = active & (kurt >= 11) & (ratio >= .045)
         # Existing strong impulsive-click detector is additional independent
         # evidence; use CV to reject exact click trains / drum machines.
-        events = _click_candidates(audio[:, channel], SAMPLE_RATE)
+        events = click_cache[channel] if click_cache is not None and channel<len(click_cache) else _click_candidates(audio[:, channel].astype(float), SAMPLE_RATE)
         gaps = np.diff(events)
         irregular = bool(len(events) >= 10 and len(gaps) >= 7 and
                          np.std(gaps) / max(np.mean(gaps), 1e-12) > .58)
@@ -1482,7 +1524,7 @@ def _bandwidth_window(audio, original_rate):
     ceiling=min(20000., original_rate/2.)
     if ceiling<3500: return None
     measures=[]
-    for ch in range(audio.shape[1]):
+    for ch in range(1 if audio.shape[1]==2 and np.array_equal(audio[:,0],audio[:,1]) else audio.shape[1]):
         data=audio[:,ch].astype(np.float64)
         if float(np.mean(data**2))<1e-12: continue
         f,power=signal.welch(data,fs=SAMPLE_RATE,nperseg=8192,noverlap=4096,scaling='density',average='median')
@@ -1796,16 +1838,21 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         raise ValueError("Upload MP3, MPEG audio, WAV, FLAC, OGG or M4A audio.")
     if path.stat().st_size > MAX_BYTES:
         raise ValueError("Maximum file size is 100 MB.")
+    started=time.perf_counter()
     metadata = _probe(path)
+    timings={"File validation":time.perf_counter()-started}
     optional_issues = []
 
     def guarded(stage, operation, fallback):
+        tick=time.perf_counter()
         try:
             return operation()
         except Exception as exc:
             LOGGER.exception("Optional audio check failed: %s", stage)
             optional_issues.append(f"{stage}: {type(exc).__name__}")
             return fallback
+        finally:
+            timings[stage]=timings.get(stage,0.)+time.perf_counter()-tick
 
     metadata["file_history"] = guarded(
         "digital file history", lambda: inspect_file(path, metadata),
@@ -1824,11 +1871,15 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     analyzed_seconds = 0.0
     analyzed_intervals = []
     for start, seconds in _windows(metadata["duration"]):
+        tick=time.perf_counter()
         audio = _decode_window(path, start, seconds)
+        timings["Excerpt decoding"]=timings.get("Excerpt decoding",0.)+time.perf_counter()-tick
         if np.sqrt(float(np.mean(audio * audio))) < 1e-6:
             del audio
             continue
+        tick=time.perf_counter()
         mains, air, cutoff = _spectrum_window(audio, metadata["input_rate"])
+        timings["Broadcast and mains spectra"]=timings.get("Broadcast and mains spectra",0.)+time.perf_counter()-tick
         a, b = audio[::60].T
         stereo_corr = (float(np.corrcoef(a,b)[0,1])
                        if np.std(a) > 1e-6 and np.std(b) > 1e-6 else None)
@@ -1847,13 +1898,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             wobble=guarded("musical harmonic wobble",lambda:track_musical_wow(audio),None)
         drop_detail=guarded("interruption measurements",lambda:_dropout_details(audio),{'tested':0,'events':[]})
         analog_window=guarded("analog wear measurements",lambda:measure_window(audio,metadata['input_rate'],metadata['channels']),{})
-        rotation_diagnostics={}
+        rotation_diagnostics={}; click_cache=[]
         analyzed.append({
             "rotation_diagnostics":rotation_diagnostics,
             "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"]),[]),
             "analog":analog_window,"dropout_detail":drop_detail,
-            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics),None),
-            "surface":guarded("surface noise",lambda: _surface_noise_window(audio),
+            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,click_cache),None),
+            "surface":guarded("surface noise",lambda: _surface_noise_window(audio,click_cache),
                 {"quiet_frames":0,"crackly_frames":0,"frames":0,"clicks":0,
                  "quiet_clicks":0,"irregular":False,"high_frequency_ratio":0.0}),
             "hiss":guarded("background hiss",lambda:_hiss_window(audio,metadata["input_rate"]),None),
@@ -1949,7 +2000,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     if any((w.get('rotation_diagnostics') or {}).get('ambiguous') for w in analyzed) and not click_matches:
         rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
     rotation['full_file_screen']=fingerprints.get('click_blocks',[])
-    if not click_matches and rotation.get('certainty') not in ('High','Possible'):
+    texture=_consolidate_rotational_noise(analyzed)
+    if not texture and not click_matches and rotation.get('certainty') not in ('High','Possible'):
         # Search all eligible absolute-time clicks in one continuous file.
         # Long/gappy recordings remain bounded; compare chunk fits as well.
         blocks=fingerprints.get('click_blocks',[])
@@ -1959,7 +2011,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             for start in np.arange(0,max(1,metadata['duration']-8),32.):
                 times=full_times[(full_times>=start)&(full_times<start+48.)]
                 if 7<=len(times)<=350:
-                    good,_=_rotation_channel(times)
+                    good,_=guarded("full-file click fitting",lambda: _rotation_channel(times),( [], [] ))
                     candidates.extend({**v,'channel':'L/R full-file','rank_score':_rotation_rank(v)} for v in good)
             pool={}
             for v in candidates:
@@ -1970,7 +2022,6 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                 trial={'start_seconds':0.,'rpm':fit['rpm'],'period_s':round(fit['period'],5),'measured_rpm':round(60/fit['period'],3),'fit_error_ms':fit['fit_ms'],'channel':'L/R full-file','score':fit['score'],'rank_score':fit['rank_score'],'strict':False,'tentative_fit':True,'wide_search':bool(fit.get('wide_search')),'phase_groups':fit.get('phase_groups',[]),'click_times_s':fit.get('click_times_s',[]),'linked_pairs':fit.get('linked_pairs'),'missing_turns':fit.get('missing_turns'),'candidate_count':fit.get('candidate_count'),'speed_error_percent':round((60/fit['period']/fit['rpm']-1)*100,3),'correction_percent':round((fit['rpm']*fit['period']/60-1)*100,3)}
                 rotation['speed_trials'].append(trial)
                 rotation['detail']+=' Full-recording screen found an additional timing candidate; it remains tentative without waveform corroboration.'
-    texture=_consolidate_rotational_noise(analyzed)
     if texture:
         rotation['surface_rotation']=texture
         description=(f"Recurring high-frequency surface noise every {texture['period_s']:.3f} s "
@@ -2077,6 +2128,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         if any(issue.startswith("evidence graphs:") for issue in optional_issues):
             metadata["graph_warning"] = "Some evidence graphs could not be drawn. Measurements are still available."
         plot_sections.clear()  # Do not preserve decoded audio beyond this call.
+    total=time.perf_counter()-started
+    timings["Other processing"]=max(0.,total-sum(timings.values()))
+    metadata["analysis_timing"]={"total_seconds":round(total,2),"stages":[{"stage":k,"seconds":round(v,2)} for k,v in sorted(timings.items(),key=lambda kv:-kv[1])]}
+    LOGGER.warning("Analysis timing %.2fs: %s",total,", ".join(f"{k} {v:.2f}s" for k,v in sorted(timings.items(),key=lambda kv:-kv[1])[:6]))
     metadata["nonfatal_issues"] = optional_issues
     metadata["analyzer_version"] = ANALYZER_VERSION
     metadata["notch_detector_version"] = NOTCH_DETECTOR_VERSION

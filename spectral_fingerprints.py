@@ -127,10 +127,13 @@ def scan_file(path,metadata,command,click_detector,rotation_fit):
             if n<rate*2:continue
             if np.mean(part**2)<1e-12:continue
             frame+=1; time=round(float(start+offset/rate),3)
+            same=channels==2 and np.array_equal(part[:,0],part[:,1])
             for ch in range(channels):
-                lines,f,db=_frame_lines(part[:,ch],rate)
+                if ch==0 or not same:
+                    lines,f,db=_frame_lines(part[:,ch],rate)
+                    notches=_notches(f,db)
                 tones.extend({**v,'channel':'L' if ch==0 else 'R','frame':frame,'time':time} for v in lines)
-                dips.extend({**v,'channel':'L' if ch==0 else 'R','frame':frame,'time':time} for v in _notches(f,db))
+                dips.extend({**v,'channel':'L' if ch==0 else 'R','frame':frame,'time':time} for v in notches)
             if channels==2:
                 # AM stereo identification signal may survive in L-R. Limit
                 # the dedicated low-frequency analysis to avoid duplicates.
@@ -143,7 +146,8 @@ def scan_file(path,metadata,command,click_detector,rotation_fit):
         if len(x)>=rate*2.5:
             g=math.gcd(rate,44100); work=signal.resample_poly(x,44100//g,rate//g,axis=0) if rate!=44100 else x
             times=[]
-            for ch in range(channels):times.extend(click_detector(work[:,ch],44100,min_seconds=2.5).tolist())
+            same=channels==2 and np.array_equal(work[:,0],work[:,1])
+            for ch in range(1 if same else channels):times.extend(click_detector(work[:,ch],44100,min_seconds=2.5).tolist())
             merged=[]
             for t in sorted(times):
                 if not merged or t-merged[-1]>.008:merged.append(t)

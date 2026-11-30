@@ -1,4 +1,4 @@
-"""AudioCheQ v2.9.3 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.9.4 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.9.3"
-REQUIRED_ENGINE_VERSION = "2.9.3"
-st.set_page_config(page_title="AudioCheQ v2.9.3 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.9.4"
+REQUIRED_ENGINE_VERSION = "2.9.4"
+st.set_page_config(page_title="AudioCheQ v2.9.4 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.9.3 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.9.3 is missing its audio engine file.")
+    st.error("AudioCheQ v2.9.4 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.9.3 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.9.4 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.9.3 audio engine.")
+    st.error("AudioCheQ could not load its v2.9.4 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.9.3 package if your v2.9.3 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.9.4 package if your v2.9.4 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -239,6 +239,8 @@ header[data-testid="stHeader"] {background:transparent;}
 .ac-card.none .ac-data-table td{border-color:#596A80;}
 .ac-card.none .ac-data-table tr:nth-child(even){background:#3B4B62;}
 .ac-card .ac-data-section p{font-size:.86rem;line-height:1.5;}
+.ac-click-list{max-height:115px;overflow:auto;padding:8px 10px;border:1px solid #74829670;border-radius:7px;font-size:.78rem;line-height:1.6;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.ac-click-measurements .ac-data-section{margin:8px 0;}
 .ac-origin-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:9px;margin:10px 0;}
 .ac-origin-stage{border:1px solid #9DB7CB;border-radius:10px;background:#FFFFFF9E;padding:12px;overflow-wrap:anywhere;color:#203650;}
 .ac-stage-label{font-size:.72rem;font-weight:750;color:#4D647C;}
@@ -299,7 +301,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.3</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.4</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -773,16 +775,10 @@ def card(label, item, key=None, evidence_plots=None):
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
         texture=item.get('surface_rotation') or {}
-        add_metric('Surface-noise rotation',texture.get('measured_rpm'),'{:.1f} RPM')
-        add_metric('Matching excerpts',f"{texture['matched_sections']}/{texture['tested_sections']}" if texture else None)
-        add_metric('Aligned clicks',m.get('click_events'))
-        add_metric('Rotation period',m.get('fitted_rotation_period_s'),'{:.4f} s')
-        add_metric('Nominal record speed',m.get('nominal_rpm'),'{:.3f} RPM')
-        add_metric('Measured rotation speed',m.get('measured_rpm'),'{:.3f} RPM')
-        add_metric('Difference from nominal RPM',m.get('rpm_speed_error_percent'),'{:+.2f}%')
-        add_metric('Rate correction to nominal RPM (conditional)',m.get('rpm_correction_percent'),'{:+.2f}%')
-        add_metric('Click groups',m.get('phase_group_count'))
-        add_metric('Linked pairs',m.get('linked_pairs'))
+        add_metric('Measured RPM',m.get('measured_rpm') if m.get('nominal_rpm') is not None else texture.get('measured_rpm'),'{:.2f} RPM')
+        add_metric('Seconds per rotation',m.get('fitted_rotation_period_s') if m.get('nominal_rpm') is not None else texture.get('period_s'),'{:.4f} s')
+        add_metric('Matched clicks',m.get('click_events'))
+        add_metric('Matching noise excerpts',f"{texture['matched_sections']}/{texture['tested_sections']}" if texture else None)
     elif key == 'Wow and flutter':
         add_metric('Wobble RMS',m.get('rms_cents'),'{:.2f} cents')
         add_metric('Wobble rate',m.get('rate_hz'),'{:.2f} Hz')
@@ -1060,11 +1056,14 @@ if report:
     name = html.escape(str(report.get("name", "Recording")))
     duration = float(meta.get("duration", 0))
     st.markdown('<div class="ac-heading">Analysis results</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="ac-meta">{name} &middot; {duration:.0f} sec</div>', unsafe_allow_html=True)
+    timing=meta.get("analysis_timing") or {}
+    elapsed=timing.get("total_seconds")
+    elapsed_label=f" &middot; Analysis: {elapsed:.1f} sec" if isinstance(elapsed,(int,float)) else ""
+    st.markdown(f'<div class="ac-meta">{name} &middot; {duration:.0f} sec{elapsed_label}</div>', unsafe_allow_html=True)
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.3 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.4 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     groups=[('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Record rotation',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
@@ -1072,6 +1071,10 @@ if report:
     for heading_name,keys in groups:
         st.markdown(f'<div class="ac-heading">{html.escape(heading_name)}</div>',unsafe_allow_html=True)
         st.markdown('<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>',unsafe_allow_html=True)
+    if timing.get('stages'):
+        with st.expander('Analysis timing (server)'):
+            st.caption('Elapsed time for the analysis stages, including chart generation. Upload and browser rendering are not included.')
+            st.dataframe([{'Stage':str(v['stage']).capitalize(),'Seconds':v['seconds']} for v in timing['stages']],hide_index=True,width='stretch')
     with st.expander("File details & all embedded tags"):
         info = meta.get("file_history", {}).get("facts", {})
         bits = info.get("bitrate_kbps")
