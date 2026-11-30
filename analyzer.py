@@ -27,7 +27,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow)
 
-ANALYZER_VERSION = "2.9.0"
+ANALYZER_VERSION = "2.9.1"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1947,6 +1947,11 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Once vinyl has independent support, give the best available nominal RPM.
     _finish_rpm_guess(rotation,source)
     speed = speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs)
+    hum_refs=[r for r in speed.get('speed_tests',[]) if r.get('family')=='hum']
+    if len(hum_refs)>1:
+        electrical['detail'] += (' Both mains families also pass the speed-reference check: '+
+            '; '.join(f"{r['kind']}: {r['observed_hz']:.3f} Hz ({r['speed_error_percent']:+.2f}% offset)" for r in hum_refs)+
+            '. The stronger power-region finding does not establish the original playback rate; either hum may have entered during copying.')
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.

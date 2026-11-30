@@ -331,6 +331,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
     added=[r for r in (additional_refs or []) if not any(v['kind']==r['kind'] for v in base_refs)]
     refs = sorted(base_refs+added,
                   key=lambda r:(r['reference_grade'],r['sections'],r['prominence_db']),reverse=True)
+    dual_hum=len({r["kind"] for r in refs if "hum" in r["kind"]})>1
     candidates=[]
     def candidate(kind, basis, ratio, evidence, certainty, **extra):
         if not math.isfinite(ratio) or ratio<=0:return None
@@ -349,12 +350,16 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
         # Late electrical interference often sits exactly at nominal speed.
         if family == 'hum' and abs(r['observed']/r['nominal']-1) <= .002:
             weight *= .75
+        # Both mains standards near nominal can come from different transfer stages.
+        # Neither then provides a strong reference for the original playback.
+        dual_near_nominal=dual_hum and family=='hum' and abs(r['observed']/r['nominal']-1)<=.005
+        if dual_near_nominal:weight=round(weight*.6,3)
         if r.get('conditional'):weight=0.75
         if r.get('spread_percent', 0) > .2:
             weight *= .5
         candidate(r['kind'],'technical_reference',r['observed']/r['nominal'],
                   f"{r['observed']:.3f} / {r['nominal']:.3f} Hz; {r['sections']} excerpt(s), {r['prominence_db']:.1f} dB prominence; {r.get('spread_percent',0):.2f} percentage-point spread",
-                  'Possible' if r['sections']>=2 else 'Tentative',observed_hz=round(r['observed'],3),nominal_hz=r['nominal'],sections=r['sections'],
+                  'Possible' if r['sections']>=2 else 'Tentative',dual_near_nominal=dual_near_nominal,observed_hz=round(r['observed'],3),nominal_hz=r['nominal'],sections=r['sections'],
                   family=family,weight=weight,tolerance=.2,precision=1.0 if family!='hum' else .5,conditional=bool(r.get('conditional')),corroborated_by=r.get('corroborated_by'))
     rot=rotation or {}; rm=rot.get('metrics') or {}; nominal=rot.get('nominal_rpm') or rm.get('nominal_rpm')
     measured=rm.get('measured_rpm'); rpm_test=None
@@ -397,9 +402,19 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
     # The two TV standards and two hum families are alternative interpretations,
     # so at most one of each can vote within a set.
     from itertools import combinations
+    def agreement_tolerance(a,b):
+        families={a['family'],b['family']}
+        if families=={'rpm','pitch'}:
+            rpm=a if a['family']=='rpm' else b
+            # A tentative disc fit and a tuning cluster have much wider uncertainty
+            # than stable technical tones. Do not extend this to other pairs.
+            return min(1.25,max(.85,.75+rpm.get('spread_percent',0)/2))
+        if families=={'hum'}:return .35
+        return max(a['tolerance'],b['tolerance'])
+    def agrees(a,b):
+        return abs(a['speed_error_percent']-b['speed_error_percent'])<=agreement_tolerance(a,b)+1e-9
     def compatible(a,b):
-        return (a['family']!=b['family'] and
-                abs(a['speed_error_percent']-b['speed_error_percent'])<=max(a['tolerance'],b['tolerance']))
+        return a['family']!=b['family'] and agrees(a,b)
     def corroborated(group):
         return all(not t.get('conditional') or any(not v.get('conditional') and (v['kind']==t.get('corroborated_by') or (t.get('corroborated_by')=='RPM' and v['family']=='rpm' and not v.get('weak'))) for v in group) for t in group)
     groups=[]
@@ -420,7 +435,8 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
     ratio=sum(t['speed_ratio']*t['weight']*t['precision'] for t in winning)/sum(t['weight']*t['precision'] for t in winning)
     error=100*(ratio-1);corr=100*(1/ratio-1)
     excluded=[t for t in candidates if t not in winning]
-    comparisons=[t for t in excluded if any(abs(t['speed_error_percent']-v['speed_error_percent'])>max(t['tolerance'],v['tolerance']) for v in winning)]
+    comparisons=[t for t in excluded if any(not agrees(t,v) for v in winning)]
+    shared=[t for t in excluded if t not in comparisons and any(t['family']==v['family'] for v in winning)]
     alternatives=[g for g in groups if all(t not in winning for t in g)]
     rival=max(alternatives,key=rank,default=())
     rival_score=group_weight(rival)
@@ -453,6 +469,10 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
         detail+=' The alternative group has equal weight.'
     if any(t.get('conditional') for t in winning):
         detail+=' Wider frequency matches receive only limited corroborating weight.'
+    if dual_hum and any(t.get('dual_near_nominal') for t in candidates):
+        detail+=' Both 50 and 60 Hz hum are present near their normal frequencies; they may come from different transfers, so their speed weight is reduced and they count as one family.'
+    if shared:
+        detail+=' Also consistent, but not counted twice: '+', '.join(describe(t) for t in shared)+'.'
     if comparisons:
         detail+=' Conflicting estimates: '+', '.join(describe(t) for t in comparisons)+'. They are not averaged into this result.'
     detail+=f' Estimated offset {error:+.2f}%; suggested rate correction {corr:+.2f}%.'
@@ -464,7 +484,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
     for t in candidates:
         t['used']=t in winning
         t['applied_weight']=t['weight'] if t['used'] else 0
-        t['use']='Supports estimate' if t['used'] else 'Conflicting estimate' if t in comparisons else 'Alternative reference'
+        t['use']='Supports estimate' if t['used'] else 'Conflicting estimate' if t in comparisons else 'Consistent; same reference family' if t in shared else 'Alternative reference'
     return {'result':label,'certainty':certainty,'detail':detail,'metrics':metrics,
             'speed_tests':candidates,'selected_speed_test':selected['kind'],
             'selected_speed_tests':[t['kind'] for t in winning],

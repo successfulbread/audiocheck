@@ -40,41 +40,47 @@ def rotation_html(item, compact=False):
     matches=item.get('click_matches') or []
     raw=item.get('click_candidates_by_excerpt') or []
     trials=item.get('speed_trials') or []
-    output=heading('Actual click positions and rotation patterns','Recurring click intervals support vinyl when they fit one or more positions per revolution, allowing missing turns and ±12% speed shifts.' if compact else 'All eligible clicks in each continuous sampled excerpt are compared in pairs against 33⅓, 45 and 78 RPM. The search allows speed shifts up to ±12%, using click timing alone, not pitch or technical reference estimates. The fitted RPM is measured from the intervals; the nominal RPM is an interpretation. The difference and conditional rate correction refer only to that nominal disc speed, not the independent playback-speed assessment. Clicks separated by whole numbers of turns can share a phase group. Several defects can recur at different points around the same disc, start later, or skip turns. Separate excerpts are tested independently because gaps or edits can shift phase. Timing alone cannot distinguish a scratch from a repeated musical transient.')
-    if item.get('display_only_guess'):
-        output+=heading('Tentative RPM best guess','These fits were not used to score the recording origin.' if compact else item.get('detail','These fits were not used to score the recording origin.'))
-    if matches:
-        rows=[]; groups=[]; links=[]
-        for v in matches:
-            rows.append((timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',f(v.get('rpm'),3),f(v.get('measured_rpm'),3),f(v.get('speed_error_percent'),2),f(v.get('correction_percent'),2),f(v.get('period_s'),4),f(v.get('fit_error_ms'),2),'Tentative only' if v.get('tentative_fit') else 'Wide' if v.get('wide_search') else 'Strict' if v.get('strict') else 'Relaxed',len(v.get('phase_groups') or []),len(v.get('click_times_s',[])),v.get('linked_pairs','Unavailable'),', '.join(timestamp(t) for t in v.get('click_times_s',[]))))
-            period=v.get('period_s') or 0
-            for i,g in enumerate(v.get('phase_groups') or [],1):
-                ts=g.get('click_times_s') or []; revs=g.get('revolutions') or []
-                phase=g.get('phase_s')
-                angle=phase/period*360 if isinstance(phase,(int,float)) and period>0 else None
-                groups.append((timestamp(v.get('start_seconds')),i,f(angle,1),len(ts),g.get('missing_turns'),f(100*g['coverage'],1) if isinstance(g.get('coverage'),(int,float)) else 'Unavailable',f(g.get('fit_ms'),2),g.get('linked_pairs'),', '.join(timestamp(t) for t in ts)))
-                for j,(left,right) in enumerate(zip(ts,ts[1:])):
-                    n=revs[j+1]-revs[j] if len(revs)==len(ts) else None
-                    residual=(right-left-n*period)*1000 if n is not None and period else None
-                    links.append((timestamp(v.get('start_seconds')),i,timestamp(left),timestamp(right),f(right-left,4),n if n is not None else 'Unavailable',max(0,n-1) if n is not None else 'Unavailable',f(residual,2)))
-        columns=('Excerpt start','Channel','Nominal RPM','Fitted RPM','Speed deviation (%)','Rate correction (%)','Period (s)','RMS error (ms)','Fit','Groups','Matched clicks','Linked pairs','Matched click locations')
-        if compact:
-            columns=columns[:5]+columns[6:]
-            rows=[row[:5]+row[6:] for row in rows]
-        output+=table(columns,rows)
-        if groups:
-            output+=heading('Recurring positions within a revolution','Phase is relative to each excerpt; counts and missing turns refer to the observed span.' if compact else 'Phase in degrees is relative to the beginning of each excerpt, not a physical mark on the record. The click count and skipped turns refer only to each group’s observed span. A defect can begin or disappear partway through the excerpt.',table(('Excerpt','Group','Phase (°)','Clicks','Missing turns','Coverage (%)','RMS error (ms)','All linked pairs','Actual timestamps'),groups))
-        if links:
-            output+=heading('Successive observed click connections','Turns include skipped revolutions; residual is timing error relative to the fitted period.' if compact else 'Each row connects real detected clicks in the same group. The number of turns is the fitted integer gap, including missed revolutions; the residual is the difference from the fitted rotation timing. All within-group pairs contributed to the search, not just these successive links.',table(('Excerpt','Group','From','To','Gap (s)','Turns','Missed turns','Residual (ms)'),links))
-    else:output+='<p>No unique click pattern passed the rotational fitting test. Individual impulses and competing speed fits can still occur.</p>'
-    if trials:
-        output+=heading('Competing RPM fits','Competing nominal speeds and relative fit scores; ambiguous or sparse fits are tentative.' if compact else 'These are the strongest candidates at each tested nominal speed, including tentative sparse fits. Close competing fits prevent a unique conclusion; if vinyl is otherwise supported, a tentative best guess may still be displayed. Weighted timing scores are relative ranking values, not probabilities. When two periods explain the same clicks, extra redundant phase groups or alternate-turn gaps can reduce the rank of a harmonic alias.',table(('Excerpt','Nominal RPM','Fitted RPM','Speed deviation (%)','Channel','Groups','Matched clicks','Rank score','Fit type','Possible alias of RPM','Ambiguous excerpt'),[(timestamp(v.get('start_seconds')),f(v.get('rpm'),3),f(v.get('measured_rpm'),3),f(v.get('speed_error_percent'),2),v.get('channel'),len(v.get('phase_groups') or []),len(v.get('click_times_s') or []),f(v.get('rank_score',v.get('score')),2),'Tentative only' if v.get('tentative_fit') else 'Wide' if v.get('wide_search') else 'Strict' if v.get('strict') else 'Relaxed',f(v.get('alias_of_nominal_rpm'),3),'Yes' if v.get('ambiguous') else 'No') for v in trials]))
-    if matches:
-        output+=table(('Excerpt','Short impulse energy fraction','Quiet-click fraction','Repeated shape similarity','Rhythmic warning'),[(timestamp(v.get('start_seconds')),f(v.get('impulse_energy_fraction'),3),f(v.get('quiet_click_fraction'),3),f(v.get('waveform_similarity'),3),'Yes' if v.get('rhythm_like') else 'No') for v in matches])
-    if raw:
-        output+=heading('Individual click candidates (not necessarily periodic)','All candidates, including unmatched impulses; coincident L/R clicks within 8 ms are merged.' if compact else 'These are the actual inputs to the rotation search, including unmatched clicks. L/R combined merges coincident impulses within 8 ms so the same event is not counted twice. Percussion and other transients can be included. Extremely dense streams above 600 candidates per excerpt/channel are excluded from periodic fitting to bound runtime.',table(('Excerpt start','Channel','Count','Candidate locations'),[(timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[])) or 'None') for v in raw]))
+    def locations(ts):return ', '.join(timestamp(t) for t in ts) or 'None'
+    # Keep the raw inputs first. Each line identifies its excerpt and channel.
+    output=heading('Actual click positions','All detected click candidates, including unmatched impulses. L/R combined merges coincident clicks. Times are from the beginning of the recording; the fit uses click timing alone.')
+    for v in raw:
+        output+='<p><b>'+esc(f"{timestamp(v.get('start_seconds'))} · {v.get('channel') or 'Unknown'} ({len(v.get('click_times_s',[]))} clicks)")+':</b> '+esc(locations(v.get('click_times_s',[])))+'</p>'
+    if not raw:output+='<p>No excerpt click list available.</p>'
     if not compact and item.get('full_file_screen'):
-        output+=heading('Additional full-recording click screening','Absolute times from bounded continuous blocks; additional timing fits are tentative unless the original disc analysis independently qualifies.',table(('Block start','Duration (s)','Click count','Candidate times'),[(timestamp(v.get('start_seconds')),f(v.get('duration_seconds'),1),len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[]))) for v in item['full_file_screen']]))
+        output+=heading('Full-recording click screening','Additional click candidates from continuous blocks.')
+        for v in item['full_file_screen']:
+            output+='<p><b>'+esc(f"{timestamp(v.get('start_seconds'))} ({len(v.get('click_times_s',[]))} clicks)")+':</b> '+esc(locations(v.get('click_times_s',[])))+'</p>'
+    if item.get('display_only_guess'):
+        output+=heading('Tentative RPM best guess','This pattern was not strong enough to score vinyl independently.')
+    # Only show the fits relevant to the selected nominal RPM; other speeds
+    # get a short comparison table, not another full list of click connections.
+    nominal=item.get('nominal_rpm')
+    selected=[v for v in matches if nominal is None or v.get('rpm')==nominal] or matches
+    if not selected:
+        output+='<p>No qualifying recurring click pattern was found.</p>'
+    for v in selected:
+        period=v.get('period_s') or 0
+        rpm=v.get('measured_rpm') or (60/period if period else None)
+        output+=heading('Matched click locations',f"{timestamp(v.get('start_seconds'))} · {v.get('channel') or 'Unknown'} · nominal {f(v.get('rpm'),3)} RPM. Fitted period {f(period,5)} s; measured RPM = 60 / {f(period,5)} = {f(rpm,3)}. RMS timing error {f(v.get('fit_error_ms'),2)} ms.")
+        output+='<p>'+esc(locations(v.get('click_times_s',[])))+'</p>'
+        output+=table(('Speed deviation (%)',) if compact else ('Speed deviation (%)','Rate correction (%)'),[(f(v.get('speed_error_percent'),3),) if compact else (f(v.get('speed_error_percent'),3),f(v.get('correction_percent'),3))])
+        for i,g in enumerate(v.get('phase_groups') or [],1):
+            ts=g.get('click_times_s') or []; revs=g.get('revolutions') or []
+            output+=heading(f'Recurring positions — group {i}',f"{len(ts)} clicks at the same position in successive revolutions. Missing turns: {g.get('missing_turns',0)}. "+locations(ts))
+            links=[]
+            for j,(left,right) in enumerate(zip(ts,ts[1:])):
+                n=revs[j+1]-revs[j] if len(revs)==len(ts) else round((right-left)/period) if period else None
+                expected=n*period if n is not None and period else None
+                residual=(right-left-expected)*1000 if expected is not None else None
+                links.append((f'{timestamp(left)} → {timestamp(right)}',f(right-left,4),n,f(expected,4),f(residual,2)))
+            if links:output+=heading('Successive observed click connections','Observed gap compared with fitted period × turns. Skipped turns are allowed; a small error means the clicks fit the same rotation.',table(('Click pair','Gap (s)','Turns','Expected gap (s)','Error (ms)'),links))
+        if v.get('rhythm_like'):output+='<p>Regular musical percussion may explain this pattern.</p>'
+    if trials:
+        best={}
+        for v in trials:
+            key=v.get('rpm'); score=v.get('rank_score',v.get('score',0)) or 0
+            if key not in best or score>(best[key].get('rank_score',best[key].get('score',0)) or 0):best[key]=v
+        output+=heading('Competing RPM fits','Best alternative fit at each nominal speed; higher rank scores indicate a closer overall pattern.',table(('Nominal RPM','Measured RPM','Matched clicks','Rank score'),[(f(k,3),f(v.get('measured_rpm'),3),len(v.get('click_times_s',[])),f(v.get('rank_score',v.get('score')),2)) for k,v in sorted(best.items(),key=lambda pair:pair[0] or 0)]))
     return output
 
 
@@ -328,7 +334,7 @@ def speed_html(item):
         if not any(t.get('basis')==basis for t in tests):rows.append((label,'No qualifying measurement','—','—','0','Unavailable'))
     m=item.get('metrics') or {}
     totals=table(('Winning evidence points','Best separate alternative'),[(f(m.get('support_weight'),2),f(m.get('alternative_weight'),2))]) if tests else ''
-    return heading('Weighted playback-speed tests','Matching offsets reinforce each other; conflicting offsets are kept separate. Applied points select the best group; more precise frequency references have greater influence on the resulting correction. Broadcast frequencies carry the most weight, followed by reliable click timing, electrical hum and musical pitch. Wow/flutter describes speed variation, not the average offset.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
+    return heading('Weighted playback-speed tests','All available offsets are compared. RPM and pitch have wider matching tolerance than precise tones. Two mains frequencies count as one reference family; near-normal hum from different transfers receives reduced weight. The best-supported group determines the correction.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
 
 
 def fingerprint_table(values):
