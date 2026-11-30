@@ -36,8 +36,63 @@ def score_table(contributions,only=None):
     return heading('Evidence used in the source ranking','Positive and negative points are heuristic weights, not probabilities. Each line is a clue or an explicit conflict adjustment.',table(('Source','Points','Reason'),rows))
 
 
+def click_alignment_html(fit):
+    """Show a representative run of actual clicks against evenly spaced turns.
+
+    Anchor the expected timing to the first displayed click; a blank turn is
+    not a detected click. Each column spans one fitted revolution.
+    """
+    period=fit['period_s']
+    groups=fit.get('phase_groups') or [{'click_times_s':fit.get('click_times_s',[])}]
+    runs=[]
+    for group in groups:
+        ts=group.get('click_times_s') or []
+        if len(ts)<2:continue
+        revs=group.get('revolutions') or []
+        if len(revs)!=len(ts):revs=[round((t-ts[0])/period) for t in ts]
+        points=sorted(zip(revs,ts))
+        # Choose the densest run of up to eight revolutions, within a single
+        # phase group; never combine clicks from different groove positions.
+        for i,(r,t) in enumerate(points):
+            run=[]
+            for j in range(i,len(points)):
+                rv,tm=points[j]
+                if rv>r+7:break
+                run.append((rv,tm))
+            if len(run)>=2:
+                runs.append((len(run),-(run[-1][0]-r),run))
+    if not runs:return ''
+    _,_,run=max(runs,key=lambda v:v[:2]); start,anchor=run[0]; end=run[-1][0]
+    found={r:t for r,t in run}; cells=[]
+    for r in range(start,end+1):
+        expected=anchor+(r-start)*period; observed=found.get(r)
+        delta=None if observed is None else observed-expected
+        # A true time-scale position within one period-wide cell. Out-of-cell
+        # offsets are clipped for display only, and retain their numeric value.
+        pos=max(2,min(98,50+100*delta/period)) if delta is not None else 50
+        dot=('<span class="ac-rpm-dot" style="left:'+f'{pos:.3f}'+'%"></span>' if observed is not None else '')
+        measured=timestamp(observed) if observed is not None else 'No click'
+        offset=f'{delta*1000:+.1f} ms' if delta is not None else 'Missed turn'
+        cells.append('<div class="ac-rpm-turn"><div class="ac-rpm-turn-label">Turn '+str(r-start+1)+'</div>'
+            '<div class="ac-rpm-track"><span class="ac-rpm-tick"></span>'+dot+'</div>'
+            '<div class="ac-rpm-found">'+esc(measured)+'</div><div class="ac-rpm-expected">'+esc(timestamp(expected))+'</div>'
+            '<div class="ac-rpm-offset">'+esc(offset)+'</div></div>')
+    gaps=[]
+    for (r0,t0),(r1,t1) in zip(run,run[1:]):
+        turns=r1-r0
+        gaps.append(f'{t1-t0:.4f} s observed vs {turns*period:.4f} s expected'+(f' ({turns} turns)' if turns>1 else ''))
+    return ('<div class="ac-rpm-plot"><div class="ac-rpm-title">Matched click locations — clearest sequence</div>'
+        '<div class="ac-rpm-description">The blue dots are real clicks; grey vertical lines mark where each next turn is expected. '
+        'The first click anchors the timing. Each column is one rotation, '+f'{period:.5f}'+' s apart. '
+        'Showing '+str(len(run))+' matched clicks from the strongest fit. Scroll sideways if needed.</div>'
+        '<div class="ac-rpm-legend"><span><i class="ac-rpm-key-dot"></i> Actual click</span><span><i class="ac-rpm-key-tick"></i> Expected turn</span></div>'
+        '<div class="ac-rpm-scroll"><div class="ac-rpm-sequence">'+''.join(cells)+'</div></div>'
+        '<div class="ac-rpm-description">In each column: actual time, expected time, and timing difference in milliseconds. No click means no matched click on that turn.</div>'
+        '<div class="ac-rpm-gaps"><strong>Observed vs expected gaps:</strong> '+esc('; '.join(gaps[:3]))+(' …' if len(gaps)>3 else '')+'</div></div>')
+
+
 def rotation_html(item, compact=False):
-    """Explain RPM first; keep all actual measurements in one disclosure."""
+    """Explain RPM, graph the strongest click sequence, and collapse raw data."""
     matches=item.get('click_matches') or []
     raw=(item.get('click_candidates_by_excerpt') or [])+(item.get('full_file_screen') or [])
     times=sorted({round(t*1000) for v in raw+matches for t in v.get('click_times_s',[])
@@ -48,9 +103,8 @@ def rotation_html(item, compact=False):
         speeds={v.get('rpm') for v in matches if v.get('rpm') is not None}
         if len(speeds)==1:nominal=next(iter(speeds))
     selected=[v for v in matches if nominal is not None and v.get('rpm')==nominal and v.get('period_s',0)>0]
-    output=''; rows=[]; group_no=0; summaries=[]
+    output=''
     if selected:
-        # Summarize the strongest actual fit, not an average of unlike periods.
         best=max(selected,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))))
         period=best['period_s']; rpm=best.get('measured_rpm') or 60/period
         matched=len({round(t*1000) for v in selected for t in v.get('click_times_s',[])})
@@ -61,25 +115,7 @@ def rotation_html(item, compact=False):
         if len(selected)>1:explanation+=' Other matching excerpts may have slightly different fitted intervals.'
         if any(v.get('rhythm_like') for v in selected):explanation+=' Repeating percussion may imitate this pattern.'
         output+=heading('How RPM was calculated',explanation)
-        if not compact:
-            for v in selected:
-                p=v['period_s']; measured=v.get('measured_rpm') or 60/p
-                groups=v.get('phase_groups') or [{'click_times_s':v.get('click_times_s',[])}]
-                fit_groups=[]
-                for g in groups:
-                    ts=g.get('click_times_s') or []; revs=g.get('revolutions') or []
-                    if not ts:continue
-                    group_no+=1; fit_groups.append(str(group_no))
-                    for j,t in enumerate(ts):
-                        gap=expected=None; n=None
-                        if j:
-                            gap=t-ts[j-1]
-                            n=revs[j]-revs[j-1] if len(revs)==len(ts) else max(1,round(gap/p))
-                            expected=n*p
-                        rows.append((group_no,timestamp(t),f(gap,4) if gap is not None else '—',
-                                     f'{expected:.4f} ({n} turn{"s" if n!=1 else ""})' if expected is not None else '—'))
-                if fit_groups and len(selected)>1:
-                    summaries.append(f'Group {", ".join(fit_groups)}: {p:.5f} s per turn = {measured:.2f} RPM.')
+        if not compact:output+=click_alignment_html(best)
     if texture:
         output+=heading('Repeating surface noise',f"Noise repeats every {texture['period_s']:.3f} s: 60 / {texture['period_s']:.3f} ≈ {texture['measured_rpm']:.1f} RPM. Found in {texture['matched_sections']} of {texture['tested_sections']} excerpts. This is measured noise repetition, not a matched click sequence or an assumed original playback speed.")
     if not selected and not texture:
@@ -88,15 +124,9 @@ def rotation_html(item, compact=False):
         output+='<p>No separate repeating click sequence was established.</p>'
     if compact:
         return output+'<p>Open Record rotation below for the complete click measurements.</p>'
-    # All click data is collapsed together and shown once in the dedicated card.
     locations=', '.join(timestamp(t/1000) for t in times) or 'None detected'
-    content=heading('Actual click positions',f'{len(times)} distinct timestamps from the start of the recording.',
-                    '<div class="ac-click-list">'+esc(locations)+'</div>')
-    if rows:
-        explanation=('The gap is the time since the previous matched click in the same group. '
-                     'Expected gap = rotation interval × number of turns. A two-turn gap means a click may have been missed.')
-        if summaries:explanation+=' '+' '.join(summaries)
-        content+=heading('Matched click locations',explanation,table(('Group','Click time','Gap (s)','Expected gap (s)'),rows))
+    content=heading('Actual click positions',f'{len(times)} distinct timestamps from the start of the recording (minutes:seconds.milliseconds).',
+                    '<div class="ac-click-list" style="color:#000;background:#fff">'+esc(locations)+'</div>')
     return output+(f'<details class="ac-raw ac-click-measurements"><summary>Click measurements ({len(times)} detected)</summary>'+content+'</details>')
 
 
@@ -350,7 +380,7 @@ def speed_html(item):
         if not any(t.get('basis')==basis for t in tests):rows.append((label,'No qualifying measurement','—','—','0','Unavailable'))
     m=item.get('metrics') or {}
     totals=table(('Winning evidence points','Best separate alternative'),[(f(m.get('support_weight'),2),f(m.get('alternative_weight'),2))]) if tests else ''
-    return heading('Weighted playback-speed tests','All available offsets are compared. RPM and pitch have wider matching tolerance than precise tones. Two mains frequencies count as one reference family; near-normal hum from different transfers receives reduced weight. The best-supported group determines the correction.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
+    return heading('Weighted playback-speed tests','Only the hum family selected by the electrical-hum test is eligible. If it is not strong enough for speed measurement, no alternative hum is searched. RPM, musical tuning and qualifying broadcast tones remain available. The best-supported group determines the correction.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
 
 
 def fingerprint_table(values):

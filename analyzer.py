@@ -27,9 +27,9 @@ from fm_evidence import encoder_filter, stereo_reception_window, consolidate_rec
 from spectral_fingerprints import matching_cluster, scan_file, wide_reference_candidates
 from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
-                       reference_candidates, speed_assessment, track_musical_wow)
+                       reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "2.9.4"
+ANALYZER_VERSION = "2.9.5"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1178,51 +1178,8 @@ def _finish_rpm_guess(rotation,source):
 
 
 def _consolidate_electrical(windows):
-    """Report the best-supported family, including a transparent weak best guess."""
-    candidates=[]
-    for base in (50,60):
-        sections=[w['mains'][base] for w in windows]
-        rich=sum(s['count']>=2 for s in sections)
-        mixed=sum(s['count']>=1 and s['count']+s['weak']>=2 for s in sections)
-        singles=sum(s['count']>=1 for s in sections)
-        weak=sum(s['weak']>=1 for s in sections)
-        total=sum(2*s['count']+s['weak'] for s in sections)
-        strength=sum(s['snr'] for s in sections)
-        if rich>=2: level=3
-        elif rich>=1 or mixed>=2: level=2
-        elif mixed>=1 or singles>=2: level=1
-        elif singles>=1 or weak>=2: level=.5
-        elif weak>=1: level=.25  # one persistent, weak harmonic: tentative guess only
-        else: level=0
-        freqs=[float(f) for item in sections for _,f in item['freqs']]
-        candidates.append({'base':base,'level':level,'total':total,'strength':strength,'freqs':freqs})
-    ranked=sorted(candidates,key=lambda c:(c['level'],c['total'],c['strength']),reverse=True)
-    top,rival=ranked
-    if top['level']==0:
-        return verdict('Uncertain', 'Unclear',
-            'Neither 50 Hz nor 60 Hz showed a persistent narrow tone. No regional guess is supported.')
-    base=top['base']
-    ambiguous=(rival['level']>0 and top['level']-rival['level']<1
-               and top['total']<=rival['total']+2)
-    if ambiguous:
-        # A stronger *stable fundamental* is meaningful even without harmonics.
-        # Tie-breaking is speculative, so label as tentative rather than certain.
-        if top['strength'] < rival['strength']*1.20:
-            return verdict('Uncertain', 'Unclear',
-                 'Both 50 Hz and 60 Hz had similar weak peaks, which might be musical notes. '
-                 'There is no reliable reason to choose one.')
-    region='50 Hz region (Europe and others)' if base==50 else '60 Hz region (N. America and others)'
-    certainty='Strong' if top['level']>=3 and rival['level']==0 else ('Possible' if top['level']>=2 and not ambiguous else 'Tentative')
-    examples=', '.join(f'{f:.1f}' for f in list(dict.fromkeys(top['freqs']))[:5])
-    if ambiguous:
-        detail=(f'The {base} Hz candidate has stronger narrowband evidence than the '
-                f'{rival["base"]} Hz candidate, although both occur in the file. ')
-    else:
-        detail=(f'Persistent frequency bands are compatible with {base} Hz power. ')
-    detail+=f'Detected peaks include {examples} Hz. '
-    if top['level']<2: detail+='This is a weak or isolated tone, not a confirmed electrical-hum pattern. '
-    detail+='This indicates possible electrical interference somewhere in the recording chain, not the studio country.'
-    return verdict(('Possible ' if certainty=='Tentative' else 'Likely ')+region,certainty,detail)
+    return power_assessment(windows)
+
 
 def _consolidate_broadcast(windows):
     """TV only. FM certainty never promotes a TV observation."""
@@ -1950,7 +1907,6 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     pilot = _consolidate_fm_pilot(analyzed,metadata['input_rate'])
     phase_summary = _consolidate_phase(analyzed,metadata['channels'])
     tuning_summary = _consolidate_tuning(analyzed)
-    speed = speed_assessment(analyzed,tuning_summary)
     wow_summary = _consolidate_wow(analyzed)
     diag = _diagnostics(analyzed)
     # Source guess combines measured disc/tape/FM/bandwidth clues rather than
@@ -2044,7 +2000,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         if nom in (15625,15734.26) and abs(hz-nom)<=30 and broadcast.get('certainty') not in ('High','Possible'):
             name='NTSC-type' if nom==15734.26 else 'PAL/SECAM-type'
             broadcast={**verdict('Possible '+name+' TV interference','Possible',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db']}}
-    wide_refs=wide_reference_candidates(fingerprints,reference_candidates(analyzed),rotation)
+    wide_refs=wide_reference_candidates(fingerprints,reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"]),rotation)
     if wide_refs:
         for r in wide_refs:
             if r['kind']=='FM stereo pilot' and pilot.get('certainty') not in ('High','Possible'):
@@ -2052,7 +2008,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             if 'TV' in r['kind'] and broadcast.get('certainty') not in ('High','Possible'):
                 name='NTSC-type' if '525' in r['kind'] else 'PAL/SECAM-type'
                 broadcast={**verdict('Possible '+name+' TV interference','Possible',f"A shifted {r['observed']:.2f} Hz line agrees with {r['corroborated_by']} timing."),'metrics':{'measured_hz':r['observed'],'prominence_db':r['prominence_db']}}
-    speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs)
+    speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"])
     # Adjust cutoff interpretation only for a corroborated non-pitch offset.
     sm=speed.get('metrics') or {}; ratio=sm.get('speed_ratio') or 1.
     technical=[r for r in speed.get('speed_tests',[]) if r.get('used') and r.get('basis')=='technical_reference' and not r.get('conditional')]
@@ -2076,12 +2032,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.
     _finish_rpm_guess(rotation,source)
-    speed = speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs)
-    hum_refs=[r for r in speed.get('speed_tests',[]) if r.get('family')=='hum']
-    if len(hum_refs)>1:
-        electrical['detail'] += (' Both mains families also pass the speed-reference check: '+
-            '; '.join(f"{r['kind']}: {r['observed_hz']:.3f} Hz ({r['speed_error_percent']:+.2f}% offset)" for r in hum_refs)+
-            '. The stronger power-region finding does not establish the original playback rate; either hum may have entered during copying.')
+    speed = speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"])
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.

@@ -188,15 +188,5 @@ def wide_reference_candidates(fingerprints, independent_refs, rotation):
         if candidates:
             _,line,ref,ratio=min(candidates,key=lambda q:(q[0],-q[1]['prominence_db']))
             out.append({'kind':kind,'nominal':nom,'observed':line['frequency_hz'],'prominence_db':line['prominence_db'],'sections':line['frames'],'spread_percent':100*line['frequency_span_hz']/nom,'reference_grade':2 if 'FM' in kind else 1,'conditional':True,'corroborated_by':ref})
-    # For shifted hum require two distinct harmonics at the same offset.
-    for nominal in (50.,60.):
-        for ref,ratio in ratios:
-            if 'hum' in ref or abs(ratio-1)<=.009 or abs(ratio-1)>.12:continue
-            matches=[]
-            for h in range(1,6):
-                expected=nominal*h*ratio
-                near=[v for v in lines if abs(v['frequency_hz']-expected)<=max(.3,expected*.001)]
-                if near and h*nominal!=300:matches.append(max(near,key=lambda v:v['prominence_db'])['frequency_hz']/h)
-            if len(matches)>=2 and max(matches)-min(matches)<=.2:
-                out.append({'kind':f'{int(nominal)} Hz hum','nominal':nominal,'observed':float(np.median(matches)),'prominence_db':20.,'sections':2,'spread_percent':100*(max(matches)-min(matches))/nominal,'reference_grade':1,'conditional':True,'corroborated_by':ref});break
+    # Hum is taken only from the main electrical assessment; no wider search.
     return out

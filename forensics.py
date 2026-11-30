@@ -289,7 +289,57 @@ def track_reference_tone(audio, center_hz, nominal_hz, snr_db):
             'mod_power_db':(10*np.log10(np.maximum(p[useful][::2],1e-14))).round(3).tolist()}
 
 
-def reference_candidates(windows):
+def power_assessment(windows):
+    """Report the best-supported family, including a transparent weak best guess."""
+    def verdict(result,certainty,detail):
+        return {"result":result,"certainty":certainty,"detail":detail,"selected_hum_hz":None}
+    candidates=[]
+    for base in (50,60):
+        sections=[w.get('mains',{}).get(base) or {} for w in windows]
+        rich=sum(s.get('count',0)>=2 for s in sections)
+        mixed=sum(s.get('count',0)>=1 and s.get('count',0)+s.get('weak',0)>=2 for s in sections)
+        singles=sum(s.get('count',0)>=1 for s in sections)
+        weak=sum(s.get('weak',0)>=1 for s in sections)
+        total=sum(2*s.get('count',0)+s.get('weak',0) for s in sections)
+        strength=sum(s.get('snr',0) for s in sections)
+        if rich>=2: level=3
+        elif rich>=1 or mixed>=2: level=2
+        elif mixed>=1 or singles>=2: level=1
+        elif singles>=1 or weak>=2: level=.5
+        elif weak>=1: level=.25  # one persistent, weak harmonic: tentative guess only
+        else: level=0
+        freqs=[float(f) for item in sections for _,f in item.get('freqs',[])]
+        candidates.append({'base':base,'level':level,'total':total,'strength':strength,'freqs':freqs})
+    ranked=sorted(candidates,key=lambda c:(c['level'],c['total'],c['strength']),reverse=True)
+    top,rival=ranked
+    if top['level']==0:
+        return verdict('Uncertain', 'Unclear',
+            'Neither 50 Hz nor 60 Hz showed a persistent narrow tone. No regional guess is supported.')
+    base=top['base']
+    ambiguous=(rival['level']>0 and top['level']-rival['level']<1
+               and top['total']<=rival['total']+2)
+    if ambiguous:
+        # A stronger *stable fundamental* is meaningful even without harmonics.
+        # Tie-breaking is speculative, so label as tentative rather than certain.
+        if top['strength'] < rival['strength']*1.20:
+            return verdict('Uncertain', 'Unclear',
+                 'Both 50 Hz and 60 Hz had similar weak peaks, which might be musical notes. '
+                 'There is no reliable reason to choose one.')
+    region='50 Hz region (Europe and others)' if base==50 else '60 Hz region (N. America and others)'
+    certainty='Strong' if top['level']>=3 and rival['level']==0 else ('Possible' if top['level']>=2 and not ambiguous else 'Tentative')
+    examples=', '.join(f'{f:.1f}' for f in list(dict.fromkeys(top['freqs']))[:5])
+    if ambiguous:
+        detail=(f'The {base} Hz candidate has stronger narrowband evidence than the '
+                f'{rival["base"]} Hz candidate, although both occur in the file. ')
+    else:
+        detail=(f'Persistent frequency bands are compatible with {base} Hz power. ')
+    detail+=f'Detected peaks include {examples} Hz. '
+    if top['level']<2: detail+='This is a weak or isolated tone, not a confirmed electrical-hum pattern. '
+    detail+='This indicates possible electrical interference somewhere in the recording chain, not the studio country.'
+    return {**verdict(('Possible ' if certainty=='Tentative' else 'Likely ')+region,certainty,detail), 'selected_hum_hz':base}
+
+
+def reference_candidates(windows, selected_hum="auto"):
     """Collect *corroborated* observations; conflicting references stay separate."""
     out=[]
     for name,nominal in [('FM stereo pilot',19000.0),('525-line TV',15734.26),('625-line TV',15625.0)]:
@@ -305,7 +355,9 @@ def reference_candidates(windows):
             out.append({'kind':name,'nominal':nominal,'observed':float(np.median(freqs)),
                         'prominence_db':float(np.median([r['snr'] for r in good])),
                         'sections':len(good),'spread_percent':100*(max(freqs)-min(freqs))/nominal,'reference_grade': 3 if name=='FM stereo pilot' else 2})
-    for nominal in (50,60):
+    if selected_hum == "auto":
+        selected_hum=power_assessment(windows)["selected_hum_hz"]
+    for nominal in (selected_hum,) if selected_hum in (50,60) else ():
         good=[]
         for w in windows:
             s=w.get('mains',{}).get(nominal,{})
@@ -321,17 +373,19 @@ def reference_candidates(windows):
     return out
 
 
-def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
+def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, *, selected_hum="auto"):
     """Independent speed tests. RPM is conditional on the nominal disc interpretation.
 
     Group compatible offsets and score independent reference families.
     Never feed the speed estimate back into RPM detection or origin scoring.
     """
-    base_refs=reference_candidates(windows)
-    added=[r for r in (additional_refs or []) if not any(v['kind']==r['kind'] for v in base_refs)]
+    if selected_hum == "auto":
+        selected_hum=power_assessment(windows)["selected_hum_hz"]
+    base_refs=reference_candidates(windows, selected_hum=selected_hum)
+    # Never introduce a hum reference from the wider search or a second family.
+    added=[r for r in (additional_refs or []) if "hum" not in r["kind"].lower() and not any(v['kind']==r['kind'] for v in base_refs)]
     refs = sorted(base_refs+added,
                   key=lambda r:(r['reference_grade'],r['sections'],r['prominence_db']),reverse=True)
-    dual_hum=len({r["kind"] for r in refs if "hum" in r["kind"]})>1
     candidates=[]
     def candidate(kind, basis, ratio, evidence, certainty, **extra):
         if not math.isfinite(ratio) or ratio<=0:return None
@@ -350,16 +404,12 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
         # Late electrical interference often sits exactly at nominal speed.
         if family == 'hum' and abs(r['observed']/r['nominal']-1) <= .002:
             weight *= .75
-        # Both mains standards near nominal can come from different transfer stages.
-        # Neither then provides a strong reference for the original playback.
-        dual_near_nominal=dual_hum and family=='hum' and abs(r['observed']/r['nominal']-1)<=.005
-        if dual_near_nominal:weight=round(weight*.6,3)
         if r.get('conditional'):weight=0.75
         if r.get('spread_percent', 0) > .2:
             weight *= .5
         candidate(r['kind'],'technical_reference',r['observed']/r['nominal'],
                   f"{r['observed']:.3f} / {r['nominal']:.3f} Hz; {r['sections']} excerpt(s), {r['prominence_db']:.1f} dB prominence; {r.get('spread_percent',0):.2f} percentage-point spread",
-                  'Possible' if r['sections']>=2 else 'Tentative',dual_near_nominal=dual_near_nominal,observed_hz=round(r['observed'],3),nominal_hz=r['nominal'],sections=r['sections'],
+                  'Possible' if r['sections']>=2 else 'Tentative',observed_hz=round(r['observed'],3),nominal_hz=r['nominal'],sections=r['sections'],
                   family=family,weight=weight,tolerance=.2,precision=1.0 if family!='hum' else .5,conditional=bool(r.get('conditional')),corroborated_by=r.get('corroborated_by'))
     rot=rotation or {}; rm=rot.get('metrics') or {}; nominal=rot.get('nominal_rpm') or rm.get('nominal_rpm')
     measured=rm.get('measured_rpm'); rpm_test=None
@@ -395,12 +445,11 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
             tolerance=.75,precision=.15)
     if not candidates:
         return {'result':'No reliable speed reference','certainty':'Not measurable','speed_tests':[],
-                'detail':'No usable reference tone, recurring click pattern or musical tuning was measured.'}
+                'detail':'No usable reference tone, recurring click pattern or musical tuning was measured.' + (f' The selected {selected_hum} Hz hum did not qualify; no alternate hum was used.' if selected_hum in (50,60) else ' No electrical hum family was selected.')}
 
     # Enumerate small, mutually compatible sets. Complete-link comparison
     # prevents a loose pitch estimate from bridging two conflicting references.
-    # The two TV standards and two hum families are alternative interpretations,
-    # so at most one of each can vote within a set.
+    # At most one TV standard can vote within a set; hum is already restricted.
     from itertools import combinations
     def agreement_tolerance(a,b):
         families={a['family'],b['family']}
@@ -409,7 +458,6 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
             # A tentative disc fit and a tuning cluster have much wider uncertainty
             # than stable technical tones. Do not extend this to other pairs.
             return min(1.25,max(.85,.75+rpm.get('spread_percent',0)/2))
-        if families=={'hum'}:return .35
         return max(a['tolerance'],b['tolerance'])
     def agrees(a,b):
         return abs(a['speed_error_percent']-b['speed_error_percent'])<=agreement_tolerance(a,b)+1e-9
@@ -469,8 +517,11 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
         detail+=' The alternative group has equal weight.'
     if any(t.get('conditional') for t in winning):
         detail+=' Wider frequency matches receive only limited corroborating weight.'
-    if dual_hum and any(t.get('dual_near_nominal') for t in candidates):
-        detail+=' Both 50 and 60 Hz hum are present near their normal frequencies; they may come from different transfers, so their speed weight is reduced and they count as one family.'
+    if selected_hum in (50,60):
+        if any(t['family']=='hum' for t in candidates):
+            detail+=f' Only the selected {selected_hum} Hz electrical-hum family was considered.'
+        else:
+            detail+=f' The selected {selected_hum} Hz hum did not qualify as a speed reference; no alternative hum was used.'
     if shared:
         detail+=' Also consistent, but not counted twice: '+', '.join(describe(t) for t in shared)+'.'
     if comparisons:
