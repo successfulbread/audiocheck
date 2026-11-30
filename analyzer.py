@@ -29,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "2.9.6"
+ANALYZER_VERSION = "2.9.7"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1957,6 +1957,9 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
     rotation['full_file_screen']=fingerprints.get('click_blocks',[])
     texture=_consolidate_rotational_noise(analyzed)
+    rotation['rotation_noise_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),'duration_seconds':round(duration,3),'candidates':w.get('rotational_noise') or []} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]
+    for v in texture.get('excerpts',[]):
+        v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
     if not texture and not click_matches and rotation.get('certainty') not in ('High','Possible'):
         # Search all eligible absolute-time clicks in one continuous file.
         # Long/gappy recordings remain bounded; compare chunk fits as well.
