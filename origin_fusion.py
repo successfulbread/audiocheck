@@ -92,12 +92,21 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     fitted_rpm=_number((rotation.get('metrics') or {}).get('measured_rpm'),nominal_rpm)
     # A record's random surface crackle AND recurring RPM-related clicks are
     # strong, complementary clues; do not count percussion as conclusive.
+    analog = analog or {}
     s = str(surface.get('result', '')).lower()
     if surface.get('certainty') in USABLE and 'crackle' in s and not s.startswith('no '):
-        w = 6.0 if surface['certainty'] in CONFIRMED else 3.0 if surface['certainty']=='Possible' else .8
+        w = 7.0 if surface['certainty'] in CONFIRMED else 4.0 if surface['certainty']=='Possible' else 1.2
+        sections=(analog.get('surface') or {}).get('sections') or []
+        quiet=sum(_number(v.get('quiet_frames'),0) for v in sections)
+        crackly=sum(_number(v.get('crackly_frames'),0) for v in sections)
+        quiet_sections=sum(_number(v.get('quiet_frames'),0)>=2 for v in sections)
+        quiet_clicks=sum(_number(v.get('quiet_clicks'),0) for v in sections)
+        corroborated=quiet>=3 and crackly>=14 and (quiet_sections>=2 or quiet_clicks>=2)
+        if surface['certainty']=='Tentative' and corroborated: w=1.6
+        why=(' Repeated crackly quiet frames give limited additional support, even without an established repeating click.' if surface['certainty']=='Tentative' and corroborated else '')
         # Both detectors use short impulses; discount overlap, not the RPM fit.
         if valid_rotation and rotation.get('certainty') in CONFIRMED: w *= .75
-        add('Vinyl / Record', w, 'Irregular disc-like crackle was measured, including quieter moments when drumbeats are less likely.',
+        add('Vinyl / Record', w, 'Disc-like impulsive noise or granular crackle was measured; percussion and other noise can imitate it.'+why,
             'specific' if surface.get('certainty') in CONFIRMED else 'support', test='crackle')
     if valid_rotation:
         w = 8.5 if rotation['certainty'] in CONFIRMED else 4.5 if rotation['certainty']=='Possible' else 1.2
@@ -118,15 +127,24 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     hiss_found = bool(hiss.get('certainty') in USABLE and 'hiss' in hiss_result and 'no ' not in hiss_result and 'not detected' not in hiss_result)
     if hiss_found:
         strength = 'support'  # a noise bed alone is not tape-specific
-        w = 1.0 if hiss.get('certainty') in CONFIRMED else .6 if hiss.get('certainty')=='Possible' else .3
+        w, vinyl_w = (3.0,2.2) if hiss.get('certainty') in CONFIRMED else (1.8,1.5) if hiss.get('certainty')=='Possible' else (.7,.6)
         pers = _number(hm.get('persistent_percent'))
         level = _number(hm.get('quiet_hiss_dbfs'))
+        # Reward a well-isolated, very flat and stable floor even when a short
+        # quiet introduction cannot meet the strong-hiss duration threshold.
+        stable = any(v.get('possible') and _number(v.get('floor_frames'),0)>=3
+                     and _number(v.get('flatness'),0)>=.85
+                     and _number(v.get('spread_db'),99)<=1.5
+                     for v in (analog.get('hiss') or {}).get('sections',[]))
+        bonus = stable and hiss.get('certainty')=='Possible'
+        if bonus: w,vinyl_w = 2.6,2.0
         pieces = []
+        if bonus: pieces.append('very stable broadband floor for at least 3 seconds')
         if pers is not None: pieces.append(f'{pers:.0f}% of checked quieter frames')
         if level is not None: pieces.append(f'around {level:.0f} dBFS')
         at = ' ('+', '.join(pieces)+')' if pieces else ''
-        add('Cassette / Tape',w,'A sustained broadband hiss-like noise floor'+at+' is weak support for tape; vinyl, preamplifiers and master recordings can produce the same noise.',strength, test='hiss')
-        add('Vinyl / Record', w*.5, 'Records and analog transfers can also retain broadband background hiss.', test='hiss')
+        add('Cassette / Tape',w,'A sustained broadband hiss-like noise floor'+at+' supports a noise-bearing recording, slightly favouring tape over vinyl.',strength, test='hiss')
+        add('Vinyl / Record', vinyl_w, 'Vinyl and analog transfers can also carry broadband hiss.', test='hiss')
 
     # Intermittent losses favour tape; a few cuts could instead be an edit.
     drops_match = re.search(r'(\d+)', str(dropout.get('result','')))
@@ -166,7 +184,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     # Independent, measured cassette-vs-disc features. A generic stereo offset
     # is not azimuth; the dedicated detector requires coherent delay in two bands.
-    analog = analog or {}
     al=analog.get('alignment') or {}; tr=analog.get('treble') or {}
     ru=analog.get('rumble') or {}
     variable=int(al.get('variable_sections',0)); fixed=int(al.get('fixed_sections',0))
@@ -384,27 +401,64 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     percent=confidence(winner)
     medium=max(media,key=lambda x:scores[x]); transmission=max(transmissions,key=lambda x:scores[x])
     selected=[winner]
+    tentative_secondary=set()
+
+    def distinct_stage_evidence(stage):
+        # Shared hiss is compatible with many media, not independent proof of
+        # a second medium. Require a meaningful medium-specific measurement.
+        tests={
+            'Vinyl / Record':('rotation','crackle','wow','rumble'),
+            'Cassette / Tape':('alignment','dropouts','treble','wow'),
+            'FM radio':('bandwidth','pilot','rds','notch','fm_reception'),
+            'AM radio':('bandwidth',),
+            'TV / Video signal':('tv',),
+        }.get(stage,())
+        # Tiny nonspecific cross-medium contributions (e.g. 0.5 wow) do
+        # not establish a physical stage. FM/AM bandwidth gates still apply.
+        if stage=='FM radio' and not (fm_gate or rds_real): return False
+        if stage=='AM radio' and not am_gate: return False
+        return any(c['test'] in tests and c['points']>=1.2 for c in contributions[stage])
+
     if winner!='Digital source':
-        # Distinguish stages only if the secondary interpretation has positive
-        # substantive evidence of its own. No chronological direction implied.
         for stage in (medium,transmission):
-            if stage not in selected and scores[stage]>=3.8 and confidence(stage)>=48:
+            if stage in selected: continue
+            if stage=='Cassette / Tape' and not any(
+                c['test'] not in ('hiss','bandwidth') and c['points']>0
+                for c in contributions[stage]):
+                continue
+            if scores[stage]>=3.8 and confidence(stage)>=48:
                 selected.append(stage)
+            elif (scores[stage]>=2.5 and distinct_stage_evidence(stage)
+                  and distinct_stage_evidence(winner)
+                  and ((winner in media and stage in transmissions)
+                       or (winner in transmissions and stage in media))):
+                # Different categories are compatible, not runners-up that
+                # must defeat one another. Keep this weaker interpretation
+                # explicitly tentative, without modifying the underlying score.
+                selected.append(stage)
+                tentative_secondary.add(stage)
         if tv_strong and (rds_real or (fm_gate and pilot_found and pilot.get('certainty') in CONFIRMED)):
             for stage in ('FM radio','TV / Video signal'):
-                if stage not in selected:
-                    selected.append(stage)
+                if stage not in selected: selected.append(stage)
+                tentative_secondary.discard(stage)
             context.insert(0,'Both FM and TV-related technical signals are supported. The TV tone may reflect nearby equipment rather than a second broadcast.')
         if variable and strong_disc and scores['Vinyl / Record']>=4 and scores['Cassette / Tape']>=4:
             for stage in media:
                 if stage not in selected: selected.append(stage)
+                tentative_secondary.discard(stage)
+    def stage_certainty(stage):
+        if stage in tentative_secondary or confidence(stage)<48: return 'Tentative'
+        return 'Stronger evidence' if confidence(stage)>=70 else 'Possible'
     ranked_stages=[{'source':x,'score':round(scores[x],2),'confidence':confidence(x),
+                    'certainty':stage_certainty(x),
                     'evidence':evidence[x], 'stage':'Physical medium' if x in media else 'Broadcast / transmission' if x in transmissions else 'Unresolved source'} for x in selected]
     if len(selected)>1:
         if any(x in media for x in selected) and any(x in transmissions for x in selected):
-            context.insert(0,'Multiple recording stages are supported. A record or tape may have been played on radio, or a broadcast may have been recorded onto tape or disc. The signal does not establish their sequence.')
+            context.insert(0,'A physical medium and broadcast transmission may coexist: a record or tape may have been played on radio or TV, or a broadcast may have been recorded onto tape or disc. Their sequence is unknown.')
         else:
             context.insert(0,'Multiple source-related signatures are supported. Their sequence and whether they represent separate recording stages are unknown.')
+        if tentative_secondary:
+            context.insert(0,'The additional stage is tentative; its independent evidence is compatible with the leading interpretation but does not confirm a combined recording history.')
     if winner=='Digital source':
         certainty='Tentative'
         result='Best guess: Digital source'
@@ -415,8 +469,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         result=('Possible ' if certainty!='Tentative' else 'Tentative ')+'TV / video-related signal'
         certainty='Possible' if certainty=='High' else certainty
     if len(selected)>1:
-        result='Possible combined origin: '+' + '.join(selected)
-        certainty='Possible' if certainty=='Tentative' else certainty
+        if tentative_secondary:
+            result='Tentative combined origin: '+' + '.join(selected)
+            # Do not promote the confidence of the leading stage merely
+            # because another compatible stage was identified.
+        else:
+            result='Possible combined origin: '+' + '.join(selected)
+            certainty='Possible' if certainty=='Tentative' else certainty
     detail_parts=[v for stage in selected for v in evidence[stage]]+context[:4]
     detail_parts.append(f'Leading clue score {points:.1f}; runner-up {runner} at {scores[runner]:.1f}.')
     detail_parts.append('The percentage is a heuristic evidence score, not a measured probability of the original master format.')
