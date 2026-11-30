@@ -104,17 +104,18 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # music alone can resemble hiss.
     hm = hiss.get('metrics') or {}
     hiss_result = str(hiss.get('result', '')).lower()
-    if hiss.get('certainty') in USABLE and 'hiss' in hiss_result and 'no ' not in hiss_result:
+    hiss_found = bool(hiss.get('certainty') in USABLE and 'hiss' in hiss_result and 'no ' not in hiss_result and 'not detected' not in hiss_result)
+    if hiss_found:
         strength = 'support'  # a noise bed alone is not tape-specific
-        w = 3.8 if hiss.get('certainty') in CONFIRMED else 2.6 if hiss.get('certainty')=='Possible' else .9
+        w = 1.0 if hiss.get('certainty') in CONFIRMED else .6 if hiss.get('certainty')=='Possible' else .3
         pers = _number(hm.get('persistent_percent'))
         level = _number(hm.get('quiet_hiss_dbfs'))
         pieces = []
         if pers is not None: pieces.append(f'{pers:.0f}% of checked quieter frames')
         if level is not None: pieces.append(f'around {level:.0f} dBFS')
         at = ' ('+', '.join(pieces)+')' if pieces else ''
-        add('Cassette / Tape',w,'A sustained broadband hiss-like noise floor'+at+' is consistent with tape copying, but not unique to cassette.',strength, test='hiss')
-        add('Vinyl / Record', .35 if w>=3 else .25, 'Records and analog transfers can also retain broadband background hiss.', test='hiss')
+        add('Cassette / Tape',w,'A sustained broadband hiss-like noise floor'+at+' is weak support for tape; vinyl, preamplifiers and master recordings can produce the same noise.',strength, test='hiss')
+        add('Vinyl / Record', w*.5, 'Records and analog transfers can also retain broadband background hiss.', test='hiss')
 
     # Intermittent losses favour tape; a few cuts could instead be an edit.
     drops_match = re.search(r'(\d+)', str(dropout.get('result','')))
@@ -144,7 +145,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 f'Pitch wobbles about {wobble_rate:.3f} times per second, {explanation}; an off-centre record can do this.', 'support', test='wow')
             add('Cassette / Tape', .5, 'Tape transports can also produce regular pitch wobble.', test='wow')
         else:
-            weight = (3.4 if wobble_rate>=6 else 2.3) if wow.get('certainty') in CONFIRMED else (2.4 if wobble_rate>=6 else 1.6)
+            weight = (3.0 if wobble_rate>=6 else 2.3) if wow.get('certainty') in CONFIRMED else (2.4 if wobble_rate>=6 else 1.6)
             add('Cassette / Tape', weight,
                 f'The measured pitch varies {wobble_cents:.1f} cents RMS at {wobble_rate:.2f} cycles/second, consistent with mechanical tape-transport instability.',
                 'support', test='wow')
@@ -208,11 +209,14 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # ceiling, a known broadcast-compatible edge, or a lossy-codec cutoff.
     cutoff_type=response.get('response_kind')
     codec_limited=str(metadata.get('codec','')).lower() in ('mp3','aac','opus','vorbis') and _number(response.get('codec_bitrate_kbps'),256)<176
-    if ('Limited highs' in bw or 'Narrow range' in bw) and not fm_gate and not response.get('sample_rate_limited') and not codec_limited:
-        if cutoff_type=='Spectral reach only' or (not cutoff_type and 'Limited highs' in bw):
-            add('Cassette / Tape', .9, 'Gradual loss of upper frequencies is weakly consistent with tape wear or copying; equalization, music content and digital filters can mimic it.', test='bandwidth')
-        else:
-            context.append('A sharp narrow filter is not evidence of tape wear by itself; AM reception or later filtering may explain the edge.')
+    n_response=_number(response.get('tested_sections'),0)
+    gradual_count=_number(response.get('gradual_rolloff_sections'),0)
+    gradual=bool(n_response>=1 and gradual_count>=max(1,math.ceil(n_response*.5)) and cutoff_type=='Spectral reach only')
+    if gradual and ('Limited highs' in bw or 'Narrow range' in bw) and not fm_gate and not response.get('sample_rate_limited') and not codec_limited:
+        add('Cassette / Tape', 2.0 if hiss_found else 1.0,
+            'A gradual measured decline in upper-band energy is weak evidence of tape wear or copying.'+(' A measured broadband hiss floor provides limited corroboration; the combined bandwidth contribution is capped at 2 points.' if hiss_found else '')+' Music, equalization and other media can imitate this response.', test='bandwidth')
+    elif ('Limited highs' in bw or 'Narrow range' in bw) and not fm_gate:
+        context.append('Restricted spectral reach alone does not establish tape wear; a smooth rolloff or another medium-specific artifact is needed.')
     if response.get('sample_rate_limited'):
         context.append('The stored sample rate limits measurable bandwidth; this ceiling does not identify the recording source.')
     elif codec_limited:
@@ -233,7 +237,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     groups = _number((rds.get('metrics') or {}).get('rds_groups'),0)
     rds_real = bool(decoded and groups>=2 and rds.get('certainty') in CONFIRMED)
     if fm_gate:
-        add('FM radio', (2.4 if pilot_found or rds_real else 4.5) * (0.8 if fm_cut>17 else 1.0),
+        add('FM radio', (5.0 if 14.5<=fm_cut<=17 else 2.0 if fm_cut<14.5 else 1.5) * (.6 if pilot_found or rds_real else 1.0),
             f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline) is compatible with FM filtering; the nominal limit is about 15 kHz, not a universal exact cutoff. A digital low-pass can imitate this.', test='bandwidth')
         if pilot_found and not rds_real:
             # A persistent technical reference is much more discriminating than
@@ -256,7 +260,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 'A 10 kHz-band filter dip supports a radio-processing path, but is not specific to FM.',
                 'support', test='notch')
     else:
-        if not rds_real and (bandwidth.get('metrics') or {}).get('broad_high_sections',0):
+        if not rds_real and n_response>=1 and _number(response.get('broad_high_sections'),0)>=max(1,math.ceil(n_response*.5)):
+            add('FM radio',-6.0,'Repeated substantial broadband energy above 18 kHz is inconsistent with ordinary FM programme bandwidth; isolated tones and weak residual hiss are not counted.',test='bandwidth')
             context.append('Broadband energy above 18 kHz was measured; without a persistent qualifying FM filter, ordinary FM programme audio is unlikely. Narrow pilots, scan tones and weak residual hiss do not count as broad high-frequency content.')
         if (pilot_found or ndr_found) and not rds_real:
             # This explicit gate matters: without cutoff the presence of
@@ -304,10 +309,12 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # An AM-like edge must be clearly below the file's Nyquist limit. Above
     # ~10.5 kHz is atypical for conventional AM reception. Very narrow audio
     # (<2 kHz) has too many competing explanations.
-    am_gate=bool(not rds_real and cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and 'sample rate limits' not in bw.lower() and (am_sharp or 'Narrow range' in bw) and (mono or near_mono))
+    broad_am=bool(count>=1 and max(_number(bm.get('broad_above_12_sections'),0),_number(bm.get('broad_high_sections'),0))>=max(1,math.ceil(count*.5)))
+    if broad_am and not rds_real:
+        add('AM radio',-6.0,'Repeated substantial broadband energy above 12 kHz weighs against conventional AM receiver audio.',test='bandwidth')
+    am_gate=bool(not broad_am and not rds_real and cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and 'sample rate limits' not in bw.lower() and (am_sharp or 'Narrow range' in bw) and (mono or near_mono))
     if am_gate:
-        weight=(5.4 if am_sharp else 2.5)*(1 if mono else .75)
-        if cutoff<2.7 or cutoff>9.5: weight*=.8
+        weight=((6.0 if 3<=cutoff<=8 else 4.0 if 8<cutoff<=10.5 else 2.0) if am_sharp else (1.0 if cutoff<3 else 2.0))*(1 if mono else .75)
         if low_bit: weight*=.80 if mono and cutoff<=6.5 and bitrate>=48 else .60
         channel_text='one stored or effectively identical mono channel' if mono else (f'near-mono channel correlation {corr:.3f}' if corr is not None else 'near-mono channel format')
         edge_text=f'; {int(am_count)}/{int(count)} excerpts have a repeated {am_drop:.1f} dB filter edge' if am_sharp else '; a repeatable steep edge was not established'
@@ -405,4 +412,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                        'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'rds_validated':rds_real,
                        'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,
                        'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,
-                       'broad_high_sections':int(_number(bm.get('broad_high_sections'),0))}}
+                       'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),
+                       'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),
+                       'am_broadband_exclusion':broad_am and not rds_real}}

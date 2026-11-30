@@ -128,11 +128,24 @@ def bandwidth_html(item,source=None,compact=False):
         rows.append((str(i)+' / '+timestamp(v.get('start_seconds')),f(v.get('range_khz'),2),f(v.get('raw_reach_khz'),2),f(v.get('fm_edge_khz'),2),f(v.get('fm_edge_drop_db'),1),f(v.get('am_edge_khz'),2),f(v.get('am_edge_drop_db'),1),f(v.get('upper_band_db_relative'),1),'Yes' if v.get('broad_high_content') else 'No'))
     source=source or {}; gates=source.get('metrics') or {}; n=m.get('tested_sections') or 0
     summary=[('Measured response',m.get('response_kind') or item.get('result') or 'Unavailable'),('Filter edge / spectral reach (kHz)',f(m.get('estimated_cutoff_khz'))),('Raw reach incl. noise (kHz)',f(m.get('raw_reach_khz'))),('File Nyquist ceiling (kHz)',f(m.get('nyquist_khz'))),('Analysis ceiling (kHz)',f(m.get('frequency_scan_ceiling_khz'))),('FM-compatible edge (kHz)',f(m.get('fm_edge_khz'))),('FM edge drop (dB)',f(m.get('fm_edge_drop_db'),1)),('FM edge persistence',f"{m.get('sharp_sections',0)}/{n}" if n else 'Unavailable'),('AM-compatible edge (kHz)',f(m.get('am_edge_khz'))),('AM edge drop (dB)',f(m.get('am_edge_drop_db'),1)),('AM edge persistence',f"{m.get('am_sharp_sections',0)}/{n}" if n else 'Unavailable'),('Broad 18–20 kHz excerpts',f"{m.get('broad_high_sections',0)}/{n}" if n else 'Unavailable'),('Stored codec',m.get('stored_codec') or 'Unavailable'),('Codec bitrate (kbps)',f(m.get('codec_bitrate_kbps'),0))]
+    summary.extend([('Broad 12–14.5 kHz excerpts',f"{m.get('broad_above_12_sections',0)}/{n}" if n else 'Unavailable'),('12–14.5 kHz level relative to midrange (dB)',f(m.get('above_12_db_relative'),1)),('Smooth treble rolloff excerpts',f"{m.get('gradual_rolloff_sections',0)}/{n}" if n else 'Unavailable'),('Spectral slope (dB/kHz)',f(m.get('rolloff_slope_db_per_khz'),2)),('Slope median residual (dB)',f(m.get('rolloff_residual_db'),1))])
     if 'fm_cutoff_qualifies' in gates:summary.append(('FM origin bandwidth test','Passed' if gates['fm_cutoff_qualifies'] else 'Not established'))
     if 'am_cutoff_qualifies' in gates:summary.append(('AM origin bandwidth and mono test','Passed' if gates['am_cutoff_qualifies'] else 'Not established'))
     text=(str(item.get('detail') or '')+' The edge is the first persistent steep decline in spectral energy, not the last detectable frequency or a calibrated −3 dB filter specification. Raw reach includes residual hiss and noise. An isolated pilot or TV line is not broad high-frequency content. FM programme audio is nominally limited around 15 kHz; a steep 13–17.5 kHz edge is compatible, but also possible from codec filtering. Significant broad high-band energy weighs against conventional FM, not necessarily every earlier radio stage. Narrow mono audio can support AM; a sharp edge alone cannot distinguish AM from a later filter. Gradual treble loss is weak evidence of tape wear or copying, not proof. Vinyl and digital audio can also have narrow or wide responses. A sample-rate ceiling is a digital storage limit, not evidence of the original medium.').strip()
     data=table(('Measurement','Result'),summary)+table(('Excerpt','Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band'),rows)
     if compact:
+        guide=table(('Effective upper range','Typical interpretation'),[
+            ('Below 3 kHz','Very narrow AM, telephone or poor recording; weakly diagnostic'),
+            ('3–5 kHz','Common consumer AM bandwidth; stronger with mono and a sharp edge'),
+            ('5–8 kHz','AM, restricted tape or older recording'),
+            ('8–10.5 kHz','Wideband AM or limited analog equipment'),
+            ('10.5–13 kHz','Restricted recording or filtering; not typical AM'),
+            ('13–14.5 kHz','Possible FM or tape'),
+            ('14.5–17 kHz','Especially compatible with FM if the cutoff is steep and repeatable'),
+            ('17–18 kHz','Less typical FM; supporting evidence needed'),
+            ('18–20 kHz','Substantial broad energy weighs against ordinary FM; vinyl, tape and digital overlap'),
+            ('Above 20 kHz','Can occur in analog or high-resolution digital; beyond this bandwidth scan')])
+        data='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>Ranges overlap. The cutoff is the measured filter edge, not the last detectable noise; sample-rate ceilings and codec filters do not establish an original medium. Strong upper-band energy is a spectral proxy for surviving programme content, not proof that it is music.</p>'+data
         conclusion=(str(item.get('result') or 'Unavailable')+(f"; estimated edge/reach {m['estimated_cutoff_khz']:.1f} kHz" if isinstance(m.get('estimated_cutoff_khz'),(int,float)) else '')+'; FM bandwidth '+('qualifies' if gates.get('fm_cutoff_qualifies') else 'not established')+'; AM bandwidth/mono '+('qualifies' if gates.get('am_cutoff_qualifies') else 'not established'))
         return origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)
     return heading('Measured frequency response and broadcast assessment',text,data)
@@ -140,15 +153,15 @@ def bandwidth_html(item,source=None,compact=False):
 
 # These explanations describe the actual scoring rules, not an independent model.
 TESTS={
- 'bandwidth':('Frequency response / channel bandwidth','A steep 13–17.5 kHz edge supports FM (up to 4.5 points); narrow mono 2–10.5 kHz supports AM (up to 5.4). Gradual treble loss may weakly favour tape (0.9); codec and sample-rate limits are not source evidence.'),
+ 'bandwidth':('Frequency response / channel bandwidth','A sharp 14.5–17 kHz cutoff earns FM up to 5 points (13–14.5 kHz: 2; above 17–17.5 kHz: 1.5), reduced with pilot/RDS evidence. Sharp mono AM edges earn up to 6 points at 3–8 kHz or 4 at 8–10.5 kHz. Repeated substantial broad energy above 18 or 12 kHz gives FM or AM −6 respectively; smooth treble loss weakly favours tape (1, or 2 with hiss).'),
  'pilot':('FM stereo pilot','A persistent 19 kHz pilot with compatible programme bandwidth strongly supports FM (2.3, 9 or 18 points by certainty). No separate pilot points are added when RDS is validated.'),
  'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone supports TV-related equipment (2.4, 7.5 or 16 points). Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch weakly supports a filtered broadcast path (up to 2 FM points with compatible bandwidth), not a particular station.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
  'rotation':('Record rotation','Recurring clicks support vinyl (1.2, 4.5 or 8.5 points by certainty); missing turns and off-speed patterns are allowed. Unscored tentative fits and musical rhythm are not proof.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (0.8, 3 or 6 points by certainty); strong RPM evidence reduces these points by 25% to avoid counting the same impulses twice.'),
- 'hiss':('Hiss and noise-floor variation','A stable 4.8–7.4 kHz broadband floor moderately favours tape (0.9, 2.6 or 3.8 points), with weak vinyl support (0.25–0.35). Levels are in dBFS, relative to digital full scale; flatness near 1 indicates broadband noise, and IQR is the middle 50% spread.'),
- 'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3.4 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
+ 'hiss':('Hiss and noise-floor variation','Broadband hiss is common to tape and vinyl: only 0.3, 0.6 or 1 tape point and half as much for vinyl. Levels are in dBFS; flatness near 1 indicates broadband noise, and IQR is the middle 50% spread.'),
+ 'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
  'dropouts':('Whole-sound interruptions','Repeated brief losses favour tape weakly to moderately (up to 3.6 points); edits and digital interruptions can mimic them.'),
  'treble':('Treble dropouts','Repeated short high-band loss while mid-band sound remains steady favours tape contact problems (up to 4.8 points); changes in music can imitate it.'),
  'alignment':('Tape-head alignment','Coherent two-band L/R delay supports tape: 8.5 points for varying delay, only 2–3 for fixed delay. Mixing and stereo processing can imitate fixed offsets.'),
@@ -166,7 +179,11 @@ def origin_section(item,test,title,data,conclusion):
     points=test_points(item,test)
     applied='; '.join(f'{name} {v:+.2f}' for name,v in points.items() if v) or '0 points'
     supported=[name for name,v in sorted(points.items(),key=lambda x:-x[1]) if v>0]
-    if supported: conclusion=str(conclusion or 'Measured candidate')+'. Supports '+', '.join(supported)
+    opposed=[name for name,v in points.items() if v<0]
+    if supported or opposed:
+        conclusion=str(conclusion or 'Measured candidate')
+        if supported: conclusion+='. Supports '+', '.join(supported)
+        if opposed: conclusion+='. Weighs against '+', '.join(opposed)
     elif test in ('pilot','notch') and not (item.get('metrics') or {}).get('fm_cutoff_qualifies') and not (item.get('metrics') or {}).get('rds_validated'):
         conclusion=str(conclusion or 'Not established')+'. No FM points because the bandwidth requirement was not met'
     elif test=='pilot' and (item.get('metrics') or {}).get('rds_validated'):
@@ -232,7 +249,7 @@ def origin_totals(item):
         for e in entries:
             if e.get('test') in ('conflict','fallback'):
                 adjustments.append((name,e.get('test'),f"{e['points']:+.2f}",e.get('reason','')))
-    return heading('Final weightings and conclusion','Independent clues means different evidence types, not repeated measurements. Points are heuristic weights, not probabilities; zero means no score awarded, not exclusion.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Stages can coexist; their order is unknown.' if len(stages)>1 else 'Highest weighted interpretation: '+winning+'.')+'</p>')
+    return heading('Final weightings and conclusion','Independent clues means different evidence types, not repeated measurements. Points are heuristic weights, not probabilities; Negative points weigh against an origin; zero means no score awarded, not exclusion.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Stages can coexist; their order is unknown.' if len(stages)>1 else 'Highest weighted interpretation: '+winning+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

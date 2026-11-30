@@ -25,7 +25,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.8.2"
+ANALYZER_VERSION = "2.8.3"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1361,6 +1361,23 @@ def _bandwidth_window(audio, original_rate):
         hi=median(18000,min(20000,ceiling))
         lo=median(11500,14500)
         high_broad=bool(hi is not None and hi>-36 and (lo is None or hi>=lo-18))
+        # A broad upper-band shelf, not a single spectral line, can exclude
+        # ordinary AM. Compare with midrange and require a substantial level.
+        am_hi=median(12000,min(14500,ceiling)) if ceiling>=13500 else None
+        am_lo=median(8000,11000)
+        above_12=bool(am_hi is not None and am_hi>-36 and (am_lo is None or am_hi>=am_lo-18))
+        # Smooth spectral decay is distinct from mere limited spectral reach.
+        # Broad 1 kHz medians reduce sensitivity to notes and narrow lines.
+        centers=[]; levels=[]
+        for k in range(3000,int(min(18000,ceiling))-999,1000):
+            v=median(k,k+1000)
+            if v is not None:
+                centers.append((k+500)/1000);levels.append(v)
+        slope=None; residual=None; gradual=False
+        if len(levels)>=6:
+            slope,intercept=np.polyfit(centers,levels,1)
+            residual=float(np.median(np.abs(np.asarray(levels)-(slope*np.asarray(centers)+intercept))))
+            gradual=bool(not chosen and not high_broad and slope<=-1.0 and levels[0]-levels[-1]>=12 and residual<=5 and np.max(np.abs(np.diff(levels)))<=12)
         # Narrow pilot lines have negligible effect on the band medians.
         if fm and high_broad: fm=None; end=reach
         before=median(12500,14750); after=median(16000,18000)
@@ -1370,10 +1387,13 @@ def _bandwidth_window(audio, original_rate):
                          'fm_edge_khz':round(float(fm[1])/1000,2) if fm else None,'am_edge_khz':round(float(am[1])/1000,2) if am else None,
                          'fm_edge_drop_db':round(fm[2],1) if fm else None,'am_edge_drop_db':round(am[2],1) if am else None,
                          'upper_band_db_relative':round(hi,1) if hi is not None else None,'broad_high_content':high_broad,
-                         'drop_db':round(fixed_drop,1) if fixed_drop is not None else None})
+                         'drop_db':round(fixed_drop,1) if fixed_drop is not None else None,
+                         'broad_above_12':above_12,'above_12_db_relative':round(am_hi,1) if am_hi is not None else None,
+                         'gradual_rolloff':gradual,'rolloff_slope_db_per_khz':round(float(slope),2) if slope is not None else None,
+                         'rolloff_residual_db':round(residual,2) if residual is not None else None})
     if not measures: return None
     # Wider of two channels prevents a narrow channel disguising wide audio.
-    return max(measures,key=lambda v:(v['broad_high_content'],v['range_khz']))
+    return max(measures,key=lambda v:(v['broad_high_content'],v['broad_above_12'],v['range_khz']))
 
 
 def _bandwidth_verdict(windows, metadata, broadcast):
@@ -1403,6 +1423,10 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'codec_bitrate_kbps':bitrate,'fm_edge_khz':fm_edge,'fm_edge_drop_db':med('fm_edge_drop_db'),
              'am_edge_khz':am_edge,'am_edge_drop_db':med('am_edge_drop_db'),'am_sharp_sections':am_count,
              'broad_high_sections':high_count,'upper_band_db_relative':med('upper_band_db_relative'),
+             'broad_above_12_sections':sum(bool(w.get('broad_above_12')) for w in features),
+             'above_12_db_relative':med('above_12_db_relative'),
+             'gradual_rolloff_sections':sum(bool(w.get('gradual_rolloff')) for w in features),
+             'rolloff_slope_db_per_khz':med('rolloff_slope_db_per_khz'),'rolloff_residual_db':med('rolloff_residual_db'),
              'raw_reach_khz':med('raw_reach_khz'),'excerpt_measurements':features,
              'response_kind':'FM-band steep edge' if sharp else 'AM-band steep edge' if am_sharp else 'Spectral reach only',
              'frequency_scan_ceiling_khz':round(min(20000.,metadata['input_rate']/2)/1000,2),
