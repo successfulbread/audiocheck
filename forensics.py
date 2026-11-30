@@ -373,7 +373,7 @@ def reference_candidates(windows, selected_hum="auto"):
     return out
 
 
-def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, *, selected_hum="auto"):
+def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, *, selected_hum="auto", base_refs=None):
     """Independent speed tests. RPM is conditional on the nominal disc interpretation.
 
     Group compatible offsets and score independent reference families.
@@ -381,7 +381,8 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     """
     if selected_hum == "auto":
         selected_hum=power_assessment(windows)["selected_hum_hz"]
-    base_refs=reference_candidates(windows, selected_hum=selected_hum)
+    if base_refs is None:
+        base_refs=reference_candidates(windows, selected_hum=selected_hum)
     # Never introduce a hum reference from the wider search or a second family.
     added=[r for r in (additional_refs or []) if "hum" not in r["kind"].lower() and not any(v['kind']==r['kind'] for v in base_refs)]
     refs = sorted(base_refs+added,

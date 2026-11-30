@@ -1,4 +1,4 @@
-"""AudioCheQ v2.9.5 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.9.6 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.9.5"
-REQUIRED_ENGINE_VERSION = "2.9.5"
-st.set_page_config(page_title="AudioCheQ v2.9.5 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.9.6"
+REQUIRED_ENGINE_VERSION = "2.9.6"
+st.set_page_config(page_title="AudioCheQ v2.9.6 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.9.5 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.9.5 is missing its audio engine file.")
+    st.error("AudioCheQ v2.9.6 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.9.5 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.9.6 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.9.5 audio engine.")
+    st.error("AudioCheQ could not load its v2.9.6 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.9.5 package if your v2.9.5 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.9.6 package if your v2.9.6 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -241,7 +241,12 @@ header[data-testid="stHeader"] {background:transparent;}
 .ac-card .ac-data-section p{font-size:.86rem;line-height:1.5;}
 .ac-card details .ac-click-list{color:#000!important;background:#fff!important;max-height:115px;overflow:auto;padding:8px 10px;border:1px solid #74829670;border-radius:7px;font-size:.78rem;line-height:1.6;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .ac-click-measurements .ac-data-section{margin:8px 0;}
-.ac-card details .ac-rpm-plot,.ac-card details .ac-rpm-plot *{color:#000!important;}
+.ac-card .ac-rpm-plot,.ac-card .ac-rpm-plot *{color:#000!important;}
+.ac-texture-row{display:grid;grid-template-columns:60px minmax(0,1fr) 84px;gap:8px;align-items:center;font-size:.75rem;}
+.ac-texture-axis>div{display:flex;justify-content:space-between;gap:4px;font-size:.68rem;align-items:end;text-align:center;}
+.ac-texture-row .ac-rpm-track{height:30px;}
+.ac-texture-row .ac-rpm-track:before,.ac-texture-row .ac-rpm-dot{top:15px;}
+.ac-texture-row .ac-rpm-tick{top:1px;height:28px;}
 .ac-rpm-plot{background:#fff!important;border:1px solid #a5b7c8;border-radius:10px;padding:12px;margin:10px 0;font-size:.78rem;line-height:1.45;}
 .ac-rpm-title{font-size:.9rem;font-weight:800;margin-bottom:5px;}
 .ac-rpm-description{font-size:.77rem;margin:7px 0;}
@@ -321,7 +326,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.5</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.6</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -422,8 +427,10 @@ def display_result(key, item):
         return 'Not enough quiet audio to measure hiss'
     if key == 'Possible tape dropouts' and not meaningful(item):
         return 'No likely sound dropouts detected'
-    if key == 'Vinyl rotation' and not meaningful(item):
-        return 'No reliable RPM pattern'
+    if key == 'Vinyl rotation':
+        if not meaningful(item):return 'No reliable RPM pattern'
+        from evidence_ui import rotation_display
+        return rotation_display(item)[0]
     if key == 'FM stereo pilot' and not meaningful(item):
         if (item.get('metrics') or {}).get('pilot_tier')=='unqualified_trace':
             return 'Faint trace — no pilot confirmed'
@@ -713,7 +720,8 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Audio bandwidth':
         choice = 'FM-like cutoff' if 'fm-like' in raw or 'fm-compatible' in raw or 'sharp cutoff' in raw else 'Wide range' if 'wide range' in raw else 'Limited highs' if any(t in raw for t in ('limited highs','narrow range','mp3-like')) else 'Unclear'
     elif key == 'Vinyl rotation':
-        choice = 'Other RPM' if item.get('surface_rotation') and item.get('nominal_rpm') is None else next((v for v,w in [('33⅓ RPM','33⅓'),('45 RPM','45'),('78 RPM','78')] if w in raw), 'No pattern')
+        from evidence_ui import rotation_display
+        choice = rotation_display(item)[1] or next((v for v,w in [('33⅓ RPM','33⅓'),('45 RPM','45'),('78 RPM','78')] if w in raw), 'No pattern')
     elif key == 'Likely power system':
         choice = '50 Hz' if '50 hz' in raw else '60 Hz' if '60 hz' in raw else 'Unclear'
     elif key == 'Radio / TV signals':
@@ -852,6 +860,7 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Likely audio source' and item.get('supported_stages'):
         from evidence_ui import stage_html
         origin_summary += stage_html(item)
+    rpm_graph=''
     detail_html = '' if key=='Vinyl rotation' else '<p>'+html.escape(why(key,item))+'</p>'
     # Expert measurements are shown inside the SAME Why disclosure, below
     # the plain-language explanation. Never turn them into another tab.
@@ -870,14 +879,12 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import analog_html
         detail_html += analog_html(item)
     if key=='Vinyl rotation' and ('click_matches' in item or 'click_candidates_by_excerpt' in item):
-        from evidence_ui import rotation_html
-        detail_html += rotation_html(item)
+        from evidence_ui import rotation_html, rotation_graph_html
+        rpm_graph=rotation_graph_html(item)
+        detail_html += rotation_html(item,show_graph=False)
     if key=='Audio bandwidth':
         from evidence_ui import bandwidth_html
         detail_html += bandwidth_html(item)
-    if key=='Likely audio source':
-        from evidence_ui import origin_details
-        detail_html += origin_details(item)
     if key in ('Spectral fingerprints','Broadcast fingerprints','Likely power system'):
         from evidence_ui import fingerprint_html
         data=item.get('spectral_fingerprints') or item
@@ -897,6 +904,7 @@ def card(label, item, key=None, evidence_plots=None):
                            +'<span>'+value+'</span><small>'+source+'</small></div>')
         detail_html += ('<div class="ac-measure-head">Embedded text fields</div>'
                         '<div class="ac-tag-fields">'+''.join(tagrows)+'</div>')
+    graph_html=''
     if evidence_plots and key!='Vinyl rotation':
         for entry in evidence_plots[:4 if key=='Likely audio source' else 2]:
             img=entry.get('image_base64','')
@@ -908,12 +916,14 @@ def card(label, item, key=None, evidence_plots=None):
             elif key == 'NDR-style 10 kHz dip':
                 measured_caption='Strongest excerpt shown; the centre above summarizes all qualifying excerpts. ' + measured_caption
             caption=html.escape(measured_caption)
-            detail_html += ('<figure class="ac-evidence"><img loading="lazy" '
+            graph_html += ('<figure class="ac-evidence"><img loading="lazy" '
                             'alt="Measured evidence from the uploaded file" '
                             f'src="data:image/png;base64,{img}" /><figcaption>{caption}</figcaption></figure>')
     if key=='Likely audio source':
-        from evidence_ui import origin_totals
-        detail_html += origin_totals(item)
+        from evidence_ui import origin_details, origin_totals
+        detail_html += origin_details(item,frequency_graphs=graph_html)+origin_totals(item)
+    else:
+        detail_html += graph_html
     disclosure='Evidence and measured audio characteristics' if key=='Likely audio source' else 'Why?'
     origin_class=' ac-origin' if key=='Likely audio source' else ''
     return (f'<section class="ac-card {cls}{origin_class}">'
@@ -924,6 +934,7 @@ def card(label, item, key=None, evidence_plots=None):
             f'<div class="ac-result">{html.escape(result)}</div>'
             f'{quick_html}'
             f'{origin_summary}'
+            f'{rpm_graph}'
             f'<details><summary>{disclosure}</summary>{detail_html}</details>'
             '</section>')
 
@@ -1083,7 +1094,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.5 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.6 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
     groups=[('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Record rotation',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]

@@ -75,12 +75,17 @@ def _notches(f,db):
         if i-s<0 or i+s>=len(db):continue
         l=float(np.median(db[i-s:i-d])); r=float(np.median(db[i+d+1:i+s+1])); c=float(np.median(db[i-d:i+d+1])); depth=min(l,r)-c
         if depth>=12 and min(l,r)>-112 and abs(l-r)<15:out.append({'freq':float(f[i]),'snr':depth,'level_dbfs':c,'width_hz':round(2*d*df,1)})
-    for i in ids:
-        if hz[i]<150 or i<span or i+span>=len(b):continue
-        left=b[i-span:i-2];right=b[i+3:i+span+1]; c=float(np.median(b[i-1:i+2]))
-        l=float(np.median(left));r=float(np.median(right)); depth=min(l,r)-c
-        if depth>=14 and min(l,r)>-118 and abs(l-r)<=16:
-            out.append({'freq':float(hz[i]),'snr':depth,'level_dbfs':c,'width_hz':round(3*step_hz,1)})
+    # Same candidate indices, windows, medians and thresholds; batch the
+    # small median calculations to avoid hundreds of Python/NumPy calls.
+    ids=ids[(hz[ids]>=150)&(ids>=span)&(ids+span<len(b))]
+    if len(ids):
+        left=np.median(b[ids[:,None]+np.arange(-span,-2)],axis=1)
+        right=np.median(b[ids[:,None]+np.arange(3,span+1)],axis=1)
+        centre=np.median(b[ids[:,None]+np.arange(-1,2)],axis=1)
+        depth=np.minimum(left,right)-centre
+        qualified=(depth>=14)&(np.minimum(left,right)>-118)&(np.abs(left-right)<=16)
+        for i,d,c in zip(ids[qualified],depth[qualified],centre[qualified]):
+            out.append({'freq':float(hz[i]),'snr':float(d),'level_dbfs':float(c),'width_hz':round(3*step_hz,1)})
     return sorted(out,key=lambda v:-v['snr'])[:55]
 
 def _persistent(records, total, kind):

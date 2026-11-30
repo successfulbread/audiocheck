@@ -29,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "2.9.5"
+ANALYZER_VERSION = "2.9.6"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2000,7 +2000,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         if nom in (15625,15734.26) and abs(hz-nom)<=30 and broadcast.get('certainty') not in ('High','Possible'):
             name='NTSC-type' if nom==15734.26 else 'PAL/SECAM-type'
             broadcast={**verdict('Possible '+name+' TV interference','Possible',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db']}}
-    wide_refs=wide_reference_candidates(fingerprints,reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"]),rotation)
+    base_refs=reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"])
+    wide_refs=wide_reference_candidates(fingerprints,base_refs,rotation)
     if wide_refs:
         for r in wide_refs:
             if r['kind']=='FM stereo pilot' and pilot.get('certainty') not in ('High','Possible'):
@@ -2008,7 +2009,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             if 'TV' in r['kind'] and broadcast.get('certainty') not in ('High','Possible'):
                 name='NTSC-type' if '525' in r['kind'] else 'PAL/SECAM-type'
                 broadcast={**verdict('Possible '+name+' TV interference','Possible',f"A shifted {r['observed']:.2f} Hz line agrees with {r['corroborated_by']} timing."),'metrics':{'measured_hz':r['observed'],'prominence_db':r['prominence_db']}}
-    speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"])
+    speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"],base_refs=base_refs)
     # Adjust cutoff interpretation only for a corroborated non-pitch offset.
     sm=speed.get('metrics') or {}; ratio=sm.get('speed_ratio') or 1.
     technical=[r for r in speed.get('speed_tests',[]) if r.get('used') and r.get('basis')=='technical_reference' and not r.get('conditional')]
@@ -2032,7 +2033,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.
     _finish_rpm_guess(rotation,source)
-    speed = speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"])
+    # With no nominal click RPM, finalization cannot change the speed inputs.
+    # Otherwise refresh the RPM-dependent measurements exactly as before.
+    if rotation.get('nominal_rpm') or (rotation.get('metrics') or {}).get('nominal_rpm'):
+        speed = speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"],base_refs=base_refs)
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.
