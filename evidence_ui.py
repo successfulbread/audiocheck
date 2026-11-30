@@ -69,8 +69,12 @@ def rotation_html(item, compact=False):
     else:output+='<p>No unique click pattern passed the rotational fitting test. Individual impulses and competing speed fits can still occur.</p>'
     if trials:
         output+=heading('Competing RPM fits','Competing nominal speeds and relative fit scores; ambiguous or sparse fits are tentative.' if compact else 'These are the strongest candidates at each tested nominal speed, including tentative sparse fits. Close competing fits prevent a unique conclusion; if vinyl is otherwise supported, a tentative best guess may still be displayed. Weighted timing scores are relative ranking values, not probabilities. When two periods explain the same clicks, extra redundant phase groups or alternate-turn gaps can reduce the rank of a harmonic alias.',table(('Excerpt','Nominal RPM','Fitted RPM','Speed deviation (%)','Channel','Groups','Matched clicks','Rank score','Fit type','Possible alias of RPM','Ambiguous excerpt'),[(timestamp(v.get('start_seconds')),f(v.get('rpm'),3),f(v.get('measured_rpm'),3),f(v.get('speed_error_percent'),2),v.get('channel'),len(v.get('phase_groups') or []),len(v.get('click_times_s') or []),f(v.get('rank_score',v.get('score')),2),'Tentative only' if v.get('tentative_fit') else 'Wide' if v.get('wide_search') else 'Strict' if v.get('strict') else 'Relaxed',f(v.get('alias_of_nominal_rpm'),3),'Yes' if v.get('ambiguous') else 'No') for v in trials]))
+    if matches:
+        output+=table(('Excerpt','Short impulse energy fraction','Quiet-click fraction','Repeated shape similarity','Rhythmic warning'),[(timestamp(v.get('start_seconds')),f(v.get('impulse_energy_fraction'),3),f(v.get('quiet_click_fraction'),3),f(v.get('waveform_similarity'),3),'Yes' if v.get('rhythm_like') else 'No') for v in matches])
     if raw:
         output+=heading('Individual click candidates (not necessarily periodic)','All candidates, including unmatched impulses; coincident L/R clicks within 8 ms are merged.' if compact else 'These are the actual inputs to the rotation search, including unmatched clicks. L/R combined merges coincident impulses within 8 ms so the same event is not counted twice. Percussion and other transients can be included. Extremely dense streams above 600 candidates per excerpt/channel are excluded from periodic fitting to bound runtime.',table(('Excerpt start','Channel','Count','Candidate locations'),[(timestamp(v.get('start_seconds')),v.get('channel') or 'Unknown',len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[])) or 'None') for v in raw]))
+    if not compact and item.get('full_file_screen'):
+        output+=heading('Additional full-recording click screening','Absolute times from bounded continuous blocks; additional timing fits are tentative unless the original disc analysis independently qualifies.',table(('Block start','Duration (s)','Click count','Candidate times'),[(timestamp(v.get('start_seconds')),f(v.get('duration_seconds'),1),len(v.get('click_times_s',[])),', '.join(timestamp(t) for t in v.get('click_times_s',[]))) for v in item['full_file_screen']]))
     return output
 
 
@@ -150,9 +154,11 @@ def frequency_conclusion(m,gates,result=None):
     elif n and broad is not None and broad>=math.ceil(n*.5) and not gates.get('rds_validated'): parts.append(f'Broad energy above 18 kHz in {int(broad)}/{int(n)} excerpts weighs against ordinary FM')
     else: parts.append('No qualifying FM bandwidth pattern')
     if n and broad==0 and gates.get('fm_cutoff_qualifies'): parts.append('No conflicting broad energy above 18 kHz')
-    if gates.get('am_cutoff_qualifies'): parts.append('Narrow mono bandwidth supports AM')
+    if gates.get('am_cutoff_qualifies'): parts.append('Narrow bandwidth and compatible channel characteristics support AM')
     elif gates.get('am_broadband_exclusion') or ('am_broadband_exclusion' not in gates and n and above12 is not None and above12>=math.ceil(n*.5)): parts.append(f'Broad energy above 12 kHz in {int(above12)}/{int(n)} excerpts weighs against AM' if above12 is not None and n else 'Broad upper-band energy weighs against AM')
     else: parts.append('No qualifying AM bandwidth pattern')
+    if m.get('upper_noise_like_sections'): parts.append(f"{m['upper_noise_like_sections']}/{n} excerpts contain a stable noise-like upper band rather than clear programme energy")
+    if m.get('speed_adjusted_fm_edge_khz') is not None:parts.append(f"Corroborated timing gives a speed-adjusted edge of {m['speed_adjusted_fm_edge_khz']:.2f} kHz")
     if n and smooth>=math.ceil(n*.5): parts.append('A gradual treble decline was measured')
     elif n and smooth==0: parts.append('No smooth treble rolloff was found')
     return '. '.join(parts)
@@ -168,11 +174,19 @@ def bandwidth_html(item,source=None,compact=False):
     summary.extend([('Declared encoder low-pass (kHz)',f(m.get('encoder_lowpass_khz'))),('Encoder filter source',m.get('encoder_filter_source') or 'No readable declared filter'),('FM edge versus encoder low-pass',gates.get('fm_codec_status') or 'Unavailable')])
     if 'fm_cutoff_qualifies' in gates:summary.append(('FM origin bandwidth test',gates.get('fm_codec_status') or ('FM-compatible' if gates['fm_cutoff_qualifies'] else 'Not established')))
     if 'am_cutoff_qualifies' in gates:summary.append(('AM origin bandwidth and mono test','Passed' if gates['am_cutoff_qualifies'] else 'Not established'))
-    text=(str(item.get('detail') or '')+' The edge is the first persistent steep decline in spectral energy, not the last detectable frequency or a calibrated −3 dB filter specification. Raw reach includes residual hiss and noise. An isolated pilot or TV line is not broad high-frequency content. FM programme audio is nominally limited around 15 kHz; a steep 13–17.5 kHz edge is compatible, but also possible from codec filtering. Significant broad high-band energy weighs against conventional FM, not necessarily every earlier radio stage. Narrow mono audio can support AM; a sharp edge alone cannot distinguish AM from a later filter. Gradual treble loss is weak evidence of tape wear or copying, not proof. Vinyl and digital audio can also have narrow or wide responses. A sample-rate ceiling is a digital storage limit, not evidence of the original medium.').strip()
+    text=(str(item.get('detail') or '')+' The edge is the strongest persistent steep decline in spectral energy, not the last detectable frequency or a calibrated −3 dB filter specification. Raw reach includes residual hiss and noise. An isolated pilot or TV line is not broad high-frequency content. FM programme audio is nominally limited around 15 kHz; a steep 13–17.5 kHz edge is compatible, but also possible from codec filtering. Significant broad high-band energy weighs against conventional FM, not necessarily every earlier radio stage. Narrow mono audio can support AM; a sharp edge alone cannot distinguish AM from a later filter. Gradual treble loss is weak evidence of tape wear or copying, not proof. Vinyl and digital audio can also have narrow or wide responses. A sample-rate ceiling is a digital storage limit, not evidence of the original medium.').strip()
     data=table(('Measurement','Result'),summary)+table(('Excerpt','Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band'),rows)
     temporal=[v for v in m.get('excerpt_measurements',[]) if 'short_frames_tested' in v]
     if temporal:
         data+=table(('Excerpt','Short frames tested','Usable frames','Frames with edge','Median edge (kHz)','Edge span (kHz)','Local spectral holes'),[(i+1,v['short_frames_tested'],v['short_frames_usable'],v['short_frames_with_edge'],f(v.get('short_edge_median_khz')),f(v.get('short_edge_span_khz')),v['local_spectral_holes']) for i,v in enumerate(temporal)])+'<p>Edge variation and spectral gaps describe the filter/encoding behaviour; no separate points.</p>'
+    extras=[]
+    for i,v in enumerate(m.get('excerpt_measurements',[]),1):
+        for step in v.get('filter_steps',[]):extras.append((i,f(step.get('edge_khz')),f(step.get('drop_db'),1)))
+    data+=table(('Excerpt','Candidate filter step (kHz)','Local drop (dB)'),extras)
+    if extras:data+='<p>Several steps can reflect separate filter stages, but are not proof of separate copies.</p>'
+    data+=table(('Upper-band measurement','Result'),[('Noise-like upper-band excerpts',f"{m.get('upper_noise_like_sections',0)}/{n}"),('Upper-band flatness',f(m.get('upper_flatness'),3)),('Upper-band level variation (dB)',f(m.get('upper_variation_db'))),('Upper/midband energy correlation',f(m.get('upper_mid_correlation'),3))])
+    if m.get('speed_reference_ratio'):
+        data+=table(('Speed-adjusted interpretation','Value'),[('Corroborated speed ratio',f(m.get('speed_reference_ratio'),5)),('FM edge corrected (kHz)',f(m.get('speed_adjusted_fm_edge_khz'),3)),('AM edge corrected (kHz)',f(m.get('speed_adjusted_am_edge_khz'),3))])
     if compact:
         guide=table(('Effective upper range','Typical interpretation'),[
             ('Below 3 kHz','Very narrow AM, telephone or poor recording; weakly diagnostic'),
@@ -195,21 +209,25 @@ def bandwidth_html(item,source=None,compact=False):
 TESTS={
  'bandwidth':('Frequency response / channel bandwidth','Sharp bandwidth limits can support radio reception; a gradual treble decline can weakly favour tape. The guide below explains the measured ranges.'),
  'fm_reception':('FM stereo reception noise','Diffuse L−R noise in quiet, correlated passages can weakly support FM with a compatible cutoff (1 point for one excerpt, 2 for repeated excerpts). Music mixing, tape and codec effects can mimic this; variation is descriptive, not a separate score.'),
- 'pilot':('FM stereo pilot','A persistent 19 kHz pilot with compatible programme bandwidth strongly supports FM (2.3, 9 or 18 points by certainty). No separate pilot points are added when RDS is validated.'),
- 'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone supports TV-related equipment (2.4, 7.5 or 16 points). Nearby-screen interference is also possible.'),
+ 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Weak residuals require corroborating bandwidth. Validated RDS supersedes pilot points.'),
+ 'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone supports TV-related equipment (1.5, 5.5 or 12 points). Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch weakly supports a filtered broadcast path (up to 2 FM points with compatible bandwidth), not a particular station.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
  'rotation':('Record rotation','Recurring clicks support vinyl (1.2, 4.5 or 8.5 points by certainty); missing turns and off-speed patterns are allowed. Unscored tentative fits and musical rhythm are not proof.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
- 'dropouts':('Whole-sound interruptions','Repeated brief losses favour tape weakly to moderately (up to 3.6 points); edits and digital interruptions can mimic them.'),
- 'treble':('Treble dropouts','Repeated short high-band loss while mid-band sound remains steady favours tape contact problems (up to 4.8 points); changes in music can imitate it.'),
- 'alignment':('Tape-head alignment','Coherent two-band L/R delay supports tape: 8.5 points for varying delay, only 2–3 for fixed delay. Mixing and stereo processing can imitate fixed offsets.'),
+ 'dropouts':('Whole-sound interruptions','Repeated brief losses favour tape weakly to moderately (up to 2 points); edits and digital interruptions can mimic them.'),
+ 'treble':('Treble dropouts','Repeated short high-band loss while mid-band sound remains steady favours tape contact problems (up to 3.5 points); changes in music can imitate it.'),
+ 'alignment':('Tape-head alignment','Coherent two-band L/R delay supports tape: 5.5–6 points for varying delay, 1.5–2.5 for fixed delay. Mixing and stereo processing can imitate fixed offsets.'),
  'rumble':('Rumble','Persistent 10–35 Hz energy relative to bass gives weak vinyl support (up to 0.8 points); machinery and handling may cause it.'),
  'phase':('AM channel format','Mono or near-mono audio supports conventional AM only in combination with a narrow filter edge. Its points are already included under frequency response; ordinary stereo delay and polarity are not scored.'),
- 'conflict':('Head alignment conflict adjustment','Credible variable head alignment outweighs uncorroborated disc-like noise; strong disc evidence can preserve both origins.'),
- 'fallback':('Digital fallback','Digital is a weak fallback (0.7–1.5 points) only when distinctive analog/broadcast evidence is absent, not proof of a digital master.'),
+ 'conflict':('Head alignment conflict adjustment','Corroborated tape defects can resolve a close tie; strong disc evidence can preserve both origins.'),
+ 'tape_corroboration':('Corroborating tape defects','Two or three distinct mechanical evidence families add 1.5 or 3 points; similar dropout measurements are grouped.'),
+ 'am_stereo':('AM stereo identification candidates','Persistent low-frequency stereo-difference tones at historical AM ID frequencies support AM only alongside a compatible narrow filter.'),
+ 'am_whistle':('AM whistle / suppression notch','Persistent 9 or 10 kHz tones or two-sided notches weakly corroborate an AM-compatible path.'),
+ 'pilot_notch':('FM pilot suppression notch','A two-sided dip near 19 kHz can support an FM receiver filter when bandwidth is independently compatible.'),
+ 'fallback':('Digital fallback','No distinctive evidence means origin undetermined, not a digital master.'),
 }
 SOURCES=('Vinyl / Record','Cassette / Tape','FM radio','AM radio','TV / Video signal','Digital source')
 SHORT=('Vinyl','Tape','FM','AM','TV','Digital')
@@ -225,8 +243,8 @@ def origin_section(item,test,title,data,conclusion):
         conclusion=str(conclusion or 'Measured candidate')
         if supported: conclusion+='. Supports '+', '.join(supported)
         if opposed: conclusion+='. Weighs against '+', '.join(opposed)
-    elif test in ('pilot','notch') and not (item.get('metrics') or {}).get('fm_cutoff_qualifies') and not (item.get('metrics') or {}).get('rds_validated'):
-        conclusion=str(conclusion or 'Not established')+'. No FM points because the bandwidth requirement was not met'
+    elif test in ('pilot','notch','pilot_notch') and not (item.get('metrics') or {}).get('fm_cutoff_qualifies') and not (item.get('metrics') or {}).get('rds_validated'):
+        conclusion=str(conclusion or 'Not established')+'. No qualifying independent or corroborated FM evidence from this test'
     elif test=='pilot' and (item.get('metrics') or {}).get('rds_validated'):
         conclusion=str(conclusion or 'Not measurable')+'. No additional pilot points; validated RDS already supports FM'
     elif test=='phase':
@@ -263,7 +281,11 @@ def origin_details(item):
     reception_data=finding_data(reception)+table(('Excerpt','Frames tested','Quiet correlated frames','Noise candidates','High-band L−R / L+R (dB)','Mid-band L−R / L+R (dB)','Side flatness','Side ratio variation (dB)'),[(i+1,v.get('tested_frames'),v.get('eligible_frames'),v.get('candidate_frames'),f(v.get('median_side_mid_high_db')),f(v.get('median_side_mid_low_db')),f(v.get('median_side_flatness'),3),f(v.get('side_ratio_spread_db'))) for i,v in enumerate(reception.get('excerpt_measurements') or [])])
     out+=origin_group('Tests supporting FM radio',''.join(measured_section(t,k) for t,k in [('pilot','FM stereo pilot'),('notch','NDR-style 10 kHz dip'),('rds','RDS / RadioText')])+origin_section(item,'fm_reception',TESTS['fm_reception'][0],reception_data,reception.get('result') or 'Not measurable'))
     stereo=findings.get('Stereo format') or item.get('channel_format') or {}
-    out+=origin_group('Tests supporting AM radio',origin_section(item,'phase',TESTS['phase'][0],finding_data(stereo),str(stereo.get('result') or 'Unavailable')))
+    features=(item.get('spectral_fingerprints') or {}).get('known',[])
+    def related(test,values):
+        return origin_section(item,test,TESTS[test][0],fingerprint_table(values),f'{len(values)} persistent candidate(s)' if values else 'No qualifying candidate')
+    out+=origin_group('FM receiver-filter evidence',related('pilot_notch',[v for v in features if v.get('type')=='notch' and v.get('nominal_hz')==19000]))
+    out+=origin_group('Tests supporting AM radio',origin_section(item,'phase',TESTS['phase'][0],finding_data(stereo),str(stereo.get('result') or 'Unavailable'))+related('am_stereo',[v for v in features if v.get('nominal_hz') in (5,10,15,25) and v.get('channel')=='L-R'])+related('am_whistle',[v for v in features if v.get('nominal_hz') in (9000,10000)]))
     out+=origin_group('Tests supporting TV / video',measured_section('tv','Radio / TV signals'))
     wear=item.get('analog_wear') or {}
     vinyl=analog_html(wear,include_scores=False,origin=item,tests={'crackle','rumble'})
@@ -271,6 +293,8 @@ def origin_details(item):
     if rot:vinyl=origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rot.get('result') or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else ''))+vinyl
     out+=origin_group('Tests supporting vinyl / record',vinyl)
     out+=origin_group('Tests supporting cassette / tape',analog_html(wear,include_scores=False,origin=item,tests={'hiss','alignment','dropouts','treble'}))
+    if any(test_points(item,'tape_corroboration').values()):
+        out+=origin_group('Corroborating tape characteristics',origin_section(item,'tape_corroboration',TESTS['tape_corroboration'][0],table(('Evidence',),[(v['reason'],) for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='tape_corroboration']),'Independent mechanical effects agree'))
     out+=origin_group('Tests distinguishing vinyl and tape',analog_html(wear,include_scores=False,origin=item,tests={'wow'}))
     return out
 
@@ -283,16 +307,16 @@ def origin_totals(item):
         if test in ('conflict','fallback','phase') and not any(pts.values()):continue
         rows.append((label,*[f'{pts.get(name,0):+.2f}' if pts.get(name,0) else '0' for name in SOURCES]))
     rows.append(('TOTAL',*[f'{totals.get(name,0):.2f}' for name in SOURCES]))
-    rank=sorted(totals,key=lambda name:-totals[name]); winning=rank[0] if rank else 'Unresolved'
+    rank=sorted(totals,key=lambda name:-totals[name]); winning=(item.get('metrics') or {}).get('source_rank') or (rank[0] if rank else 'Unresolved')
     stages=item.get('supported_stages') or []
-    result='; '.join(f"{v['source']} {v['confidence']}% ({v['score']:.2f} points; {v.get('certainty','estimate').lower()})" for v in stages) or winning
+    result='; '.join(f"{v['source']} {v['confidence']}% ({v['score']:.2f} points; {v.get('certainty','estimate').lower()})" for v in stages) or ('Origin undetermined' if winning=='Unknown' else winning)
     # Explicitly surface score adjustments and fallback when active.
     adjustments=[]
     for name,entries in contrib.items():
         for e in entries:
             if e.get('test') in ('conflict','fallback'):
                 adjustments.append((name,e.get('test'),f"{e['points']:+.2f}",e.get('reason','')))
-    return heading('Final weightings and conclusion','Independent clues means different evidence types. Heuristic weights: positive supports, negative opposes, zero is neutral.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'Highest weighted interpretation: '+winning+'.')+'</p>')
+    return heading('Final weightings and conclusion','Independent clues means different evidence types. Heuristic weights: positive supports, negative opposes, zero is neutral.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []
@@ -305,3 +329,20 @@ def speed_html(item):
     m=item.get('metrics') or {}
     totals=table(('Winning evidence points','Best separate alternative'),[(f(m.get('support_weight'),2),f(m.get('alternative_weight'),2))]) if tests else ''
     return heading('Weighted playback-speed tests','Matching offsets reinforce each other; conflicting offsets are kept separate. Applied points select the best group; more precise frequency references have greater influence on the resulting correction. Broadcast frequencies carry the most weight, followed by reliable click timing, electrical hum and musical pitch. Wow/flutter describes speed variation, not the average offset.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
+
+
+def fingerprint_table(values):
+    return table(('Feature','Frequency (Hz)','Channel','Frames','Prominence/depth (dB)','Level (dBFS)','Span (Hz)','Possible significance'),[(v.get('type'),f(v.get('frequency_hz'),3),v.get('channel'),f"{v.get('frames')}/{v.get('tested_frames')}",f(v.get('prominence_db'),1),f(v.get('level_dbfs'),1),f(v.get('frequency_span_hz'),3),v.get('interpretation')) for v in values])
+
+def fingerprint_html(item,category='other'):
+    known=item.get('known') or []; unknown=item.get('unidentified') or []
+    if category=='electrical':
+        values=[v for v in known if v.get('nominal_hz') in (50,60,100,120)]
+        title='Hum harmonics and suppression notches'
+    elif category=='broadcast':
+        values=[v for v in known if v.get('nominal_hz') not in (50,60,100,120)]
+        title='Known broadcast-frequency candidates'
+    else:
+        values=unknown;title='Unidentified recurring tones and dips'
+    m=item.get('metrics') or {}
+    return heading(title,f"Scanned {m.get('scanned_seconds',0):.1f} seconds at {m.get('scan_rate_hz',0):,} Hz; {m.get('tested_frames',0)} usable spectral frames. Narrow features must recur across frames. Frequency matches are not verified station or device identities.",fingerprint_table(values) or '<p>No persistent features met the screening threshold.</p>')

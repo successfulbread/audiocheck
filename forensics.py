@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import numpy as np
 from scipy import signal
+from spectral_fingerprints import matching_cluster
 
 FS = 44100
 
@@ -295,6 +296,9 @@ def reference_candidates(windows):
         good=[w['broadcast'][name] for w in windows if w.get('broadcast',{}).get(name) and
               w['broadcast'][name].get('pass')]
         if good:
+            original_count=len(good)
+            good=matching_cluster(good,3.)
+            if original_count>1 and len(good)<2:continue
             # TV candidates close to both 525/625 are not distinct standards;
             # only choose the confirmed signal family from the detector.
             freqs=[float(r['freq']) for r in good]
@@ -317,13 +321,15 @@ def reference_candidates(windows):
     return out
 
 
-def speed_assessment(windows, tuning=None, rotation=None):
+def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None):
     """Independent speed tests. RPM is conditional on the nominal disc interpretation.
 
     Group compatible offsets and score independent reference families.
     Never feed the speed estimate back into RPM detection or origin scoring.
     """
-    refs = sorted(reference_candidates(windows),
+    base_refs=reference_candidates(windows)
+    added=[r for r in (additional_refs or []) if not any(v['kind']==r['kind'] for v in base_refs)]
+    refs = sorted(base_refs+added,
                   key=lambda r:(r['reference_grade'],r['sections'],r['prominence_db']),reverse=True)
     candidates=[]
     def candidate(kind, basis, ratio, evidence, certainty, **extra):
@@ -343,12 +349,13 @@ def speed_assessment(windows, tuning=None, rotation=None):
         # Late electrical interference often sits exactly at nominal speed.
         if family == 'hum' and abs(r['observed']/r['nominal']-1) <= .002:
             weight *= .75
+        if r.get('conditional'):weight=0.75
         if r.get('spread_percent', 0) > .2:
             weight *= .5
         candidate(r['kind'],'technical_reference',r['observed']/r['nominal'],
                   f"{r['observed']:.3f} / {r['nominal']:.3f} Hz; {r['sections']} excerpt(s), {r['prominence_db']:.1f} dB prominence; {r.get('spread_percent',0):.2f} percentage-point spread",
                   'Possible' if r['sections']>=2 else 'Tentative',observed_hz=round(r['observed'],3),nominal_hz=r['nominal'],sections=r['sections'],
-                  family=family,weight=weight,tolerance=.2,precision=1.0 if family!='hum' else .5)
+                  family=family,weight=weight,tolerance=.2,precision=1.0 if family!='hum' else .5,conditional=bool(r.get('conditional')),corroborated_by=r.get('corroborated_by'))
     rot=rotation or {}; rm=rot.get('metrics') or {}; nominal=rot.get('nominal_rpm') or rm.get('nominal_rpm')
     measured=rm.get('measured_rpm'); rpm_test=None
     if isinstance(nominal,(int,float)) and nominal>0 and isinstance(measured,(int,float)) and measured>0 and .879<=measured/nominal<=1.121:
@@ -393,13 +400,17 @@ def speed_assessment(windows, tuning=None, rotation=None):
     def compatible(a,b):
         return (a['family']!=b['family'] and
                 abs(a['speed_error_percent']-b['speed_error_percent'])<=max(a['tolerance'],b['tolerance']))
+    def corroborated(group):
+        return all(not t.get('conditional') or any(not v.get('conditional') and (v['kind']==t.get('corroborated_by') or (t.get('corroborated_by')=='RPM' and v['family']=='rpm' and not v.get('weak'))) for v in group) for t in group)
     groups=[]
     for n in range(1,len(candidates)+1):
         for group in combinations(candidates,n):
-            if all(compatible(a,b) for a,b in combinations(group,2)):
+            if corroborated(group) and all(compatible(a,b) for a,b in combinations(group,2)):
                 groups.append(group)
     def group_weight(g):return sum(t['weight'] for t in g)
     def rank(g):return (group_weight(g),max(t['weight'] for t in g),len(g))
+    if not groups:
+        return {'result':'No reliable speed reference','certainty':'Not measurable','speed_tests':[], 'detail':'Shifted spectral lines require an independently supported speed reference.'}
     winning=max(groups,key=rank)
     # Exact frequency standards carry greater numeric precision than guessed
     # disc speeds or musical tuning. The voting weight still determines the
@@ -413,7 +424,7 @@ def speed_assessment(windows, tuning=None, rotation=None):
     alternatives=[g for g in groups if all(t not in winning for t in g)]
     rival=max(alternatives,key=rank,default=())
     rival_score=group_weight(rival)
-    technical=[t for t in winning if t['basis']=='technical_reference']
+    technical=[t for t in winning if t['basis']=='technical_reference' and not t.get('conditional')]
     conflicts=any(t['basis']=='technical_reference' for t in comparisons)
     # One later-added hum line does not establish the original speed. A close
     # competing group, inconsistent excerpts, or no strong broadcast reference
@@ -440,6 +451,8 @@ def speed_assessment(windows, tuning=None, rotation=None):
         else:detail+=' Its measured frequency is compared with the broadcast standard.'
     if len(winning)>1 and math.isclose(total,rival_score):
         detail+=' The alternative group has equal weight.'
+    if any(t.get('conditional') for t in winning):
+        detail+=' Wider frequency matches receive only limited corroborating weight.'
     if comparisons:
         detail+=' Conflicting estimates: '+', '.join(describe(t) for t in comparisons)+'. They are not averaged into this result.'
     detail+=f' Estimated offset {error:+.2f}%; suggested rate correction {corr:+.2f}%.'
@@ -456,3 +469,44 @@ def speed_assessment(windows, tuning=None, rotation=None):
             'speed_tests':candidates,'selected_speed_test':selected['kind'],
             'selected_speed_tests':[t['kind'] for t in winning],
             'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons)}
+
+
+def track_musical_wow(audio):
+    """Experimental shared pitch modulation of sustained musical partials.
+    Multiple partials reduce false locks, but a single instrument's vibrato
+    can affect all of its harmonics. Never use as absolute speed evidence.
+    """
+    if len(audio)<FS*6:return None
+    x=np.asarray(audio[:FS*8],dtype=np.float64)
+    # Choose a channel without cancelling out-of-phase partials.
+    x=x[:,int(np.argmax(np.mean(x*x,axis=0)))]
+    f,p=signal.welch(x,fs=FS,nperseg=min(len(x),FS*2),noverlap=FS,scaling='spectrum')
+    peaks=signal.find_peaks(p,distance=20)[0]
+    peaks=peaks[(f[peaks]>=400)&(f[peaks]<=8000)]
+    peaks=peaks[np.argsort(p[peaks])[-14:]][::-1]
+    tracks=[]
+    for i in peaks:
+        hz=float(f[i]); side=(abs(f-hz)>6)&(abs(f-hz)<35)
+        snr=float(10*np.log10((p[i]+1e-24)/(np.median(p[side])+1e-24)))
+        if snr<20 or p[i]<1e-9:continue
+        # Avoid nearby partials that may be unresolved in a phase tracker.
+        if any(abs(hz-v['tone_hz'])<70 for v in tracks):continue
+        r=track_reference_tone(np.column_stack([x,x]),hz,hz,snr)
+        if not r or not .4<=r['rms_cents']<=15 or r.get('prominence_db',0)<10:continue
+        tracks.append(r)
+        if len(tracks)>=6:break
+    best=[]
+    for a in tracks:
+        group=[a]
+        for b in tracks:
+            if a is b or abs(a['rate_hz']-b['rate_hz'])>.25:continue
+            c=_safe_corr(a['curve_cents'],b['curve_cents'])
+            if c is not None and c>=.75 and all((_safe_corr(v['curve_cents'],b['curve_cents']) or 0)>=.65 for v in group):group.append(b)
+        if len(group)>len(best):best=group
+    if len(best)<3:return None
+    anchor=max(best,key=lambda r:r['prominence_db']); out=dict(anchor)
+    for k in ('rms_cents','rate_hz','modulation_amplitude_cents','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','prominence_db'):
+        vals=[r[k] for r in best if r.get(k) is not None]
+        if vals:out[k]=round(float(np.median(vals)),3)
+    out.update(result='Tentative musical pitch wobble',certainty='Tentative',reference_type='musical_harmonics',musical_partials_hz=[round(r['tone_hz'],2) for r in best],musical_partial_count=len(best),detail=f"{len(best)} sustained musical partials share pitch variation near {out['rate_hz']:.2f} Hz, {out['rms_cents']:.2f} cents RMS. This may be transport wobble or musical vibrato; no absolute speed estimate is inferred.")
+    return out

@@ -2,8 +2,7 @@
 
 These scores are explanatory heuristics, not calibrated probabilities of the
 original master. A cassette recording of FM can contain *both* signatures.
-An FM verdict requires a measured, plausible FM-bandwidth filter, not just a
-pilot-like electronic tone or a historic 10 kHz notch.
+A consistent direct pilot can support FM without a detected edge. Weak spectral features require corroboration.
 """
 from __future__ import annotations
 import math
@@ -27,7 +26,7 @@ def _number(value, default=None):
 def _fm_cutoff(bandwidth, metadata):
     """Adaptive FM-compatible edge, excluding broad surviving high-band audio."""
     m=bandwidth.get('metrics') or {}
-    cutoff=_number(m.get('fm_edge_khz'),_number(m.get('estimated_cutoff_khz')))
+    cutoff=_number(m.get('speed_adjusted_fm_edge_khz'),_number(m.get('fm_edge_khz'),_number(m.get('estimated_cutoff_khz'))))
     drop=_number(m.get('fm_edge_drop_db'),_number(m.get('median_15khz_drop_db')))
     sharp=_number(m.get('sharp_sections'),0); count=_number(m.get('tested_sections'),0)
     nyquist=_number(m.get('nyquist_khz'),_number(metadata.get('input_rate'),0)/2000)
@@ -43,16 +42,17 @@ def _fm_codec_weight(cutoff, response, metadata):
     if codec not in ('mp3','aac','opus','vorbis','wmav1','wmav2'):
         return base,'FM-compatible edge; no identified lossy-encoder cutoff','not_applicable'
     declared=_number(response.get('encoder_lowpass_khz'),_number((metadata.get('encoder_filter') or {}).get('encoder_lowpass_khz')))
-    if declared is not None and declared>=cutoff+1.75:
-        return base,f'FM-compatible edge lies {declared-cutoff:.2f} kHz below the declared encoder low-pass ({declared:.2f} kHz); an earlier filter is plausible, not necessarily FM','earlier_filter'
-    if declared is not None and abs(declared-cutoff)<=1.25:
+    observed=_number(response.get('fm_edge_khz'),cutoff)
+    if declared is not None and declared>=observed+1.75:
+        return base,f'FM-compatible edge lies {declared-observed:.2f} kHz below the declared encoder low-pass ({declared:.2f} kHz); an earlier filter is plausible, not necessarily FM','earlier_filter'
+    if declared is not None and abs(declared-observed)<=1.25:
         return min(base,1.0),f'FM-compatible bandwidth, but the measured edge is close to the declared {declared:.2f} kHz encoder low-pass','encoder_match'
     return min(base,2.0),'FM-compatible bandwidth, but potentially attributable to lossy encoding; no decisive encoder-filter distinction','ambiguous'
 
 
 def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                  bandwidth, metadata, stereo, phase, wow, power, speed,
-                 rds=None, hiss=None, analog=None):
+                 rds=None, hiss=None, analog=None, fingerprints=None):
     """Give a ranked best guess with measured supporting evidence and caveats."""
     scores = {name: 0.0 for name in LABELS}
     evidence = {name: [] for name in LABELS}
@@ -150,7 +150,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     drops_match = re.search(r'(\d+)', str(dropout.get('result','')))
     drops = int(drops_match.group(1)) if drops_match and dropout.get('certainty') in USABLE else 0
     if drops >= 2:
-        add('Cassette / Tape', min(3.6, 1.5 + .30*drops),
+        add('Cassette / Tape', min(2.0, .7 + .22*drops),
             f'{drops} brief sound dropouts can be caused by damaged or poorly contacting tape.',
             'support', test='dropouts')
 
@@ -158,7 +158,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     wobble_cents = _number(wm.get('rms_cents'))
     wobble_rate = _number(wm.get('rate_hz'))
     wobble_pm = _number(wm.get('prominence_db'), 12)
-    wobble_good = (wow.get('certainty') in USABLE and wobble_cents is not None
+    musical_wow=wm.get('reference_type')=='musical_harmonics' or wow.get('reference_type')=='musical_harmonics'
+    wobble_good = (not musical_wow and wow.get('certainty') in USABLE and wobble_cents is not None
                    and wobble_rate is not None and 0.10 <= wobble_cents <= 12.0
                    and 0.30 <= wobble_rate <= 25.0 and wobble_pm >= 6
                    and ('wow' in str(wow.get('result','')).lower() or
@@ -192,21 +193,30 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         spans=[a.get('span_ms') for a in al.get('sections',[]) if a.get('span_ms') is not None and (a.get('variable') or a.get('fixed'))]
         span=max(spans,default=0)
         n=len(al.get('frames',[]))
-        add('Cassette / Tape', 8.5 if variable else 3.0 if fixed>=2 else 2.0,
+        add('Cassette / Tape', (6.0 if variable>=2 else 5.5) if variable else 2.5 if fixed>=2 else 1.5,
             f'Coherent interchannel timing differences in two frequency bands: {n} accepted half-second frames; {variable} varying and {fixed} fixed-delay excerpt(s), largest measured delay span {span:.3f} ms. Compatible with tape-head alignment; stereo processing remains an alternative.',
             'specific' if variable else 'support', test='alignment')
     treble_events=tr.get('events') or []
     if treble_events:
         depth=max(float(v.get('loss_db',0)) for v in treble_events)
         repeat=len(treble_events)>=2
-        add('Cassette / Tape', min(4.8,1.6+1.0*len(treble_events)) if repeat else .8,
+        add('Cassette / Tape', min(3.5,1.0+.8*len(treble_events)) if repeat else .8,
             f'{len(treble_events)} short treble-only loss candidate(s), up to {depth:.1f} dB relative to lower frequencies. Lower-band sound remained present; tape contact loss is plausible, although changes in the music or editing can mimic this.',
             'support', test='treble')
     # Separately measured high-rate flutter only earns additional weight when
     # the slow peak was scored instead, to avoid double-counting the same track.
     fast=_number(wm.get('fast_rms_cents')); fast_prom=_number(wm.get('fast_prominence_db'),0); fast_peak=_number(wm.get('fast_peak_hz'))
-    if wow.get('certainty') in USABLE and fast is not None and .35<=fast<=12 and fast_peak is not None and fast_prom>=12 and (not wobble_good or wobble_rate<6):
+    if not musical_wow and wow.get('certainty') in USABLE and fast is not None and .35<=fast<=12 and fast_peak is not None and fast_prom>=12 and (not wobble_good or wobble_rate<6):
         add('Cassette / Tape',1.1,f'Separate faster 6–25 Hz variation: {fast:.2f} cents RMS, peak {fast_peak:.2f} Hz. This can be compatible with tape transport but shares the same reference-tone measurement.','support', test='wow')
+    # Variable alignment, treble-only losses, and technical flutter are
+    # different mechanical measurements. Whole-sound and treble losses
+    # are grouped so the same defect cannot count twice toward the bonus.
+    tape_families=[]
+    if variable:tape_families.append('varying channel alignment')
+    if len(treble_events)>=2 or drops>=3:tape_families.append('repeated signal loss')
+    if wobble_good and not corroborated_wow and wobble_rate>=6:tape_families.append('tracked flutter')
+    if len(tape_families)>=2:
+        add('Cassette / Tape',1.5 if len(tape_families)==2 else 3.,'Distinct mechanical tape-compatible effects corroborate one another: '+', '.join(tape_families)+'.',test='tape_corroboration')
     rsecs=[r for r in ru.get('sections',[]) if r.get('candidate')]
     if rsecs:
         add('Vinyl / Record',.8 if len(rsecs)>=2 else .4,
@@ -259,6 +269,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     pr = str(pilot.get('result','')).lower()
     pilot_found = (pilot.get('certainty') in USABLE and 'pilot' in pr
                    and not pr.startswith('no ') and 'unavailable' not in pr and 'not detected' not in pr)
+    residual_pilot=pilot_found and (pilot.get('metrics') or {}).get('pilot_tier')=='residual'
+    direct_pilot=pilot_found and not residual_pilot
+    pilot_tier=(pilot.get('metrics') or {}).get('pilot_tier')
     ndr_result=str(ndr.get('result','')).lower()
     ndr_found = (ndr.get('certainty') in USABLE and 'detected' in ndr_result and 'not detected' not in ndr_result and not ndr_result.startswith('no '))
     decoded = rds.get('decoded') if isinstance(rds.get('decoded'),dict) else {}
@@ -268,21 +281,31 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     fm_codec_category='not_qualified'
     if fm_gate:
         edge_weight,fm_codec_status,fm_codec_category=_fm_codec_weight(fm_cut,response,metadata)
-        add('FM radio', edge_weight * (.6 if pilot_found or rds_real else 1.0),
+        observed=_number(response.get('fm_edge_khz'),fm_cut)
+        if abs(observed-fm_cut)>.01:
+            # Encoder cutoff is in the stored file, not the speed-corrected domain.
+            _,fm_codec_status,fm_codec_category=_fm_codec_weight(observed,response,metadata)
+            if fm_codec_category=='encoder_match':edge_weight=min(edge_weight,1.)
+            elif fm_codec_category=='ambiguous':edge_weight=min(edge_weight,2.)
+            fm_codec_status+=f'; observed {observed:.2f} kHz, corrected {fm_cut:.2f} kHz'
+        add('FM radio', edge_weight * (.6 if direct_pilot or rds_real else 1.0),
             f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline). '+fm_codec_status+'.', test='bandwidth')
         # Diffuse side-channel noise is weak corroboration only, never an FM
         # verdict by itself. Do not stack it with direct multiplex evidence.
         reception=bandwidth.get('fm_reception') or {}
         rm=reception.get('metrics') or {}
-        if not (pilot_found or rds_real) and _number(rm.get('candidate_excerpts'),0)>=1:
+        if not (direct_pilot or rds_real) and _number(rm.get('candidate_excerpts'),0)>=1:
             w=2.0 if _number(rm.get('candidate_excerpts'),0)>=2 else 1.0
-            add('FM radio',w,'Diffuse excess stereo-difference noise in quiet correlated audio is compatible with stereo reception; mixing, tape and lossy encoding can imitate it.',test='fm_reception')
+            w=max(0.,w-1.5) if residual_pilot else w
+            if w: add('FM radio',w,'Diffuse excess stereo-difference noise in quiet correlated audio is compatible with stereo reception; mixing, tape and lossy encoding can imitate it.',test='fm_reception')
         if pilot_found and not rds_real:
             # A persistent technical reference is much more discriminating than
             # hiss, generic treble loss, or a plausible low-pass edge alone.
-            w = 18.0 if pilot['certainty'] in CONFIRMED else 9.0 if pilot['certainty']=='Possible' else 2.3
+            w = 1.5 if residual_pilot else 18.0 if pilot['certainty'] in CONFIRMED else 9.0 if pilot['certainty']=='Possible' else 2.3
+            if pilot_tier=='corroborated_shifted':w=min(w,4.5)
             hz = _number((pilot.get('metrics') or {}).get('measured_hz'))
             add('FM radio', w,
+                f'A weak persistent residual at {hz:,.1f} Hz accompanies the cutoff.' if residual_pilot and hz else
                 f'A repeatable {hz:,.1f} Hz stereo pilot-like tone accompanies the cutoff.' if hz else
                 'A repeatable 19 kHz stereo pilot-like tone accompanies the cutoff.',
                 'specific' if w>=5 else 'support', test='pilot')
@@ -301,10 +324,15 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if not rds_real and n_response>=1 and _number(response.get('broad_high_sections'),0)>=max(1,math.ceil(n_response*.5)):
             add('FM radio',-6.0,'Repeated substantial broadband energy above 18 kHz is inconsistent with ordinary FM programme bandwidth; isolated tones and weak residual hiss are not counted.',test='bandwidth')
             context.append('Broadband energy above 18 kHz was measured; without a persistent qualifying FM filter, ordinary FM programme audio is unlikely. Narrow pilots, scan tones and weak residual hiss do not count as broad high-frequency content.')
-        if (pilot_found or ndr_found) and not rds_real:
-            # This explicit gate matters: without cutoff the presence of
-            # 19k electronic noise or 10k notch cannot force an FM verdict.
-            context.append('FM was not ranked because a reliable FM-style ~15 kHz audio cutoff was not measured. A pilot-like tone or 10 kHz filter dip alone does not meet this requirement.')
+        if direct_pilot and not rds_real and pilot.get('certainty') in ('High','Strong','Possible'):
+            # An independently consistent pilot is evidence even if no sharp
+            # audio edge survives. Wideband programme evidence still opposes FM.
+            w=12.0 if pilot['certainty'] in CONFIRMED else 4.5
+            if (pilot.get('metrics') or {}).get('pilot_tier')=='corroborated_shifted':w=min(w,3.)
+            add('FM radio',w,'A consistent pilot-like line supports an FM-related stage even without a qualifying programme cutoff.', 'specific' if w>=10 else 'support',test='pilot')
+            context.append('No qualifying FM cutoff was measured; the independent pilot contributes reduced weight.')
+        elif (pilot_found or ndr_found) and not rds_real:
+            context.append('A weak pilot or isolated notch requires corroborating FM bandwidth or multiplex evidence.')
     # Repeated decoded RDS groups are direct FM multiplex evidence; a raw
     # MPX file contains energy above programme bandwidth by design.
     if rds_real:
@@ -322,7 +350,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if tv_found:
         # Strong scan-line evidence should outrank generic analog artifacts.
         # It is still evidence of TV-related equipment, not proof of a TV broadcast.
-        weight = 16.0 if tv_strong else 7.5 if broadcast.get('certainty')=='Possible' else 2.4
+        weight = 12.0 if tv_strong else 5.5 if broadcast.get('certainty')=='Possible' else 1.5
         add('TV / Video signal',weight,
             'A persistent narrow TV scan-frequency signal (PAL/SECAM near 15,625 Hz or NTSC near 15,734.26 Hz) strongly supports a TV-related stage when reliable; nearby-screen interference during copying remains possible.',
             'specific' if tv_strong else 'support', test='tv')
@@ -330,7 +358,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # and a repeated low-pass edge are independent support. A sample-rate
     # ceiling, low bitrate, or voice-band filter can imitate the response.
     bm=bandwidth.get('metrics') or {}
-    cutoff=_number(bm.get('am_edge_khz'),_number(bm.get('estimated_cutoff_khz')))
+    cutoff=_number(bm.get('speed_adjusted_am_edge_khz'),_number(bm.get('am_edge_khz'),_number(bm.get('estimated_cutoff_khz'))))
     if cutoff is None:
         narrow=re.search(r'Narrow range\s*\(\s*~([\d.]+)\s*kHz\)',bw,re.I)
         cutoff=_number(narrow.group(1)) if narrow else None
@@ -350,31 +378,39 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     broad_am=bool(count>=1 and max(_number(bm.get('broad_above_12_sections'),0),_number(bm.get('broad_high_sections'),0))>=max(1,math.ceil(count*.5)))
     if broad_am and not rds_real:
         add('AM radio',-6.0,'Repeated substantial broadband energy above 12 kHz weighs against conventional AM receiver audio.',test='bandwidth')
-    am_gate=bool(not broad_am and not rds_real and cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and 'sample rate limits' not in bw.lower() and (am_sharp or 'Narrow range' in bw) and (mono or near_mono))
+    features=(fingerprints or {}).get('known',[])
+    def qualified(nominal,kind,channel=None):
+        return any(v.get('type')==kind and v.get('nominal_hz')==nominal and abs(v.get('frequency_hz',nominal)-nominal)<=(.25 if nominal<30 else 20) and v.get('frames',0)>=3 and v.get('persistence_percent',0)>=60 and v.get('prominence_db',0)>=18 and (channel is None or v.get('channel')==channel) for v in features)
+    stereo_am=bool(not mono and not near_mono and any(qualified(hz,'tone','L-R') for hz in (5,10,15,25)))
+    am_gate=bool(not broad_am and not rds_real and cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and 'sample rate limits' not in bw.lower() and (am_sharp or 'Narrow range' in bw) and (mono or near_mono or (stereo_am and am_sharp)))
     if am_gate:
-        weight=((6.0 if 3<=cutoff<=8 else 4.0 if 8<cutoff<=10.5 else 2.0) if am_sharp else (1.0 if cutoff<3 else 2.0))*(1 if mono else .75)
+        weight=((5.0 if 3<=cutoff<=8 else 3.5 if 8<cutoff<=10.5 else 2.0) if am_sharp else (1.0 if cutoff<3 else 2.0))*(1 if mono else .65 if stereo_am else .75)
         if low_bit: weight*=.80 if mono and cutoff<=6.5 and bitrate>=48 else .60
-        channel_text='one stored or effectively identical mono channel' if mono else (f'near-mono channel correlation {corr:.3f}' if corr is not None else 'near-mono channel format')
+        channel_text='one stored or effectively identical mono channel' if mono else 'stereo with a candidate low-frequency ID line' if stereo_am else (f'near-mono channel correlation {corr:.3f}' if corr is not None else 'near-mono channel format')
         edge_text=f'; {int(am_count)}/{int(count)} excerpts have a repeated {am_drop:.1f} dB filter edge' if am_sharp else '; a repeatable steep edge was not established'
         add('AM radio',weight,f'Audio is restricted to approximately {cutoff:.2f} kHz with {channel_text}{edge_text}. This is consistent with AM receiver audio, but tape, voice filters and codec filtering may imitate it.', test='bandwidth')
         if low_bit: context.append('Low-bitrate encoding can contribute to the AM-like bandwidth; confidence is reduced.')
         if not am_sharp: context.append('Mono and limited treble alone are weak evidence of AM reception.')
+        if stereo_am:
+            add('AM radio',1.5,'Persistent low-frequency AM-stereo identification candidate in L−R, alongside a narrow bandwidth. Low-frequency mechanical noise can imitate it.',test='am_stereo')
+        if any(qualified(hz,'tone') or qualified(hz,'notch') for hz in (9000,10000)):
+            add('AM radio',1.0,'A persistent 9 or 10 kHz whistle or suppression notch corroborates an AM-compatible path.',test='am_whistle')
     elif cutoff is not None and 2<=cutoff<=10.5 and not (mono or near_mono):
         context.append('The narrow bandwidth resembles some AM receivers, but materially different stereo channels weaken the conventional AM interpretation.')
 
-    if variable and not strong_disc and scores['Vinyl / Record']>=scores['Cassette / Tape']:
-        adjustment=scores['Cassette / Tape']-.5-scores['Vinyl / Record']
+    if fm_gate and qualified(19000,'notch') and not pilot_found and not rds_real:
+        add('FM radio',1.0,'A persistent, two-sided 19 kHz suppression notch with FM-compatible bandwidth is a weak receiver-filter clue.',test='pilot_notch')
+
+    if variable and len(tape_families)>=2 and not strong_disc and scores['Vinyl / Record']>=scores['Cassette / Tape'] and scores['Vinyl / Record']-scores['Cassette / Tape']<=1.0:
+        adjustment=max(-1.5,scores['Cassette / Tape']-.25-scores['Vinyl / Record'])
         scores['Vinyl / Record']+=adjustment
         reason='Head-alignment evidence is more discriminating than uncorroborated record-like noise; vinyl is ranked below tape unless independent disc signatures are strong.'
         contributions['Vinyl / Record'].append({'points':round(adjustment,2),'reason':reason,'strength':'conflict adjustment','test':'conflict'})
         context.insert(0,reason)
 
-    # Digital is a *fallback*, never inferred from the format of the uploaded
-    # file. After a non-FM-specific notch, we still cannot tell the medium.
-    strongest = max(scores[x] for x in LABELS if x != 'Digital source')
-    if strongest < .6:
-        add('Digital source',1.5 if 'Wide range' in bw and drops==0 else .7,
-            'No distinctive analog source artifact was confirmed; this is only a fallback guess.', test='fallback')
+    strongest=max(scores.values())
+    if strongest<.6:
+        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
 
     winner=max(LABELS,key=lambda item:scores[item])
     points=scores[winner]
@@ -394,8 +430,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         completeness=min(1.,max(0,pts)/7.)
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
-        if name=='TV / Video signal': pct=min(pct,82 if tv_strong else 64)
-        if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if pilot_found else 65)
+        if name=='TV / Video signal': pct=min(pct,76 if tv_strong else 60)
+        if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if direct_pilot else 65)
+        if name=='FM radio' and not fm_gate and not rds_real:pct=min(pct,72 if pilot.get('certainty') in CONFIRMED else 55)
         if name=='Cassette / Tape' and len(evidence[name])<2: pct=min(pct,60)
         return max(26,min(95,pct))
     percent=confidence(winner)
@@ -408,14 +445,14 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         # a second medium. Require a meaningful medium-specific measurement.
         tests={
             'Vinyl / Record':('rotation','crackle','wow','rumble'),
-            'Cassette / Tape':('alignment','dropouts','treble','wow'),
-            'FM radio':('bandwidth','pilot','rds','notch','fm_reception'),
-            'AM radio':('bandwidth',),
+            'Cassette / Tape':('alignment','dropouts','treble','wow','tape_corroboration'),
+            'FM radio':('bandwidth','pilot','rds','notch','fm_reception','pilot_notch'),
+            'AM radio':('bandwidth','am_whistle','am_stereo'),
             'TV / Video signal':('tv',),
         }.get(stage,())
         # Tiny nonspecific cross-medium contributions (e.g. 0.5 wow) do
         # not establish a physical stage. FM/AM bandwidth gates still apply.
-        if stage=='FM radio' and not (fm_gate or rds_real): return False
+        if stage=='FM radio' and not (fm_gate or rds_real or (direct_pilot and pilot.get('certainty') in ('High','Strong','Possible'))): return False
         if stage=='AM radio' and not am_gate: return False
         return any(c['test'] in tests and c['points']>=1.2 for c in contributions[stage])
 
@@ -437,7 +474,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 # explicitly tentative, without modifying the underlying score.
                 selected.append(stage)
                 tentative_secondary.add(stage)
-        if tv_strong and (rds_real or (fm_gate and pilot_found and pilot.get('certainty') in CONFIRMED)):
+        if tv_strong and (rds_real or (direct_pilot and pilot.get('certainty') in CONFIRMED and scores['FM radio']>=3.8)):
             for stage in ('FM radio','TV / Video signal'):
                 if stage not in selected: selected.append(stage)
                 tentative_secondary.discard(stage)

@@ -1,4 +1,4 @@
-"""AudioCheQ v2.8.8 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v2.9.0 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "2.8.8"
-REQUIRED_ENGINE_VERSION = "2.8.8"
-st.set_page_config(page_title="AudioCheQ v2.8.8 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "2.9.0"
+REQUIRED_ENGINE_VERSION = "2.9.0"
+st.set_page_config(page_title="AudioCheQ v2.9.0 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v2.8.8 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v2.8.8 is missing its audio engine file.")
+    st.error("AudioCheQ v2.9.0 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v2.8.8 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v2.9.0 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v2.8.8 audio engine.")
+    st.error("AudioCheQ could not load its v2.9.0 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v2.8.8 package if your v2.8.8 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v2.9.0 package if your v2.9.0 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -299,7 +299,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.8.8</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v2.9.0</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -351,6 +351,9 @@ LABELS = {
     'Digital file history': ('Digital file age', '&#128197;'),
     'Embedded metadata': ('Embedded track metadata', '&#128209;'),
     'RDS / RadioText': ('RDS / station text', '&#128225;'),
+    'Wow and flutter': ('Wow & flutter — speed instability', '&#8767;'),
+    'Spectral fingerprints': ('Other spectral fingerprints', '&#8766;'),
+    'Broadcast fingerprints': ('Additional broadcast fingerprints', '&#9836;'),
 }
 
 
@@ -398,6 +401,8 @@ def display_result(key, item):
     if key == 'Vinyl rotation' and not meaningful(item):
         return 'No reliable RPM pattern'
     if key == 'FM stereo pilot' and not meaningful(item):
+        if (item.get('metrics') or {}).get('pilot_tier')=='unqualified_trace':
+            return 'Faint trace — no pilot confirmed'
         return 'No pilot confirmed' if item.get('certainty') != 'Not measurable' else '19 kHz unavailable'
     return raw
 
@@ -550,6 +555,8 @@ def why(key, item):
         return 'No stable narrow peak near 15,734.26 Hz (NTSC) or 15,625 Hz (PAL/SECAM) was confirmed. Lossy encoding or a limited frequency range can erase these clues.'
 
     if key == 'FM stereo pilot':
+        if m.get('pilot_tier') in ('residual','unqualified_trace'):
+            return detail
         hz = number('measured_hz', 1)
         prominence = number('prominence_db', 1)
         sections = m.get('strong_sections', m.get('pilot_hits'))
@@ -557,7 +564,7 @@ def why(key, item):
             return (f'A narrow signal was measured at {hz} Hz, near the 19,000 Hz FM stereo pilot.'
                     + (f' It rises {prominence} dB above nearby sound.' if prominence else '')
                     + (f' {sections} sampled sections passed the strongest checks.' if isinstance(sections,int) else '')
-                    + ' A pilot is a normally inaudible 19 kHz guide tone that helps FM stereo receivers rebuild the 38 kHz stereo-difference signal. Its prominence in dB measures how far it rises above nearby frequencies, not how loud it sounds. An electronic tone can mimic it, so a reliable pilot receives substantial weight in the origin assessment when a compatible treble cutoff is also measured.')
+                    + ' A pilot is a normally inaudible 19 kHz guide tone that helps FM stereo receivers rebuild the 38 kHz stereo-difference signal. Its prominence in dB measures how far it rises above nearby frequencies, not how loud it sounds. An electronic tone can mimic it, so a reliable pilot receives substantial weight in the origin assessment especially when a compatible treble cutoff is also measured.')
         return 'The FM stereo pilot is a narrow, normally inaudible 19,000 Hz guide tone. No sufficiently stable line was found. Tuners commonly remove it, so its absence does not rule out an earlier FM broadcast; the separate audio-cutoff test can still support FM when the pilot is absent.'
 
     if key == 'Wow and flutter' and 'unreliable' in raw.lower():
@@ -566,6 +573,8 @@ def why(key, item):
                 if rejected else 'The reference-tone pitch track was unreliable. ')+(
                 'The analyzer rejects this candidate rather than confusing a musical note or wrong harmonic '
                 'with tape speed variation. No usable wow/flutter conclusion can be drawn.')
+    if key == 'Wow and flutter' and m.get('reference_type')=='musical_harmonics':
+        return detail
     if key == 'Wow and flutter':
         rms = number('rms_cents', 2)
         rate = number('rate_hz', 2)
@@ -784,7 +793,7 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('Measured RPM',m.get('measured_rpm'),'{:.3f}')
         add_metric('Nominal RPM',m.get('nominal_rpm'),'{:.3f}')
     elif key == 'Likely audio source':
-        add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
+        if m.get('source_rank')!='Unknown':add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
         freq=(item.get('frequency_clue') or {}).get('metrics') or {}
         add_metric('Filter edge / spectral reach',freq.get('estimated_cutoff_khz'),'{:.2f} kHz')
         add_metric('Raw spectral reach',freq.get('raw_reach_khz'),'{:.2f} kHz')
@@ -818,7 +827,7 @@ def card(label, item, key=None, evidence_plots=None):
             origin_summary=('<div class="ac-origin-summary"><strong>Why this ranks first:</strong> '
                 +html.escape(str((m.get('source_rank') or item.get('result'))))+' has the highest weighted score. See the measurements and totals below.</div>')
         else:
-            origin_summary='<div class="ac-origin-summary">No unique source fingerprint was confirmed. This is a low-confidence best guess.</div>'
+            origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
     if key=='Likely audio source' and item.get('supported_stages'):
         from evidence_ui import stage_html
         origin_summary += stage_html(item)
@@ -848,6 +857,10 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Likely audio source':
         from evidence_ui import origin_details
         detail_html += origin_details(item)
+    if key in ('Spectral fingerprints','Broadcast fingerprints','Likely power system'):
+        from evidence_ui import fingerprint_html
+        data=item.get('spectral_fingerprints') or item
+        detail_html += fingerprint_html(data,'electrical' if key=='Likely power system' else 'broadcast' if key=='Broadcast fingerprints' else 'other')
     if key=='Playback speed':
         from evidence_ui import speed_html
         detail_html += speed_html(item)
@@ -941,6 +954,13 @@ def sorted_findings(rows):
     items = dict(rows or [])
     items['Stereo / phase'] = combine_stereo_phase(
         items.get('Stereo format',{}),items.get('Stereo phase / delay',{}))
+    fingerprints=items.get('Spectral fingerprints') or {}
+    known=fingerprints.get('known') or []
+    broadcast_candidates=[v for v in known if v.get('nominal_hz') not in (50,60,100,120)]
+    other=fingerprints.get('unidentified') or []
+    items['Broadcast fingerprints']={**fingerprints,'result':f'{len(broadcast_candidates)} persistent candidate(s)' if broadcast_candidates else 'No additional broadcast fingerprints','certainty':'Possible' if broadcast_candidates else 'Not detected'}
+    items['Spectral fingerprints']={**fingerprints,'result':f'{len(other)} unidentified recurring features' if other else 'No unidentified recurring features','certainty':'Possible' if other else 'Not detected'}
+    items['Likely power system']={**(items.get('Likely power system') or {}),'spectral_fingerprints':fingerprints}
     source=dict(items.get('Likely audio source') or {})
     source.setdefault('analog_wear',items.get('Analog wear / transport') or {})
     source.setdefault('frequency_clue',items.get('Audio bandwidth') or {})
@@ -1039,12 +1059,14 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.8.8 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v2.9.0 deployment completes.')
     results = sorted_findings(report.get("rows", []))
     plots = meta.get("spectrograms", {})
-    st.markdown('<div class="ac-grid">' + "".join(
-        card(LABELS[key][0], item, key, evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else (plots.get(key,[])+plots.get('Wow and flutter',[])) if key=='Likely audio source' else plots.get(key,[])))
-        for key, item in results) + '</div>', unsafe_allow_html=True)
+    groups=[('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Record rotation',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
+    lookup=dict(results)
+    for heading_name,keys in groups:
+        st.markdown(f'<div class="ac-heading">{html.escape(heading_name)}</div>',unsafe_allow_html=True)
+        st.markdown('<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>',unsafe_allow_html=True)
     with st.expander("File details & all embedded tags"):
         info = meta.get("file_history", {}).get("facts", {})
         bits = info.get("bitrate_kbps")
