@@ -298,7 +298,10 @@ def speed_html(item):
     tests=item.get('speed_tests') or []
     rows=[]
     for t in tests:
-        rows.append((t['kind'],t['evidence'],f"{t['speed_error_percent']:+.3f}%",f"{t['correction_percent']:+.3f}%",item.get('certainty',t['certainty']) if t['kind']==item.get('selected_speed_test') else t['certainty'], 'Selected estimate' if t['kind']==item.get('selected_speed_test') else 'Comparison only'))
+        rows.append((t['kind'],t['evidence'],f"{t['speed_error_percent']:+.3f}%",f"{t['correction_percent']:+.3f}%",
+                     f"{t.get('applied_weight',0):g} / {t.get('weight',0):g}",t.get('use','Comparison only')))
     for basis,label in [('technical_reference','Technical frequency references'),('record_rotation','Record rotation'),('musical_pitch','Musical tuning (A440)')]:
-        if not any(t.get('basis')==basis for t in tests):rows.append((label,'No qualifying measurement','—','—','Unavailable','Not used'))
-    return heading('Independent playback-speed tests','Positive deviation = faster than the assumed reference; negative = slower. Corrections are conditional. Technical references are preferred, then reliable rotation, then pitch; weak rotation is a last resort. Estimates are not averaged.',table(('Test','Measured evidence','Speed deviation','Rate correction','Confidence','Use'),rows))
+        if not any(t.get('basis')==basis for t in tests):rows.append((label,'No qualifying measurement','—','—','0','Unavailable'))
+    m=item.get('metrics') or {}
+    totals=table(('Winning evidence points','Best separate alternative'),[(f(m.get('support_weight'),2),f(m.get('alternative_weight'),2))]) if tests else ''
+    return heading('Weighted playback-speed tests','Matching offsets reinforce each other; conflicting offsets are kept separate. Applied points select the best group; more precise frequency references have greater influence on the resulting correction. Broadcast frequencies carry the most weight, followed by reliable click timing, electrical hum and musical pitch. Wow/flutter describes speed variation, not the average offset.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)

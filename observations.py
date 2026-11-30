@@ -246,13 +246,13 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
             f'{len(references)} distinct reference family/families qualified: ' + ', '.join(
                 f'{x["kind"]} observed {x["observed"]:,.3f} Hz / nominal {x["nominal"]:,.3f} Hz '
                 f'({x["sections"]} supporting excerpt(s))' for x in references[:5]) + '.',
-            'A constant pitch deviation is not proof of source speed; hum, pilot or TV tone may have been added later.',
+            'Frequency references are weighted alongside available rotation and tuning measurements.',
             reference_families=len(references))
     else:
         add('Playback speed',
             f'0 confirmed frequency-reference families in {count} excerpts. '
             'Checked 50/60 Hz hum harmonics, 15,625/15,734.26 Hz TV lines and 19,000 Hz FM pilot.',
-            'A measured record rotation can supply a conditional speed estimate; musical tuning is a tentative fallback. The tests remain separate and are not averaged.',
+            'Available rotation and tuning measurements are weighted together when they agree.',
             reference_families=0)
 
     bands = [w['bandwidth_feature'] for w in windows if w.get('bandwidth_feature')]
