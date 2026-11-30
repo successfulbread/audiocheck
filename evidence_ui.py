@@ -51,6 +51,8 @@ def click_alignment_html(fit, *, noise=False, inner=False, label=None):
         revs=group.get('revolutions') or []
         if len(revs)!=len(ts):revs=[round((t-ts[0])/period) for t in ts]
         points=sorted(zip(revs,ts))
+        if fit.get('full_file_fit') and points[-1][0]-points[0][0]<=31:
+            runs.append((len(points),-(points[-1][0]-points[0][0]),points));continue
         # Choose the densest run of up to eight revolutions, within a single
         # phase group; never combine clicks from different groove positions.
         for i,(r,t) in enumerate(points):
@@ -96,7 +98,7 @@ def _rotation_legend():
             'Below each marker: actual time, expected time and difference. Scroll sideways if needed.</div>'
             '<div class="ac-rpm-legend"><span><i class="ac-rpm-key-dot"></i> Actual click</span>'
             '<span><i class="ac-rpm-key-noise"></i> Similar noise burst</span>'
-            '<span><i class="ac-rpm-key-tick"></i> Expected turn</span></div>')
+            '<span><i class="ac-rpm-key-tick"></i> Expected turn</span><span><i class="ac-rpm-key-texture" style="display:inline-block;width:18px;border-bottom:3px solid #187554"></i> Repeating noise interval (not an event)</span></div>')
 
 
 def rotation_assessment(item):
@@ -113,7 +115,7 @@ def rotation_assessment(item):
     competing=any(v.get('rpm')!=nominal and v.get('period_s',0)>0 for v in item.get('click_matches',[]) if nominal is not None) or bool(click_rpm and any(abs((v.get('measured_rpm') or 60/v['period_s'])/click_rpm-1)>.02 for v in fits))
     # Weak or ambiguous fits cannot become a strong finding merely by rounding.
     weak_click=bool(best and (item.get('display_only_guess') or item.get('certainty')=='Tentative' or best.get('rhythm_like') or best.get('tentative_fit')))
-    if best and not weak_click:
+    if best and (not weak_click or any('clicks' in pair for pair in item.get('rotation_agreement',{}).get('agreeing_pairs',[]))):
         rpm=click_rpm; method='Matched clicks'; strong=item.get('certainty') in ('High','Strong')
     elif event_rpm and (not noise_rpm or texture.get('event_first_agreement')):
         rpm=event_rpm; method='Matched noise bursts'; strong=bool(texture.get('event_first_agreement') and texture.get('certainty') in ('High','Strong'))
@@ -169,6 +171,12 @@ def surface_rotation_html(texture, *, event_only=False):
         graph=click_alignment_html({'period_s':period,'click_times_s':times,'phase_groups':[{'click_times_s':times,'revolutions':loc.get('revolutions',[])}]},noise=True,inner=True,label=title) if times and start is not None else ''
         note=''
         if not graph:note='<p>No distinct matching bursts could be localized. The estimate is based on similarity of the whole noise texture, not individual clicks or timed bursts.</p>'
+        if not event_only:
+            # ACF provides a lag, not phase or absolute event positions. Draw
+            # an interval ruler with a green bracket, never invented markers.
+            lag=v.get('period_s') or 60/v['rpm']
+            ruler='<div style="max-width:550px;margin:8px 0 12px"><svg viewBox="0 0 320 54" width="100%" role="img" aria-label="Measured repeating interval; no localized events"><path d="M22 10 V25 H298 V10" fill="none" stroke="#187554" stroke-width="3"/><text x="160" y="43" text-anchor="middle" font-size="12" fill="#18263A">'+esc(f'{lag:.4f} s repeating interval · {v["rpm"]:.2f} RPM')+'</text></svg></div>'
+            note+=ruler
         # The original autocorrelation metrics are kept in the expandable evidence table.
         rows.append('<div class="ac-rotation-reading">'+(graph or '<strong>'+esc(title)+'</strong>')+note+'</div>')
     event_first=event_only or 'event_first_agreement' in texture
@@ -188,11 +196,15 @@ def rotation_graph_html(item):
     for fit in sorted(selected,key=lambda v:v.get('start_seconds') or 0):
         title='Matched click locations'
         if len(selected)>1:title+=' · '+timestamp(fit.get('start_seconds'))
-        graph+=click_alignment_html(fit,inner=True,label=title)
+        groups=fit.get('phase_groups') or []
+        if len(groups)>1:
+            for i,group in enumerate(groups,1):
+                graph+=click_alignment_html({**fit,'phase_groups':[group]},inner=True,label=title+f' · group {i}')
+        else:graph+=click_alignment_html(fit,inner=True,label=title)
     noise=item.get('surface_rotation') or {}; event=item.get('event_rotation') or {}
     if event and noise.get('event_first_agreement'):
         texture=surface_rotation_html(event,event_only=True)
-        texture+=heading('Continuous-noise cross-check',f"Autocorrelation also indicates {noise['measured_rpm']:.2f} RPM in {noise['matched_sections']} of {noise['tested_sections']} excerpts. The two methods agree.")
+        texture+=heading('Continuous-noise cross-check',f"Autocorrelation also indicates {noise['measured_rpm']:.2f} RPM in {noise['matched_sections']} of {noise['tested_sections']} excerpts. The two methods agree.")+surface_rotation_html({**noise,'excerpts':[{**v,'noise_alignment':{}} for v in noise.get('excerpts',[])]})
     else:
         texture=surface_rotation_html(noise)
         if event:texture+=surface_rotation_html(event,event_only=True)
@@ -214,6 +226,10 @@ def rotation_html(item, compact=False, show_graph=True):
     texture=item.get('surface_rotation') or {}
     nominal,selected=_selected_rotation_fits(item)
     output=''
+    agreement=item.get('rotation_agreement') or {}
+    if agreement.get('measurements'):
+        measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())
+        output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Relative evidence priority: sharp clicks (5), similar noise bursts (3), continuous noise texture (2). These are heuristic priorities, not probabilities; musical rhythm can mimic all three.')
     if selected:
         best=max(selected,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))))
         period=best['period_s']; rpm=best.get('measured_rpm') or 60/period
@@ -223,14 +239,17 @@ def rotation_html(item, compact=False, show_graph=True):
                      f'{period:.5f} seconds. RPM = 60 / {period:.5f} = {rpm:.3f}. '
                      f'The click detector tested a nominal {nominal:g} RPM interpretation.')
         if len(selected)>1:explanation+=' Other matching excerpts may have slightly different fitted intervals.'
-        if any(v.get('rhythm_like') for v in selected):explanation+=' Repeating percussion may imitate this pattern.'
+        if any(v.get('rhythm_like') or v.get('waveform_unchecked') for v in selected):explanation+=' Repeating percussion may imitate this pattern; cross-excerpt timing alone cannot rule it out.'
         output+=heading('How RPM was calculated',explanation)
     event=item.get('event_rotation') or {}
     if event:
         output+=heading('Similar noise bursts',f"Events were identified before fitting the spacing. 60 / {event['period_s']:.4f} seconds = approximately {event['measured_rpm']:.1f} RPM in {event['matched_sections']} of {event['tested_sections']} excerpts."+(' Competing fits make this tentative.' if event.get('ambiguous') else ''))
     if texture:
         text=f"60 / {texture['period_s']:.4f} seconds = approximately {texture['measured_rpm']:.1f} RPM."
-        if 'event_first_agreement' in texture:text+=(' The event-first fit agrees.' if texture['event_first_agreement'] else ' The event-first fit did not confirm this speed; treat it as tentative.')
+        if 'event_first_agreement' in texture:text+=(' The event-first fit agrees.' if texture['event_first_agreement'] else ' No matching event-first noise burst sequence was confirmed.')
+        if selected:
+            click_speed=best.get('measured_rpm') or 60/best['period_s']
+            text+=(' The click fit agrees within 2%.' if abs(click_speed/texture['measured_rpm']-1)<=.02 else ' The click fit differs by more than 2%; treat as tentative.')
         output+=heading('Repeating surface noise',text)
     elif event:output+=heading('Continuous noise check','No corroborating autocorrelation pattern was established. The event-only result remains tentative.')
     if not selected and not texture and not event:
@@ -387,7 +406,7 @@ TESTS={
  'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone supports TV-related equipment (1.5, 5.5 or 12 points). Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch weakly supports a filtered broadcast path (up to 2 FM points with compatible bandwidth), not a particular station.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
- 'rotation':('Record rotation','Recurring clicks support vinyl (1.2, 4.5 or 8.5 points). Repeated high-band noise texture across excerpts supports 6 or 12 rotation points, capped to avoid double-counting click matches. Musical rhythm or audio processing may imitate repetition.'),
+ 'rotation':('Record rotation','Qualified repeating clicks are strongest, followed by similar noise bursts and continuous noise texture. Agreement gives limited additional support; overlapping evidence is capped. Musical rhythm or processing can imitate repetition.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),

@@ -424,7 +424,8 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
         weak=weak or rotation_conflict or any(x.get('rpm')!=nominal for x in rot.get('click_matches',[]))
         evidence=(f"{measured:.3f} measured / {nominal:.3f} nominal RPM; {len(fits)} matching excerpt(s); "
                   f"{rm.get('click_events','unknown')} clicks in strongest fit; {spread:.2f} percentage-point spread between fits. "
-                  +('Sparse, competing or inconsistent timing; weak estimate.' if weak else 'Qualified recurring click pattern.'))
+                  +('Sparse, competing or inconsistent timing; weak estimate.' if weak else 'Qualified recurring click pattern.')
+                  +(' Cross-excerpt waveform rhythm check unavailable; timing agreement is not independent proof.' if any(x.get('waveform_unchecked') for x in fits) else ''))
         rpm_test=candidate('Record rotation','record_rotation',measured/nominal,evidence,'Tentative',
                   nominal_rpm=nominal,measured_rpm=measured,weak=weak,spread_percent=round(spread,3),
                   family='rpm',weight=.75 if weak else 12 if rot.get('certainty') in ('High','Strong') else 9,

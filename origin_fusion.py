@@ -109,7 +109,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('Vinyl / Record', w, 'Disc-like impulsive noise or granular crackle was measured; percussion and other noise can imitate it.'+why,
             'specific' if surface.get('certainty') in CONFIRMED else 'support', test='crackle')
     if valid_rotation:
-        w = 8.5 if rotation['certainty'] in CONFIRMED else 4.5 if rotation['certainty']=='Possible' else 1.2
+        w = 8.5 if rotation['certainty'] in CONFIRMED else 6.5 if rotation['certainty']=='Possible' else 1.2
         fits=rotation.get('click_matches') or []
         if rotation.get('nominal_rpm') is not None:
             fits=[v for v in fits if v.get('rpm')==rotation['nominal_rpm']]
@@ -120,14 +120,25 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             'specific' if w>=4 else 'support', test='rotation')
 
     texture=rotation.get('surface_rotation') or {}
+    event=rotation.get('event_rotation') or {}
+    # Treat these related measures as a single evidence family. Highest
+    # quality clicks outrank localized bursts, which outrank texture alone.
+    # A matching second method can add at most 2 points, not a second full score.
+    existing=sum(v['points'] for v in contributions['Vinyl / Record'] if v['test']=='rotation')
+    event_valid=bool(event.get('certainty') in CONFIRMED+('Possible',) and not event.get('ambiguous') and event.get('measured_rpm'))
     texture_valid=texture.get('certainty') in CONFIRMED+('Possible',)
+    if event_valid:
+        w=max(0.,6.0-existing)
+        if w:add('Vinyl / Record',w,f"Similar noise bursts independently fitted a {event['measured_rpm']:.2f} RPM interval in {event['matched_sections']} of {event['tested_sections']} excerpts; musical attacks can imitate these events.",'specific',test='rotation')
+        existing+=w
     if texture_valid:
-        # Cap overlapping rotation evidence instead of scoring the same defect twice.
-        existing=sum(v['points'] for v in contributions['Vinyl / Record'] if v['test']=='rotation')
-        target=12.0 if texture['certainty'] in CONFIRMED else 6.0
+        target=5.5 if texture['certainty'] in CONFIRMED else 4.0
         w=max(0.,target-existing)
-        if w:
-            add('Vinyl / Record',w,f"Broadband high-frequency noise repeats every {texture['period_s']:.3f} seconds (about {texture['measured_rpm']:.1f} RPM) in {texture['matched_sections']} of {texture['tested_sections']} excerpts, more strongly than musical-band modulation. Consistent with revolving record surface noise; repeated audio processing may imitate it.", 'specific',test='rotation')
+        if w:add('Vinyl / Record',w,f"Broadband high-frequency noise repeats every {texture['period_s']:.3f} seconds (about {texture['measured_rpm']:.1f} RPM) in {texture['matched_sections']} of {texture['tested_sections']} excerpts. Repetition is compatible with a rotating record but not proof.",'specific' if w>=4 else 'support',test='rotation')
+        existing+=w
+    agreement=rotation.get('rotation_agreement') or {}
+    if agreement.get('agreeing_pairs') and not agreement.get('conflicting_pairs') and not event.get('ambiguous') and existing>=4:
+        add('Vinyl / Record',min(2.,max(0.,10.5-existing)), 'Different rotation measurements agree within 2%; limited additional support because they use the same recording.', 'support',test='rotation')
 
     # Broadband hiss is common on analog tape, but is not tape-specific. Only
     # a fairly steady broadband floor earns weight: high cymbals or electronic
