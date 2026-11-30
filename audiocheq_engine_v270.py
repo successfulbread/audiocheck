@@ -21,11 +21,12 @@ from metadata_inspector import inspect_metadata
 from rds_inspector import inspect_rds
 from observations import enrich_findings
 from origin_fusion import score_origin
+from fm_evidence import encoder_filter, stereo_reception_window, consolidate_reception, spectral_edge_stability
 from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment)
 
-ANALYZER_VERSION = "2.8.3"
+ANALYZER_VERSION = "2.8.4"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1393,7 +1394,10 @@ def _bandwidth_window(audio, original_rate):
                          'rolloff_residual_db':round(residual,2) if residual is not None else None})
     if not measures: return None
     # Wider of two channels prevents a narrow channel disguising wide audio.
-    return max(measures,key=lambda v:(v['broad_high_content'],v['broad_above_12'],v['range_khz']))
+    best=max(measures,key=lambda v:(v['broad_high_content'],v['broad_above_12'],v['range_khz']))
+    if best.get('fm_edge_khz') is not None:
+        best.update(spectral_edge_stability(audio,original_rate,best['fm_edge_khz']))
+    return best
 
 
 def _bandwidth_verdict(windows, metadata, broadcast):
@@ -1431,12 +1435,13 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'response_kind':'FM-band steep edge' if sharp else 'AM-band steep edge' if am_sharp else 'Spectral reach only',
              'frequency_scan_ceiling_khz':round(min(20000.,metadata['input_rate']/2)/1000,2),
              'sample_rate_limited':bool(limit<18 and cutoff>=limit-1.2),'stored_codec':metadata.get('codec')}
+    metrics.update(metadata.get("encoder_filter") or {})
     def result(label,certainty,detail):
         r=verdict(label,certainty,detail); r['metrics']=metrics; return r
     if limit<18 and cutoff>=limit-1.2:
         return result(f'Sample rate limits audio to ~{limit:g} kHz','High','The file sampling rate imposes this ceiling; it cannot establish a broadcast filter.')
     if sharp:
-        label='FM-like cutoff' if fm_present else 'MP3-like cutoff' if mp3_compressed else 'Sharp cutoff'
+        label='FM-compatible cutoff' if fm_present or mp3_compressed else 'Sharp cutoff'
         return result(f'{label} (~{cutoff:g} kHz)','Possible',f'An adaptive edge at {cutoff:g} kHz appears in {fm_count}/{n} excerpts, with a median local drop of {metrics["fm_edge_drop_db"]:.1f} dB. Broadcast or later digital filtering is possible.')
     if am_sharp or cutoff<=10.5:
         text=f'Audio is restricted near {cutoff:g} kHz.'
@@ -1604,6 +1609,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     metadata["file_history"] = guarded(
         "digital file history", lambda: inspect_file(path, metadata),
         {**verdict("History unavailable", "Not measurable", "File-history parsing failed."), "facts":{}})
+    metadata["encoder_filter"] = guarded("MP3 encoder filter", lambda: encoder_filter(path, metadata), {})
     metadata["embedded_metadata"] = guarded(
         "metadata tags", lambda: inspect_metadata(path, metadata),
         {"result":"Tags unavailable", "certainty":"Not measurable", "tags":[],
@@ -1648,6 +1654,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                  "quiet_clicks":0,"irregular":False,"high_frequency_ratio":0.0}),
             "hiss":guarded("background hiss",lambda:_hiss_window(audio,metadata["input_rate"]),None),
             "mains":mains,"broadcast":air,"cutoff":cutoff,
+            "fm_reception":guarded("stereo reception noise", lambda: stereo_reception_window(audio, metadata["input_rate"], metadata["channels"]), {}),
             "bandwidth_feature":guarded("audio bandwidth",lambda: _bandwidth_window(
                                      audio,metadata["input_rate"]),None),
             "dropouts":len(drop_detail['events']),
@@ -1735,6 +1742,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             'missing_turns':top['missing_turns'],'candidate_count':top['candidate_count'],'measured_rpm':top['measured_rpm']}
     if any((w.get('rotation_diagnostics') or {}).get('ambiguous') for w in analyzed) and not click_matches:
         rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
+    reception = consolidate_reception(analyzed)
+    bandwidth["fm_reception"] = reception
     source = score_origin(rotation=rotation, surface=surface, broadcast=broadcast,
                          pilot=pilot, ndr=ndr, dropout=dropout, bandwidth=bandwidth,
                          metadata=metadata, stereo=stereo, phase=phase_summary,
@@ -1777,6 +1786,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     source["test_findings"] = {key: item for key,item in rows if key in (
         "FM stereo pilot", "Radio / TV signals", "NDR-style 10 kHz dip",
         "RDS / RadioText", "Stereo phase / delay", "Stereo format")}
+    source["test_findings"]["FM stereo reception"] = reception
     if charts:
         def build_charts():
             from spectrograms import make_evidence_charts

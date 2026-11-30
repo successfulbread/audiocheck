@@ -31,12 +31,23 @@ def _fm_cutoff(bandwidth, metadata):
     drop=_number(m.get('fm_edge_drop_db'),_number(m.get('median_15khz_drop_db')))
     sharp=_number(m.get('sharp_sections'),0); count=_number(m.get('tested_sections'),0)
     nyquist=_number(m.get('nyquist_khz'),_number(metadata.get('input_rate'),0)/2000)
-    bitrate=_number(m.get('codec_bitrate_kbps'),_number(((metadata.get('file_history') or {}).get('facts') or {}).get('bitrate_kbps')))
-    codec=str(metadata.get('codec') or '').lower()
-    lossy_limited=codec in ('mp3','aac','opus','vorbis') and bitrate is not None and bitrate<176
     high=_number(m.get('broad_high_sections'),0)
     is_sharp=bool(count>=1 and sharp>=max(1,math.ceil(count*.5)) and drop is not None and drop>=18)
-    return bool(not lossy_limited and cutoff is not None and 13<=cutoff<=17.5 and nyquist>=cutoff+1.5 and is_sharp and high<max(1,math.ceil(count*.5))),cutoff,drop
+    return bool(cutoff is not None and 13<=cutoff<=17.5 and nyquist>=cutoff+1.5 and is_sharp and high<max(1,math.ceil(count*.5))),cutoff,drop
+
+
+def _fm_codec_weight(cutoff, response, metadata):
+    """Do not confuse the last encoding with an earlier bandwidth limit."""
+    base=5.0 if 14.5<=cutoff<=17 else 2.0 if cutoff<14.5 else 1.5
+    codec=str(metadata.get('codec') or response.get('stored_codec') or '').lower()
+    if codec not in ('mp3','aac','opus','vorbis','wmav1','wmav2'):
+        return base,'FM-compatible edge; no identified lossy-encoder cutoff','not_applicable'
+    declared=_number(response.get('encoder_lowpass_khz'),_number((metadata.get('encoder_filter') or {}).get('encoder_lowpass_khz')))
+    if declared is not None and declared>=cutoff+1.75:
+        return base,f'FM-compatible edge lies {declared-cutoff:.2f} kHz below the declared encoder low-pass ({declared:.2f} kHz); an earlier filter is plausible, not necessarily FM','earlier_filter'
+    if declared is not None and abs(declared-cutoff)<=1.25:
+        return min(base,1.0),f'FM-compatible bandwidth, but the measured edge is close to the declared {declared:.2f} kHz encoder low-pass','encoder_match'
+    return min(base,2.0),'FM-compatible bandwidth, but potentially attributable to lossy encoding; no decisive encoder-filter distinction','ambiguous'
 
 
 def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
@@ -226,7 +237,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     # A 19k pilot and a 10k notch are recorded as observations regardless of
     # the result. For an *FM verdict*, additionally require a measured FM-like
-    # 15k audio cutoff not explained by low-bitrate encoding. Repeated decoded
+    # 15k audio cutoff; codec ambiguity reduces edge weight, not the pilot. Repeated decoded
     # RDS is direct multiplex evidence, not merely a pilot-like spectral peak.
     pr = str(pilot.get('result','')).lower()
     pilot_found = (pilot.get('certainty') in USABLE and 'pilot' in pr
@@ -236,9 +247,19 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     decoded = rds.get('decoded') if isinstance(rds.get('decoded'),dict) else {}
     groups = _number((rds.get('metrics') or {}).get('rds_groups'),0)
     rds_real = bool(decoded and groups>=2 and rds.get('certainty') in CONFIRMED)
+    fm_codec_status='FM bandwidth not established'
+    fm_codec_category='not_qualified'
     if fm_gate:
-        add('FM radio', (5.0 if 14.5<=fm_cut<=17 else 2.0 if fm_cut<14.5 else 1.5) * (.6 if pilot_found or rds_real else 1.0),
-            f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline) is compatible with FM filtering; the nominal limit is about 15 kHz, not a universal exact cutoff. A digital low-pass can imitate this.', test='bandwidth')
+        edge_weight,fm_codec_status,fm_codec_category=_fm_codec_weight(fm_cut,response,metadata)
+        add('FM radio', edge_weight * (.6 if pilot_found or rds_real else 1.0),
+            f'A persistent steep cutoff near {fm_cut:.2f} kHz ({fm_drop:.1f} dB local decline). '+fm_codec_status+'.', test='bandwidth')
+        # Diffuse side-channel noise is weak corroboration only, never an FM
+        # verdict by itself. Do not stack it with direct multiplex evidence.
+        reception=bandwidth.get('fm_reception') or {}
+        rm=reception.get('metrics') or {}
+        if not (pilot_found or rds_real) and _number(rm.get('candidate_excerpts'),0)>=1:
+            w=2.0 if _number(rm.get('candidate_excerpts'),0)>=2 else 1.0
+            add('FM radio',w,'Diffuse excess stereo-difference noise in quiet correlated audio is compatible with stereo reception; mixing, tape and lossy encoding can imitate it.',test='fm_reception')
         if pilot_found and not rds_real:
             # A persistent technical reference is much more discriminating than
             # hiss, generic treble loss, or a plausible low-pass edge alone.
@@ -409,7 +430,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                        'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),
                        'score_margin':round(margin,2),'independent_supports':independent,
                        'specific_supports':specific,'confidence_percent':int(percent),
-                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'rds_validated':rds_real,
+                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,
                        'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,
                        'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,
                        'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),
