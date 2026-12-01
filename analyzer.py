@@ -29,7 +29,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.0.3"
+ANALYZER_VERSION = "3.0.4"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -559,6 +559,7 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
         subset=proposed[(proposed>=edges[i])&(proposed<=edges[i+1])]
         if len(subset):periods.append(float(np.median(subset)))
     rate=len(times)/max(times[-1]-times[0],1.)
+    dense=len(times)>=100 or rate>=3.0
     def tracks_for(period):
         tol=min(.038 if relaxed else .022,period*(.030 if relaxed else .018))
         # Fold all impulses around each candidate phase, including wraparound.
@@ -614,8 +615,17 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
             # screening statistic, not a calibrated probability of vinyl.
             effective_tol=max(.005, min(tol,2.8*err))
             chance=min(1.,len(times)*float(betainc(count-1,width-count+1,min(.85,2*effective_tol*rate))))
+            # A dense event list offers many chances to fit a short sequence.
+            # Test each track on its own, allowing for two fitted parameters
+            # and a conservative search multiplier (periods/channels/excerpts).
+            if dense:
+                local_rate=max(rate, np.count_nonzero((times>=vals[0]) & (times<=vals[-1]))/max(span,period))
+                occupancy=min(.95,2*effective_tol*local_rate)
+                adjusted=min(1.,len(times)*100*float(betainc(count-2,width-count+1,occupancy)))
+                if count<8 or coverage<.65 or adjacent<5 or adjusted>.01:continue
+            else:adjusted=None
             tracks.append({'ix':ix,'turns':keys,'vals':vals,'coverage':coverage,'span':span,
-                           'adjacent':adjacent,'short':short,'error':err,'chance':chance})
+                           'adjacent':adjacent,'short':short,'error':err,'chance':chance,'dense_adjusted_chance':adjusted})
             unused[ix]=False
             if len(tracks)>=12:break
         return tracks
@@ -671,12 +681,12 @@ def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, 
                   'short_links':short,'span':span,'period':float(refined),'fit_ms':err*1000,
                   'relaxed':relaxed,'tentative_fit':tentative,'wide_search':speed_range is not None,'click_times_s':[round(float(v),4) for v in vals],
                   'phase_groups':phase_groups,'candidate_count':len(times),'coverage':coverage,
-                  'missing_turns':sum(t['missing_turns'] for t in phase_groups)}
+                  'missing_turns':sum(t['missing_turns'] for t in phase_groups),'dense_screen':dense}
     return best
 
 
 RPM_PERIODS=((33.333,1.8),(45.0,4/3),(78.0,60/78))
-RPM_SPEED_RANGE=(.88,1.12)
+RPM_SPEED_RANGE=(.97,1.03)
 
 
 def _rotation_rank(fit):
@@ -689,25 +699,25 @@ def _rotation_rank(fit):
 def _rotation_channel(times):
     """Compare all eligible click pairs over nominal and shifted periods.
 
-    No musical pitch or reference-tone estimate is used. Keep the wide search
-    even when a nominal-speed fit exists: another period may link more clicks.
+    No musical pitch or reference-tone estimate is used. Compare strict fits
+    and relaxed fits within the three-percent standard-record window.
     """
     records=[]; weak=[]
     for rpm,period in RPM_PERIODS:
         trials=[]
-        base=_rotation_matches(times,period) or _rotation_matches(times,period,True)
+        base=_rotation_matches(times,period)
         if base:trials.append(base)
         broad=_rotation_matches(times,period,True,speed_range=RPM_SPEED_RANGE)
         if broad:trials.append(broad)
-        trials=[{**v,'rpm':rpm} for v in trials if .88<=period/v['period']<=1.12]
+        trials=[{**v,'rpm':rpm} for v in trials if .97<=period/v['period']<=1.03]
         if trials:
             records.append(max(trials,key=_rotation_rank))
-        else:
+        elif len(times)<100 and len(times)/max(float(np.ptp(times)) if len(times) else 0.,1.)<3.:
             # These fits are display-only unless independently supported vinyl
             # evidence exists. They must never create vinyl-origin points.
             sparse=[v for v in (_rotation_matches(times,period,True,tentative=True),
                                 _rotation_matches(times,period,True,speed_range=RPM_SPEED_RANGE,tentative=True))
-                    if v and .88<=period/v['period']<=1.12]
+                    if v and .97<=period/v['period']<=1.03]
             if sparse:
                 weak.append({**max(sparse,key=lambda v:v['score']),'rpm':rpm})
     return records,weak
@@ -1085,6 +1095,8 @@ def _noise_event_patterns(envelopes, rate):
     smooth=np.convolve(votes,[.5,1,.5],mode='same')
     indices=signal.find_peaks(np.r_[0,smooth,0])[0]-1
     indices=indices[np.argsort(smooth[indices])[::-1]][:18]
+    dense=count>=100 or count/max(len(z)/rate,1.)>=3.
+    shape_rate=float(np.count_nonzero(np.triu(sim>=.72,1))/max(1,len(peaks)*(len(peaks)-1)/2)) if dense else 0.
     found=[]
     for ix in indices:
         center=(bins[ix]+bins[ix+1])/2
@@ -1116,6 +1128,16 @@ def _noise_event_patterns(envelopes, rate):
         # one unrelated shape to another solely through adjacent matches.
         anchor_sim=sim[chain[0],chain[1:]]
         if np.median(anchor_sim)<.65:continue
+        if dense:
+            # Bursts are not impulses. Estimate how often an arbitrary pair
+            # passes the shape gate; require a longer, tighter run in dense noise.
+            from scipy.special import betainc
+            span=max(times[-1]-times[0],period)
+            local_rate=max(count/max(len(z)/rate,1.),np.count_nonzero((peaks/rate>=times[0])&(peaks/rate<=times[-1]))/span)
+            occupancy=min(.95,2*tol*local_rate*max(.10,shape_rate))
+            width=int(rev[-1]+1); n=len(chain)
+            chance=min(1.,count*100*float(betainc(n-2,width-n+1,occupancy)))
+            if n<8 or n/width<.75 or chance>.01 or np.median(anchor_sim)<.75:continue
         # Reject a matching lower-frequency musical rhythm. This check uses
         # the period fitted from events, not a high-band autocorrelation guess.
         low=envelopes[0]; lag=round(period*rate)
@@ -1447,7 +1469,7 @@ def _combine_rotation_evidence(rotation):
     for i,(k,v) in enumerate(measures.items()):
         for l,w in list(measures.items())[i+1:]:
             (agreements if abs(v/w-1)<=.02 else conflicts).append([k,l])
-    rotation['rotation_agreement']={'measurements':measures,'agreeing_pairs':agreements,'conflicting_pairs':conflicts,'relative_weights':{'clicks':5,'noise bursts':3,'surface noise':2}}
+    rotation['rotation_agreement']={'measurements':measures,'agreeing_pairs':agreements,'conflicting_pairs':conflicts,'relative_weights':{'clicks':5,'noise bursts':1.5,'surface noise':1}}
     if best:
         if conflicts or event.get('ambiguous'):
             rotation['certainty']='Tentative'
@@ -1468,7 +1490,8 @@ def _finish_rpm_guess(rotation,source):
         # Prefer qualified trials; pool evidence across excerpts, do not assume
         # click phase continuity across unsampled gaps. Independent vinyl is
         # required before suggesting an RPM from these unaccepted fits.
-        eligible=[t for t in trials if not t.get('tentative_fit')] or trials
+        eligible=[t for t in trials if not t.get('tentative_fit') and not t.get('ambiguous') and not t.get('rhythm_like') and not t.get('alias_of_nominal_rpm') and t.get('candidate_count',0)<100 and abs(t.get('measured_rpm',0)/t['rpm']-1)<=.03]
+        if not eligible:return
         totals={}
         for t in eligible:totals[t['rpm']]=totals.get(t['rpm'],0)+t.get('rank_score',t['score'])
         ranked=sorted(totals,key=totals.get,reverse=True);rpm=ranked[0]
@@ -1507,6 +1530,8 @@ def _consolidate_broadcast(windows):
         if not level:continue
         hz=float(np.median([r['freq'] for r in group])); snr=float(np.median([r['snr'] for r in group]))
         certainty='High' if level==2 and snr>=18 else 'Possible' if level==2 else 'Tentative'
+        nominal=15625. if name=='625-line TV' else 15734.26
+        if abs(hz-nominal)>4.:certainty='Tentative'
         findings.append({'name':name,'label':label,'certainty':certainty,'frequency_hz':round(hz,3),'prominence_db':round(snr,1),'matching_sections':len(group),'tested_sections':len(windows),'frequency_span_hz':round(max(r['freq'] for r in group)-min(r['freq'] for r in group),3)})
     if not findings:
         cutoff=max((w.get('cutoff') or 0) for w in windows)
@@ -1562,13 +1587,14 @@ def _consolidate_fm_pilot(windows, original_rate):
     relative=float(np.median([r['relative'] for r in measured]))
     reliable=bool((len(strong)>=2 or (len(windows)==1 and strong)) and mean_snr>=18)
     confidence='High' if reliable else 'Possible' if strong and (len(strong)>=2 or len(windows)==1) else 'Tentative'
-    label='FM pilot likely' if reliable else 'Possible FM pilot'
+    if abs(deviation)>4. or relative < -90 or len(strong)<max(1,math.ceil(len(windows)/2)):confidence='Tentative'
+    label='FM pilot likely' if confidence=='High' else 'Possible FM pilot'
     detail=(f'Observed a narrow line at {obs:.2f} Hz (standard 19,000.00 Hz; offset {deviation:+.2f} Hz). '
             f'Median local peak prominence {mean_snr:.1f} dB, level {relative:.1f} dB '
             f'relative to channel RMS²; {len(strong)} strong and {len(weak)} tentative '
             f'excerpts among {len(windows)} sampled sections. Strong FM evidence means at least 18 dB '
-            'above the ±7–55 Hz local sidebands, adequate relative level, and persistence '
-            'in both half-sections. The transmitter reference tolerance is roughly ±2 Hz; '
+            'above the ±7–55 Hz local sidebands, sufficient relative level, persistence '
+            'in both half-sections, and a frequency within 4 Hz of nominal. The transmitter reference tolerance is roughly ±2 Hz; '
             'a shifted line might reflect copying speed, clock error or a different tone. '
             'A receiver usually filters out its 19 kHz pilot, so absence does not rule '
             'out FM. 38 kHz suppressed subcarrier is NOT measured in this 44.1 kHz analysis path.')
@@ -2318,12 +2344,12 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     for feature in fingerprints.get('known',[]):
         if feature.get('type')!='tone' or feature.get('frames',0)<3 or feature.get('prominence_db',0)<24 or feature.get('level_dbfs',-200)<-100:continue
         hz=feature['frequency_hz']; nom=feature.get('nominal_hz')
-        if nom==19000 and abs(hz-19000)<=180 and pilot.get('certainty')=='Not detected':
+        if nom==19000 and abs(hz-19000)<=4 and pilot.get('certainty')=='Not detected':
             if pilot.get('result')=='Conflicting pilot-like frequencies':continue
-            pilot={**verdict('Possible persistent FM pilot','Possible',f"Full-recording screening found a stable {hz:.2f} Hz line in {feature['frames']}/{feature['tested_frames']} frames."),'metrics':{'measured_hz':hz,'nominal_hz':19000,'prominence_db':feature['prominence_db'],'pilot_tier':'full_scan','strong_sections':feature['frames']}}
-        if nom in (15625,15734.26) and abs(hz-nom)<=30 and broadcast.get('certainty') not in ('High','Possible'):
+            pilot={**verdict('Possible persistent FM pilot','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line in {feature['frames']}/{feature['tested_frames']} frames."),'metrics':{'measured_hz':hz,'nominal_hz':19000,'prominence_db':feature['prominence_db'],'pilot_tier':'full_scan','strong_sections':feature['frames']}}
+        if nom in (15625,15734.26) and abs(hz-nom)<=4 and broadcast.get('certainty') not in ('High','Possible'):
             name='NTSC-type' if nom==15734.26 else 'PAL/SECAM-type'
-            broadcast={**verdict('Possible '+name+' TV interference','Possible',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db']}}
+            broadcast={**verdict('Possible '+name+' TV interference','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db']}}
     base_refs=reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"])
     wide_refs=wide_reference_candidates(fingerprints,base_refs,rotation)
     if wide_refs:

@@ -223,17 +223,17 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     event_valid=transport['event_record']
     texture_valid=transport['texture_record']
     if event_valid:
-        w=max(0.,3.0-existing)
+        w=max(0.,1.5-existing)
         if w:add('Vinyl / Record',w,f"Similar noise bursts independently fitted a {event['measured_rpm']:.2f} RPM interval in {event['matched_sections']} of {event['tested_sections']} excerpts; musical attacks can imitate these events.",'support',test='rotation')
         existing+=w
     if texture_valid:
-        target=2.0
+        target=1.0
         w=max(0.,target-existing)
         if w:add('Vinyl / Record',w,f"Broadband high-frequency noise repeats every {texture['period_s']:.3f} seconds (about {texture['measured_rpm']:.1f} RPM) in {texture['matched_sections']} of {texture['tested_sections']} excerpts. Repetition is compatible with a rotating record but not proof.",'specific' if w>=4 else 'support',test='rotation')
         existing+=w
     agreement=rotation.get('rotation_agreement') or {}
     if agreement.get('agreeing_pairs') and not agreement.get('conflicting_pairs') and not event.get('ambiguous') and existing>0 and (valid_rotation or (event_valid and texture_valid)):
-        add('Vinyl / Record',min(2.,max(0.,10.5-existing)), 'Different rotation measurements agree within 2%; limited additional support because they use the same recording.', 'support',test='rotation')
+        add('Vinyl / Record',min(1. if valid_rotation else .5,max(0.,10.5-existing)), 'Different rotation measurements agree within 2%; limited additional support because they use the same recording.', 'support',test='rotation')
 
     if transport['cassette_candidate']:
         if transport['far_from_standard'] and not (surface.get('certainty') in CONFIRMED and 'crackle' in s and not s.startswith('no ')):
@@ -362,7 +362,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     disc_crackle=surface.get('certainty') in CONFIRMED and 'crackle' in s and not s.startswith('no ')
     disc_wow=corroborated_wow
     repeat_rpm=sum(bool(f.get('strict')) for f in rotation.get('click_matches',[]) if nominal_rpm is not None and abs((_number(f.get('rpm'),0))-nominal_rpm)<.2)>=2
-    strong_disc=bool((texture_valid and texture.get("certainty") in CONFIRMED) or (disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
+    strong_disc=bool((disc_pattern and (disc_crackle or disc_wow or repeat_rpm)) or (disc_crackle and rotation.get('certainty') in ('High','Strong','Possible') and disc_wow))
     if variable and strong_disc:
         context.insert(0,'Both credible head-alignment and corroborated disc signatures are present; a record copied to tape is plausible.')
 
@@ -549,6 +549,27 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if fm_gate and qualified(19000,'notch') and not pilot_found and not rds_real:
         add('FM radio',1.0,'A persistent, two-sided 19 kHz suppression notch with FM-compatible bandwidth is a weak receiver-filter clue.',test='pilot_notch')
 
+    # A codec/filter edge, stereo noise, notch, or weak/shifted line alone
+    # cannot identify FM. Preserve observations in context rather than letting
+    # a collection of nonspecific clues become a broadcast origin.
+    pilot_hz=_number((pilot.get('metrics') or {}).get('measured_hz'))
+    fm_verified=bool(rds_real or (direct_pilot and pilot.get('certainty') in CONFIRMED
+                         and pilot_hz is not None and abs(pilot_hz-19000)<=4.))
+    if not fm_verified:
+        if fm_gate:fm_codec_status+='; no FM origin credit without a strong pilot or decoded RDS'
+        removed=[c for c in contributions['FM radio'] if c['points']>0]
+        if removed:
+            context.append('FM-compatible features were measured, but an encoder cutoff or other processing can imitate them. Without a strong near-nominal pilot or decoded RDS, they earn no FM origin points.')
+            scores['FM radio']-=sum(c['points'] for c in removed)
+            contributions['FM radio']=[c for c in contributions['FM radio'] if c['points']<=0]
+            evidence['FM radio']=[]; evidence_strengths['FM radio']=[]
+    # A weak TV-like line is a diagnostic observation, not a medium verdict.
+    if tv_found and not tv_strong:
+        scores['TV / Video signal']=0.
+        contributions['TV / Video signal']=[]
+        evidence['TV / Video signal']=[]; evidence_strengths['TV / Video signal']=[]
+        context.append('A weak or shifted TV-like tone is not enough to identify a TV-related source.')
+
     if variable and len(tape_families)>=2 and not strong_disc and scores['Vinyl / Record']>=scores['Cassette / Tape'] and scores['Vinyl / Record']-scores['Cassette / Tape']<=1.0:
         adjustment=max(-1.5,scores['Cassette / Tape']-.25-scores['Vinyl / Record'])
         scores['Vinyl / Record']+=adjustment
@@ -558,7 +579,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     strongest=max(scores.values())
     if strongest<.6:
-        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
+        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
 
     winner=max(LABELS,key=lambda item:scores[item])
     points=scores[winner]
@@ -674,7 +695,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                        'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),
                        'score_margin':round(margin,2),'independent_supports':independent,
                        'specific_supports':specific,'confidence_percent':int(percent),
-                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,
+                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,
                        'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,
                        'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,
                        'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),

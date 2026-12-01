@@ -119,9 +119,9 @@ def rotation_assessment(item):
     if best and (not weak_click or any('clicks' in pair for pair in item.get('rotation_agreement',{}).get('agreeing_pairs',[]))):
         rpm=click_rpm; method='Matched clicks'; strong=item.get('certainty') in ('High','Strong')
     elif event_rpm and (not noise_rpm or texture.get('event_first_agreement')):
-        rpm=event_rpm; method='Matched noise bursts'; strong=bool(texture.get('event_first_agreement') and texture.get('certainty') in ('High','Strong'))
+        rpm=event_rpm; method='Matched noise bursts'; strong=False
     elif noise_rpm:
-        rpm=noise_rpm; method='Repeating surface noise'; strong=texture.get('certainty') in ('High','Strong')
+        rpm=noise_rpm; method='Repeating surface noise'; strong=False
     elif best:
         rpm=click_rpm; method='Matched clicks'; strong=False
     else:
@@ -233,7 +233,7 @@ def rotation_html(item, compact=False, show_graph=True):
     agreement=item.get('rotation_agreement') or {}
     if agreement.get('measurements'):
         measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())
-        output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Relative evidence priority: sharp clicks (5), similar noise bursts (3), continuous noise texture (2). These are heuristic priorities, not probabilities; musical rhythm can mimic all three.')
+        output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Evidence priority: sharp clicks, then similar noise bursts, then continuous noise texture. Noise-only repetition remains tentative; musical rhythm can mimic all three.')
     mech=item.get('mechanical_interpretation') or {}
     if mech:
         explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No vinyl rotation points: the timing or disc evidence is insufficient.')
@@ -352,10 +352,11 @@ def frequency_conclusion(m,gates,result=None):
     if gates.get('fm_cutoff_qualifies'):
         category=gates.get('fm_codec_category'); codec=str(m.get('stored_codec') or 'lossy codec').upper(); rate=number('codec_bitrate_kbps')
         if category=='ambiguous':
-            parts.append(f'This is FM-compatible, but {codec}'+(f' at {rate:.0f} kbps' if rate else '')+' could explain the same edge; partial FM credit')
-        elif category=='encoder_match': parts.append('The edge closely matches the declared encoder filter; limited FM credit')
+            parts.append(f'This is FM-compatible, but {codec}'+(f' at {rate:.0f} kbps' if rate else '')+' could explain the same edge')
+        elif category=='encoder_match': parts.append('The edge closely matches the declared encoder filter')
         elif category=='earlier_filter': parts.append('The edge lies below the declared encoder filter, supporting an earlier FM-compatible bandwidth limit')
         else: parts.append('The edge supports FM-compatible bandwidth')
+        if gates.get('fm_origin_verified') is False: parts.append('No FM origin points: bandwidth alone is not specific to radio; a strong near-standard pilot or decoded RDS is required')
     elif n and broad is not None and broad>=math.ceil(n*.5) and not gates.get('rds_validated'): parts.append(f'Broad energy above 18 kHz in {int(broad)}/{int(n)} excerpts weighs against ordinary FM')
     else: parts.append('No qualifying FM bandwidth pattern')
     if n and broad==0 and gates.get('fm_cutoff_qualifies'): parts.append('No conflicting broad energy above 18 kHz')
@@ -414,12 +415,12 @@ def bandwidth_html(item,source=None,compact=False):
 # These explanations describe the actual scoring rules, not an independent model.
 TESTS={
  'bandwidth':('Frequency response / channel bandwidth','Sharp bandwidth limits can support radio reception; a gradual treble decline can weakly favour tape. The guide below explains the measured ranges.'),
- 'fm_reception':('FM stereo reception noise','Diffuse L−R noise in quiet, correlated passages can weakly support FM with a compatible cutoff (1 point for one excerpt, 2 for repeated excerpts). Music mixing, tape and codec effects can mimic this; variation is descriptive, not a separate score.'),
- 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Weak residuals require corroborating bandwidth. Validated RDS supersedes pilot points.'),
- 'tv':('TV scanning signals','A stable 15,625 or 15,734.26 Hz scan tone supports TV-related equipment (1.5, 5.5 or 12 points). Nearby-screen interference is also possible.'),
- 'notch':('10 kHz broadcast-filter dip','A repeatable notch weakly supports a filtered broadcast path (up to 2 FM points with compatible bandwidth), not a particular station.'),
+ 'fm_reception':('FM stereo reception noise','Diffuse L−R noise in quiet, correlated passages is a nonspecific clue. Without a strong pilot or decoded RDS it adds no FM origin points. Music mixing, tape and codec effects can mimic it.'),
+ 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Weak residuals and shifted or uncertain tones add no origin points. A strong near-standard pilot is required unless validated RDS establishes an FM stage.'),
+ 'tv':('TV scanning signals','Only a strong stable near-standard scan tone supports a TV-related stage. Weak or shifted lines are observations only. Nearby-screen interference is also possible.'),
+ 'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
- 'rotation':('Record rotation','Qualified repeating clicks are strongest, followed by similar noise bursts and continuous noise texture. Agreement gives limited additional support; overlapping evidence is capped. Musical rhythm or processing can imitate repetition.'),
+ 'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical rhythm or processing can imitate repetition.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
