@@ -43,7 +43,7 @@ def record_speed_reference(rotation):
     measured=_number(m.get('measured_rpm'))
     standard=record_speed_nominal(measured)
     if nominal is None or standard is None or abs(standard-nominal)>.2:return False
-    return any(abs(_number(f.get('rpm'),-999)-nominal)<.2 and _number(f.get('measured_rpm'),0)>0
+    return any(not f.get('rhythm_like') and abs(_number(f.get('rpm'),-999)-nominal)<.2 and _number(f.get('measured_rpm'),0)>0
                for f in r.get('click_matches',[]))
 
 
@@ -145,6 +145,63 @@ def _fm_codec_weight(cutoff, response, metadata):
     if declared is not None and abs(declared-observed)<=1.25:
         return min(base,1.0),f'FM-compatible bandwidth, but the measured edge is close to the declared {declared:.2f} kHz encoder low-pass','encoder_match'
     return min(base,2.0),'FM-compatible bandwidth, but potentially attributable to lossy encoding; no decisive encoder-filter distinction','ambiguous'
+
+
+def digital_origin_evidence(response, metadata, stereo, phase, wow, hiss, analog):
+    """Reuse measured evidence; cleanliness is not proof of a digital master.
+
+    A spectral family is capped at two points (wide content and filtering
+    overlap). Missing measurements and the storage codec never earn points.
+    """
+    checks=[]
+    def check(test, points, reason, qualified, measured):
+        checks.append(dict(test=test, available_points=points, qualified=bool(qualified),
+                           reason=reason, measurement=measured))
+    features=response.get('excerpt_measurements') or []
+    high=[v for v in features if v.get('broad_high_content') and not v.get('upper_noise_like')
+          and _number(v.get('upper_mid_correlation'),0)>=.35
+          and _number(v.get('upper_variation_db'),0)>=4.]
+    check('digital_highs',2.,'Substantial, varying 18–20 kHz energy tracks the programme in multiple excerpts; this supports a wideband digital-compatible path, but vinyl can also carry it.',
+          len(high)>=2 and len(high)>=math.ceil(len(features)/2),
+          f'{len(high)} of {len(features)} measured excerpts contain qualifying programme-like upper-band energy.')
+    # A very low *measured* upper-band level in quiet passages is evidence of
+    # cleanliness, not an estimate of the full-band noise floor. Exclude exact
+    # or near-digital silence (which could be inserted during editing).
+    quiet_sections=0; quiet_total=0; quiet_low=0
+    for section in (analog.get('hiss') or {}).get('sections',[]):
+        if not section.get('usable'):continue
+        vals=[_number(v.get('noise_dbfs')) for v in section.get('quiet_readings',[])]
+        vals=[v for v in vals if v is not None and v>-120]
+        low=sum(v<=-75 for v in vals)
+        quiet_total+=len(vals); quiet_low+=low
+        if len(vals)>=3 and low>=math.ceil(.8*len(vals)):quiet_sections+=1
+    check('digital_floor',2.,'Repeated quiet passages have very low measured 4.8–7.4 kHz energy; a clean or noise-reduced analog transfer can also do this.',
+          quiet_sections>=2 and quiet_total>=6 and quiet_low>=.8*quiet_total and hiss.get('certainty') not in USABLE,
+          f'{quiet_low} of {quiet_total} non-silent quiet one-second readings at or below −75 dBFS; {quiet_sections} qualifying excerpts.')
+    wm=wow.get('metrics') or {}
+    stable=[v for v in (analog.get('wow') or {}).get('sections',[]) if v.get('result')=='No clear wobble'
+            and _number(v.get('rms_cents'),999)<=.35 and _number(v.get('nominal_hz'),0)>0]
+    rms=_number(wm.get('rms_cents'))
+    check('digital_stability',1.,'Tracked reference pitch is exceptionally stable in multiple excerpts; the reference may have been added during a later transfer.',
+          wow.get('result')=='No clear wobble' and rms is not None and rms<=.35 and len(stable)>=2 and wm.get('reference_type')!='musical_harmonics',
+          f'{len(stable)} stable reference excerpts; reported RMS pitch variation {rms if rms is not None else "unavailable"} cents.')
+    pm=phase.get('metrics') or {}; sm=stereo.get('metrics') or {}
+    corr=_number(sm.get('median_correlation')); aligned=_number(pm.get('aligned_corr')); balance=_number(pm.get('level_difference_db'))
+    bands=[_number(v) for v in (pm.get('band_corr') or {}).values()]
+    alignment=analog.get('alignment') or {}
+    check('digital_stereo',1.,'Low interchannel correlation across measured bands with balanced channel levels is compatible with a clean stereo mix; it does not measure physical crosstalk or prove digital origin.',
+          metadata.get('channels')==2 and stereo.get('result')=='Stereo' and phase.get('result')=='Distinct stereo channels' and _number(pm.get('sampled_sections'),0)>=2 and corr is not None and abs(corr)<=.15 and aligned is not None and abs(aligned)<=.2 and balance is not None and abs(balance)<=6 and len(bands)>=3 and all(v is not None and abs(v)<=.25 for v in bands) and not alignment.get('fixed_sections') and not alignment.get('variable_sections'),
+          f'Median L/R correlation {corr if corr is not None else "unavailable"}; strongest short-lag correlation {aligned if aligned is not None else "unavailable"}.')
+    # A persistent sharp upper edge in a lossless file can reflect deliberate
+    # filtering, but not a codec setting or the imposed sampling ceiling.
+    edges=[v for v in features if _number(v.get('extended_edge_khz'),0)>=18 and _number(v.get('extended_edge_khz'),0)<=19.5 and _number(v.get('extended_edge_drop_db'),0)>=30]
+    centers=[v['extended_edge_khz'] for v in edges]
+    codec=str(metadata.get('codec','')).lower()
+    lossless=codec.startswith('pcm_') or codec in ('flac','alac','wavpack','ape')
+    check('digital_filter',1.,'A repeatable steep upper-band filter in a lossless file is compatible with digital filtering or earlier processing; the original recording medium remains uncertain.',
+          lossless and not response.get('sample_rate_limited') and not response.get('encoder_lowpass_khz') and _number(response.get('nyquist_khz'),0)>=21 and len(edges)>=2 and len(edges)>=math.ceil(len(features)/2) and max(centers,default=0)-min(centers,default=0)<=.25,
+          f'{len(edges)} qualifying sharp 18–19.5 kHz edges in {len(features)} excerpts; stored codec {codec or "unknown"}.')
+    return checks
 
 
 def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
@@ -577,9 +634,31 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         contributions['Vinyl / Record'].append({'points':round(adjustment,2),'reason':reason,'strength':'conflict adjustment','test':'conflict'})
         context.insert(0,reason)
 
+    # Digital-compatible properties must corroborate across distinct families.
+    # Do not mistake a cleaned-up copy of a clearly identified medium for a
+    # digital original. A codec alone and absent analog findings earn nothing.
+    digital_checks=digital_origin_evidence(response,metadata,stereo,phase,wow,hiss,analog)
+    qualified=[v for v in digital_checks if v['qualified']]
+    spectral=[v for v in qualified if v['test'] in ('digital_highs','digital_filter')]
+    distinct=[v for v in qualified if v['test'] not in ('digital_highs','digital_filter')]
+    if spectral:distinct.append(max(spectral,key=lambda v:v['available_points']))
+    other_leader=max(scores.values())
+    protected=bool(other_leader>=4 or fm_verified or tv_strong or valid_rotation or disc_crackle or variable)
+    eligible=len(distinct)>=2 and any(v['test'] in ('digital_highs','digital_floor') for v in distinct) and not protected
+    applied={v['test'] for v in distinct} if eligible else set()
+    for v in digital_checks:
+        v['applied_points']=v['available_points'] if v['test'] in applied else 0.
+        if v['applied_points']:
+            add('Digital source',v['applied_points'],v['reason'],test=v['test'])
+    digital_note=('Digital-compatible measurements agree; they do not establish a digital original.' if eligible else
+                  'Digital scoring withheld because stronger medium-specific evidence is present.' if protected else
+                  'Digital scoring requires at least two distinct measured clue families, including clean quiet passages or programme-like upper-band content. Missing clues and storage format alone earn no points.')
+    if qualified:context.append(digital_note)
+    digital_report={'checks':digital_checks,'conclusion':digital_note,'qualified_families':len(distinct)}
+
     strongest=max(scores.values())
     if strongest<.6:
-        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
+        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'digital_evidence':digital_report,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
 
     winner=max(LABELS,key=lambda item:scores[item])
     points=scores[winner]
@@ -592,7 +671,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     media=('Vinyl / Record','Cassette / Tape'); transmissions=('FM radio','AM radio','TV / Video signal')
     def confidence(name):
         pts=scores[name]
-        if name=='Digital source': return 38 if pts>=1.5 else 32
+        if name=='Digital source':
+            competitor=max(scores[x] for x in LABELS if x!=name)
+            return min(65,round(35+30*min(1.,pts/6)*pts/(pts+max(0.,competitor)+1.)))
         competitors=media if name in media else transmissions
         competitor=max((scores[x] for x in competitors if x!=name),default=0)
         dominance=pts/(pts+max(0,competitor)+2.7) if pts>0 else 0
@@ -657,7 +738,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         return 'Stronger evidence' if confidence(stage)>=70 else 'Possible'
     ranked_stages=[{'source':x,'score':round(scores[x],2),'confidence':confidence(x),
                     'certainty':stage_certainty(x),
-                    'evidence':evidence[x], 'stage':'Physical medium' if x in media else 'Broadcast / transmission' if x in transmissions else 'Unresolved source'} for x in selected]
+                    'evidence':evidence[x], 'stage':'Physical medium' if x in media else 'Broadcast / transmission' if x in transmissions else 'Digital-compatible source'} for x in selected]
     if len(selected)>1:
         if any(x in media for x in selected) and any(x in transmissions for x in selected):
             context.insert(0,'A physical medium and broadcast transmission may coexist: a record or tape may have been played on radio or TV, or a broadcast may have been recorded onto tape or disc. Their sequence is unknown.')
@@ -666,8 +747,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if tentative_secondary:
             context.insert(0,'The additional stage is tentative; its independent evidence is compatible with the leading interpretation but does not confirm a combined recording history.')
     if winner=='Digital source':
-        certainty='Tentative'
-        result='Best guess: Digital source'
+        certainty='Possible' if percent>=48 else 'Tentative'
+        result=('Possible ' if certainty=='Possible' else 'Tentative ')+'Digital source'
     else:
         certainty='High' if percent>=70 and (specific or independent>=2) else 'Possible' if percent>=48 else 'Tentative'
         result=('Likely ' if certainty=='High' else 'Possible ' if certainty=='Possible' else 'Tentative ')+winner
@@ -690,7 +771,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     return {'result':result,'certainty':certainty,'detail':' '.join(detail_parts),
             'evidence':evidence[winner], 'supported_stages':ranked_stages, 'context':context, 'score_contributions':contributions,
             'alternative':runner,'guess_percent':int(percent),
-            'fallback_guess':winner=='Digital source',
+            'fallback_guess':False,'digital_evidence':digital_report,
             'metrics':{'clue_scores':{k:round(v,2) for k,v in ordered},
                        'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),
                        'score_margin':round(margin,2),'independent_supports':independent,

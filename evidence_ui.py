@@ -106,7 +106,8 @@ def rotation_assessment(item):
     """Presentation-only synthesis; never modify the underlying engine evidence."""
     texture=item.get('surface_rotation') or {}
     nominal,fits=_selected_rotation_fits(item)
-    best=max(fits,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))),default=None)
+    clean=[v for v in fits if not v.get('rhythm_like')]
+    best=max(clean or fits,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))),default=None)
     click_rpm=(best.get('measured_rpm') or 60/best['period_s']) if best else None
     noise_rpm=texture.get('measured_rpm')
     if not isinstance(noise_rpm,(int,float)) or not math.isfinite(noise_rpm) or noise_rpm<=0:noise_rpm=None
@@ -136,6 +137,8 @@ def rotation_assessment(item):
     certainty='Tentative' if uncertain else 'High'
     prefix='Possible' if uncertain else 'Likely'
     headline=f'{prefix} {label} RPM' if near else f'Possible mechanical repetition at {rpm:.1f} RPM'
+    if best and not clean and method=='Matched clicks':
+        headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
     return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
 
 
@@ -198,7 +201,7 @@ def rotation_graph_html(item):
     graph=''
     # Display one clear run per selected excerpt/fit using the shared layout.
     for fit in sorted(selected,key=lambda v:v.get('start_seconds') or 0):
-        title='Matched click locations'
+        title='Matched click locations — musical rhythm suspected' if fit.get('rhythm_like') else 'Matched click locations'
         if len(selected)>1:title+=' · '+timestamp(fit.get('start_seconds'))
         groups=fit.get('phase_groups') or []
         if len(groups)>1:
@@ -234,6 +237,21 @@ def rotation_html(item, compact=False, show_graph=True):
     if agreement.get('measurements'):
         measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())
         output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Evidence priority: sharp clicks, then similar noise bursts, then continuous noise texture. Noise-only repetition remains tentative; musical rhythm can mimic all three.')
+    screened=[v for v in (item.get('speed_trials') or [])+(item.get('click_matches') or []) if (v.get('musical_screen') or {}).get('checked_events')]
+    rejected=item.get('rhythm_rejected') or []
+    if screened or rejected:
+        flagged=[v for v in screened if v.get('rhythm_like')]
+        candidate=max(flagged or screened,key=lambda v:(v['musical_screen'].get('checked_events',0),v.get('rank_score',0)),default=None)
+        notes=[]
+        if candidate:
+            m=candidate['musical_screen'];notes.append(f"{candidate.get('measured_rpm',candidate.get('rpm',0)):.2f} RPM: {m['music_onset_fraction']*100:.0f}% of {m['checked_events']} checked events coincide with musical attacks; {m['sharp_fraction']*100:.0f}% have concentrated impulse energy and {m['quiet_fraction']*100:.0f}% occur in quiet surroundings; {m['one_channel_fraction']*100:.0f}% are substantially stronger in one channel.")
+            if m.get('related_bpm'):notes.append(f"Related musical onset rate about {m['related_bpm']:.1f} BPM (not a verified musical tempo).")
+            if candidate.get('rhythm_like'):notes.append('Pattern resembles musical percussion; no vinyl RPM points or speed reference from this fit.')
+            else:notes.append('No strong musical-rhythm warning for this fit; not proof of a record.')
+        if rejected:
+            values=sorted({(v.get('method','noise'),round(v.get('rpm',0),1)) for v in rejected})
+            notes.append('Noise patterns rejected for musical rhythm: '+', '.join(f'{method} at {rpm:g} RPM' for method,rpm in values[:8])+'.')
+        output+=heading('Musical rhythm interference',' '.join(notes))
     mech=item.get('mechanical_interpretation') or {}
     if mech:
         explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No vinyl rotation points: the timing or disc evidence is insufficient.')
@@ -283,14 +301,16 @@ def rotation_html(item, compact=False, show_graph=True):
     return output+('<details class="ac-raw ac-click-measurements"><summary>'+esc(label)+'</summary>'+content+'</details>')
 
 
-def analog_html(item,include_scores=True, origin=None, tests=None):
+def analog_html(item,include_scores=True, origin=None, tests=None, sections_out=None):
     d=item.get('analog_measurements') or {}; out=''
     if not d:return ''
     components=item.get('component_results') or {}
     def section(group,title,body,contents,conclusion):
         if tests is not None and group not in tests:return ""
         if origin is None:return heading(title,body,contents)
-        return origin_section(origin,group,title,contents,conclusion)
+        markup=origin_section(origin,group,title,contents,conclusion)
+        if sections_out is not None:sections_out[group]=markup
+        return markup
     surf=(d.get('surface') or {}).get('sections',[])
     out+=section('crackle','Surface crackle and pops',f'{components.get("crackle") or "Unavailable"}. Sharp, irregular clicks and crackly quiet passages favour disc surface wear; percussion, clipping and digital glitches can imitate them. Counts below use the stronger channel in each excerpt.',table(('Excerpt start','Channel','Active 0.5 s frames','Crackly frames','Quiet crackly frames','Upper-band quiet impulses','Click candidates','Quiet clicks','Irregular'),[(timestamp(v.get('start')),v.get('channel') or 'Unknown',v.get('frames'),v.get('crackly_frames'),v.get('quiet_frames'),v.get('upper_band_quiet_frames',0),v.get('clicks'),v.get('quiet_clicks'),'Yes' if v.get('irregular') else 'No') for v in surf]),components.get('crackle') or 'Not measurable')
     hs=(d.get('hiss') or {}).get('sections',[])
@@ -420,7 +440,7 @@ TESTS={
  'tv':('TV scanning signals','Only a strong stable near-standard scan tone supports a TV-related stage. Weak or shifted lines are observations only. Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
- 'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical rhythm or processing can imitate repetition.'),
+ 'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical onset coincidences and short-impulse characteristics screen for percussion before a fit can support vinyl; rhythm or processing can still imitate repetition.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
@@ -434,6 +454,11 @@ TESTS={
  'am_stereo':('AM stereo identification candidates','Persistent low-frequency stereo-difference tones at historical AM ID frequencies support AM only alongside a compatible narrow filter.'),
  'am_whistle':('AM whistle / suppression notch','Persistent 9 or 10 kHz tones or two-sided notches weakly corroborate an AM-compatible path.'),
  'pilot_notch':('FM pilot suppression notch','A two-sided dip near 19 kHz can support an FM receiver filter when bandwidth is independently compatible.'),
+ 'digital_highs':('Programme-like upper frequencies','Up to 2 digital points for substantial varying 18–20 kHz content correlated with programme audio in multiple excerpts; noise alone is insufficient.'),
+ 'digital_floor':('Low measured quiet-band level','Up to 2 digital points for consistently low 4.8–7.4 kHz energy in actual non-silent quiet passages, not for missing hiss measurements.'),
+ 'digital_stability':('Stable measured reference pitch','Up to 1 digital point for exceptionally stable tracked technical references in multiple excerpts; missing wow measurements do not qualify.'),
+ 'digital_stereo':('Distinct stereo mix','Up to 1 digital point for low measured cross-channel correlation across multiple bands and balanced channels; this is not a direct crosstalk test.'),
+ 'digital_filter':('Sharp upper-band filtering','Up to 1 digital point for repeatable steep upper-band filtering in lossless audio; a codec setting or sample-rate limit alone does not qualify. Combined spectral points are capped at 2.'),
  'fallback':('Digital fallback','No distinctive evidence means origin undetermined, not a digital master.'),
 }
 SOURCES=('Vinyl / Record','Cassette / Tape','FM radio','AM radio','TV / Video signal','Digital source')
@@ -458,7 +483,7 @@ def origin_section(item,test,title,data,conclusion):
         conclusion=str(conclusion or 'Not measurable')+'. Channel evidence is included in the bandwidth score'
     else:
         conclusion=str(conclusion or 'Not measurable')+'. No qualifying support from this test'
-    return ('<div class="ac-data-section" data-origin-test="'+esc(test)+'"><div class="ac-measure-head">'+esc(title)+'</div><p>'+esc(TESTS[test][1])+'</p>'+data+'<p><strong>Conclusion:</strong> '+esc(conclusion.rstrip('.'))+'.</p><p class="ac-applied-weight"><strong>Applied weight: '+esc(applied)+'.</strong></p></div>')
+    return ('<div class="ac-data-section ac-origin-'+('positive' if supported else 'negative' if opposed else 'nil')+'" data-origin-test="'+esc(test)+'"><div class="ac-measure-head">'+esc(title)+'</div><div class="ac-origin-score">'+esc(applied if supported or opposed else 'NIL — 0 points')+'</div><p>'+esc(TESTS[test][1])+'</p>'+data+'<p><strong>Conclusion:</strong> '+esc(conclusion.rstrip('.'))+'.</p><p class="ac-applied-weight"><strong>Applied weight: '+esc(applied)+'.</strong></p></div>')
 
 def finding_data(item):
     notes=item.get('observations') or []
@@ -483,26 +508,51 @@ def origin_details(item, frequency_graphs=""):
                     'No validated RDS groups decoded')
             return origin_section(item,test,TESTS[test][0],finding_data({'metrics':metrics}),result)
         return origin_section(item,test,TESTS[test][0],finding_data(measured),str(measured.get('result') or 'No detailed measurement saved')+' ('+str(measured.get('certainty') or 'unavailable')+')')
-    out=origin_group('Frequency response — FM, AM and tape',frequency_graphs+bandwidth_html(item.get('frequency_clue') or {},source=item,compact=True))
+    sections=[]
+    def add(test,group,markup):
+        if markup:sections.append((test,group,markup))
+    add('bandwidth','Frequency response — FM, AM and tape',frequency_graphs+bandwidth_html(item.get('frequency_clue') or {},source=item,compact=True))
     reception=findings.get('FM stereo reception') or {}
     reception_data=finding_data(reception)+table(('Excerpt','Frames tested','Quiet correlated frames','Noise candidates','High-band L−R / L+R (dB)','Mid-band L−R / L+R (dB)','Side flatness','Side ratio variation (dB)'),[(i+1,v.get('tested_frames'),v.get('eligible_frames'),v.get('candidate_frames'),f(v.get('median_side_mid_high_db')),f(v.get('median_side_mid_low_db')),f(v.get('median_side_flatness'),3),f(v.get('side_ratio_spread_db'))) for i,v in enumerate(reception.get('excerpt_measurements') or [])])
-    out+=origin_group('Tests supporting FM radio',''.join(measured_section(t,k) for t,k in [('pilot','FM stereo pilot'),('notch','NDR-style 10 kHz dip'),('rds','RDS / RadioText')])+origin_section(item,'fm_reception',TESTS['fm_reception'][0],reception_data,reception.get('result') or 'Not measurable'))
+    for test,key in [('pilot','FM stereo pilot'),('notch','NDR-style 10 kHz dip'),('rds','RDS / RadioText')]:
+        add(test,'Tests supporting FM radio',measured_section(test,key))
+    add('fm_reception','Tests supporting FM radio',origin_section(item,'fm_reception',TESTS['fm_reception'][0],reception_data,reception.get('result') or 'Not measurable'))
     stereo=findings.get('Stereo format') or item.get('channel_format') or {}
     features=(item.get('spectral_fingerprints') or {}).get('known',[])
     def related(test,values):
         return origin_section(item,test,TESTS[test][0],fingerprint_table(values),f'{len(values)} persistent candidate(s)' if values else 'No qualifying candidate')
-    out+=origin_group('FM receiver-filter evidence',related('pilot_notch',[v for v in features if v.get('type')=='notch' and v.get('nominal_hz')==19000]))
-    out+=origin_group('Tests supporting AM radio',origin_section(item,'phase',TESTS['phase'][0],finding_data(stereo),str(stereo.get('result') or 'Unavailable'))+related('am_stereo',[v for v in features if v.get('nominal_hz') in (5,10,15,25) and v.get('channel')=='L-R'])+related('am_whistle',[v for v in features if v.get('nominal_hz') in (9000,10000)]))
-    out+=origin_group('Tests supporting TV / video',measured_section('tv','Radio / TV signals'))
-    wear=item.get('analog_wear') or {}
-    vinyl=analog_html(wear,include_scores=False,origin=item,tests={'crackle','rumble'})
-    rot=item.get('rotation_evidence') or {}
-    if rot:vinyl=origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rotation_display(rot)[0] or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else ''))+vinyl
-    out+=origin_group('Tests supporting vinyl',vinyl)
-    out+=origin_group('Tests supporting cassette / tape',analog_html(wear,include_scores=False,origin=item,tests={'hiss','alignment','dropouts','treble'}))
+    add('pilot_notch','FM receiver-filter evidence',related('pilot_notch',[v for v in features if v.get('type')=='notch' and v.get('nominal_hz')==19000]))
+    add('phase','Tests supporting AM radio',origin_section(item,'phase',TESTS['phase'][0],finding_data(stereo),str(stereo.get('result') or 'Unavailable')))
+    add('am_stereo','Tests supporting AM radio',related('am_stereo',[v for v in features if v.get('nominal_hz') in (5,10,15,25) and v.get('channel')=='L-R']))
+    add('am_whistle','Tests supporting AM radio',related('am_whistle',[v for v in features if v.get('nominal_hz') in (9000,10000)]))
+    add('tv','Tests supporting TV / video',measured_section('tv','Radio / TV signals'))
+    wear=item.get('analog_wear') or {}; rot=item.get('rotation_evidence') or {}
+    if rot:add('rotation','Tests supporting vinyl',origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rotation_display(rot)[0] or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else '')))
+    analog_sections={}
+    analog_html(wear,include_scores=False,origin=item,sections_out=analog_sections)
+    for test in ('crackle','rumble','hiss','alignment','dropouts','treble','wow'):
+        group='Tests supporting vinyl' if test in ('crackle','rumble') else 'Tests distinguishing vinyl and tape' if test=='wow' else 'Tests supporting cassette / tape'
+        add(test,group,analog_sections.get(test,''))
     if any(test_points(item,'tape_corroboration').values()):
-        out+=origin_group('Corroborating tape characteristics',origin_section(item,'tape_corroboration',TESTS['tape_corroboration'][0],table(('Evidence',),[(v['reason'],) for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='tape_corroboration']),'Independent mechanical effects agree'))
-    out+=origin_group('Tests distinguishing vinyl and tape',analog_html(wear,include_scores=False,origin=item,tests={'wow'}))
+        add('tape_corroboration','Corroborating tape characteristics',origin_section(item,'tape_corroboration',TESTS['tape_corroboration'][0],table(('Evidence',),[(v['reason'],) for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='tape_corroboration']),'Independent mechanical effects agree'))
+    digital=item.get('digital_evidence') or {}
+    for v in digital.get('checks',[]):
+        test=v['test'];add(test,'Tests supporting digital',origin_section(item,test,TESTS[test][0],table(('Measured evidence','Finding'),[(v['measurement'],'Qualifies' if v['qualified'] else 'Insufficient evidence')]),digital.get('conclusion') or 'Digital-compatible evidence'))
+    # Classify by actual applied points, not by a detector's positive label.
+    # A test can support one origin while opposing another; preserve both.
+    def tier(test):
+        pts=test_points(item,test).values()
+        return 0 if any(v>0 for v in pts) else 1 if any(v<0 for v in pts) else 2
+    out=''
+    for index,title in enumerate(('Positive findings — points awarded','Contrary findings — points deducted','NIL findings — no points awarded')):
+        entries=[(t,g,m) for t,g,m in sections if tier(t)==index]
+        if not entries:continue
+        entries.sort(key=lambda v:-sum(max(0,p) if index==0 else abs(min(0,p)) for p in test_points(item,v[0]).values()))
+        content=''.join('<div class="ac-origin-test-group">'+esc(g)+'</div>'+m for t,g,m in entries)
+        if index==2:
+            out+='<details class="ac-origin-nil-group"><summary>'+esc(title)+f' ({len(entries)})</summary>'+content+'</details>'
+        else:out+=origin_group(title,content)
+
     return out
 
 def origin_totals(item):
@@ -513,6 +563,7 @@ def origin_totals(item):
         pts=test_points(item,test)
         if test in ('conflict','fallback','phase') and not any(pts.values()):continue
         rows.append((label,*[f'{pts.get(name,0):+.2f}' if pts.get(name,0) else '0' for name in SOURCES]))
+    rows.sort(key=lambda row: (0 if any(v.startswith('+') for v in row[1:]) else 1 if any(v.startswith('-') for v in row[1:]) else 2, -sum(abs(float(v)) for v in row[1:])))
     rows.append(('TOTAL',*[f'{totals.get(name,0):.2f}' for name in SOURCES]))
     rank=sorted(totals,key=lambda name:-totals[name]); winning=(item.get('metrics') or {}).get('source_rank') or (rank[0] if rank else 'Unresolved')
     stages=item.get('supported_stages') or []

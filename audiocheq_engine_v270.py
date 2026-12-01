@@ -18,6 +18,7 @@ from bisect import bisect_left, insort
 
 import numpy as np
 from scipy import ndimage, signal, integrate
+from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
 from file_history import inspect_file
 from metadata_inspector import inspect_metadata
 from rds_inspector import inspect_rds
@@ -29,7 +30,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.0.4"
+ANALYZER_VERSION = "3.0.6"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -751,7 +752,7 @@ def _adjust_rotation_aliases(records):
         out.append({**fit,'rank_score':score,'alias_of_nominal_rpm':alias})
     return sorted(out,key=lambda v:v['rank_score'],reverse=True)
 
-def _vinyl_window(audio, diagnostics=None, click_cache=None):
+def _vinyl_window(audio, diagnostics=None, click_cache=None, music_profile=None):
     # Detect every channel independently, then also search the union so defects
     # that are clearer in different channels can still share a rotation fit.
     channels=[]
@@ -780,6 +781,18 @@ def _vinyl_window(audio, diagnostics=None, click_cache=None):
             for fit in group:
                 rpm=fit['rpm'];fit={**fit,'channel':name,'rank_score':_rotation_rank(fit)}
                 if rpm not in pool or fit['rank_score']>pool[rpm]['rank_score']:pool[rpm]=fit
+    # Characterize every fitted candidate, including alternatives. Reuse a
+    # single per-event screen for all possible rotation periods.
+    profile=music_profile if music_profile is not None else onset_profile(audio)
+    all_times=np.unique(np.concatenate(channels)) if channels else []
+    features=event_features(audio,all_times,profile) if records or weak or diagnostics is not None else []
+    block={'profile':profile,'events':features}
+    for fit in list(records.values())+list(weak.values()):
+        check=fit_screen(fit['click_times_s'],fit['period'],[block])
+        fit['musical_screen']=check
+        if check.get('rhythm_like'):
+            fit['rhythm_like']=True;fit['rank_score']*=.20
+    if diagnostics is not None:diagnostics['music_block']=block
     ranked=_adjust_rotation_aliases(list(records.values()))
     if diagnostics is not None:
         diagnostics['speed_trials']=ranked
@@ -813,7 +826,7 @@ def _vinyl_window(audio, diagnostics=None, click_cache=None):
         # clicks is more consistent with a looped drum/sample than a scratch.
         similarities=[abs(float(np.dot(a,b))) for a,b in zip(shapes,shapes[1:])]
         winner['waveform_similarity']=round(float(np.median(similarities)),3) if similarities else None
-        winner['rhythm_like']=bool(len(impulse)>=6 and np.median(impulse)<.45 and quiet and np.mean(quiet)<.1 and similarities and np.median(similarities)>.80)
+        winner['rhythm_like']=bool(winner.get('rhythm_like') or (len(impulse)>=6 and np.median(impulse)<.45 and quiet and np.mean(quiet)<.1 and similarities and np.median(similarities)>.80))
     return winner
 
 def _crackle_window(audio):
@@ -1170,7 +1183,7 @@ def _consolidate_noise_events(windows):
     score,rpm,matched=max(clusters,key=lambda v:v[0]); rivals=[v for v in clusters if abs(v[1]/rpm-1)>.025 and v[0]>=score*.8]
     return {'certainty':'Tentative' if rivals else 'Possible','ambiguous':bool(rivals),'measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(matched),'tested_sections':len(rows),'excerpts':matched}
 
-def _rotational_noise_window(audio, original_rate, diagnostics=None):
+def _rotational_noise_window(audio, original_rate, diagnostics=None, music_profile=None):
     """Find recurring broadband noise texture, independent of discrete clicks.
 
     Compare high-band envelope autocorrelation with music-band modulation;
@@ -1196,6 +1209,14 @@ def _rotational_noise_window(audio, original_rate, diagnostics=None):
         envelopes.append(e)
     # Event screening and all pair comparisons finish before computing AC.
     events=_noise_event_patterns(envelopes,rate)
+    profile=music_profile if music_profile is not None else onset_profile(audio)
+    rejected=[]; accepted=[]
+    for v in events['patterns']:
+        check=fit_screen(v['noise_alignment']['event_times_s'],v['period_s'],[{'profile':profile}],noise=True)
+        v['musical_screen']=check
+        if check.get('rhythm_like'):rejected.append({'method':'noise bursts','rpm':v['rpm'],**check})
+        else:accepted.append(v)
+    events['patterns']=accepted;events['rhythm_rejected']=rejected
     if diagnostics is not None:diagnostics.update(events)
     for e in envelopes:
         c=signal.correlate(e,e,method='fft')[len(e)-1:]
@@ -1209,6 +1230,10 @@ def _rotational_noise_window(audio, original_rate, diagnostics=None):
         one=min(nearby(a,k),nearby(b,k)); two=min(nearby(a,2*k),nearby(b,2*k))
         music=nearby(low,k); contrast=one-max(0,music)
         if one<.085 or two<.065 or contrast<.045:continue
+        rhythm,beat=beat_match(profile,k/rate)
+        if rhythm>=.52 and music>=.09:
+            rejected.append({'method':'continuous noise','rpm':round(60*rate/k,3),'rhythm_score':round(rhythm,3),'related_bpm':round(60/beat,1) if beat else None})
+            continue
         score=.65*one+.35*two
         out.append({'rpm':round(float(60*rate/k),3),'period_s':round(float(k/rate),5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':round(music,4),'score':round(score,4)})
     candidates=sorted(out,key=lambda v:v['score'],reverse=True)[:12]
@@ -1250,7 +1275,7 @@ def _consolidate_rotational_noise(windows):
     return {'certainty':strength,'measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(matched),'tested_sections':len(rows),'excerpts':matched}
 
 
-def _upper_band_disc_screen(audio, original_rate):
+def _upper_band_disc_screen(audio, original_rate, music_profile=None):
     """Supplementary quiet-passage crackle and stereo-difference rotation.
 
     Disjoint upper bands retain impulses lost at 16 kHz downsampling. The
@@ -1297,6 +1322,9 @@ def _upper_band_disc_screen(audio, original_rate):
     # A dominant peak in BOTH disjoint bands, above the common music
     # envelope and random competing lags; a second turn must remain positive.
     if one>=.075 and two>=.015 and one-max(0.,music)>=.04 and one>=1.55*max(rival,.01):
+        rhythm,beat=beat_match(music_profile if music_profile is not None else onset_profile(audio),k/rate)
+        if rhythm>=.52 and music>=.09:
+            result['rhythm_rejected']=[{'method':'stereo-difference noise','rpm':round(60*rate/k,3),'rhythm_score':round(rhythm,3),'related_bpm':round(60/beat,1) if beat else None}];return result
         result['rotation']=[{'rpm':round(60*rate/k,3),'period_s':round(k/rate,5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':round(music,4),'score':round(.65*one+.35*two,4),'noise_alignment':{},'alignment_method':'stereo_difference','band_correlations':[round(float(x[k]),4),round(float(y[k]),4)]}]
     return result
 
@@ -1366,7 +1394,7 @@ def _consolidate_vinyl(windows):
             'No sufficiently repeatable groups of sharp clicks aligned with 33⅓, 45 or 78 RPM. ' 
             'Random surface crackle can indicate a record without giving its speed.')
     # Prefer better-supported speeds across excerpts without averaging distinct speeds.
-    ranked_pool=hits
+    ranked_pool=[h for h in hits if not h.get('rhythm_like')] or hits
     totals={}
     for h in ranked_pool:
         totals[h['rpm']]=totals.get(h['rpm'],0)+h.get('rank_score',h['score']*(1.15 if not h.get('relaxed') else 1.))
@@ -1376,7 +1404,7 @@ def _consolidate_vinyl(windows):
             'Several rotation speeds fit similarly. Short rhythmic musical sounds may be responsible.')
     rpm=ranked[0][0]
     matched=[h for h in ranked_pool if h['rpm']==rpm]
-    best=max(matched,key=lambda h:h['score'])
+    best=max(matched,key=lambda h:h.get('rank_score',h['score']))
     events=best['events']
     name=('33⅓' if abs(rpm-33.333)<.2 else f'{rpm:g}')
     high_match = any(not h.get('rhythm_like') and not h.get('relaxed') and h['events'] >= 10 and h.get('short_links',h['pairs']) >= 7 for h in matched)
@@ -1389,10 +1417,10 @@ def _consolidate_vinyl(windows):
     result=verdict(label, 'High' if high_match else 'Possible' if good_match else 'Tentative', detail)
     if best.get('rhythm_like'):
         result.update(certainty='Tentative',result=f'Possible {name} RPM (rhythmic pattern)')
-        result['detail']+=' Repeated extended attack shapes resemble musical rhythm; rotational evidence is reduced.'
+        result['detail']+=' Musical attack timing or repeated extended waveforms resemble percussion; this click fit is not scored as vinyl.'
     result['nominal_rpm']=rpm
     ratio=(60/best['period'])/rpm
-    if abs(ratio-1)>.025:
+    if abs(ratio-1)>.025 and not best.get('rhythm_like'):
         result.update(result=f'Best guess: {name} RPM (off nominal)',certainty='Possible' if high_match or good_match else 'Tentative')
     result['detail']+=f' Actual fitted speed {60/best["period"]:.3f} RPM; relative to {name} RPM this implies {(ratio-1)*100:+.2f}% difference from the nominal RPM, if that interpretation is correct. This is a rotation-timing measurement, not an independent playback-speed estimate.'
     return result
@@ -1408,7 +1436,7 @@ def _recover_click_rotation(rotation,duration):
     if rotation.get('click_matches') and rotation.get('nominal_rpm') is not None and rotation.get('certainty') in ('High','Possible'):
         return
     candidates=[]
-    for rows in (rotation.get('full_file_screen',[]),rotation.get('click_candidates_by_excerpt',[])):
+    for rows,blocks in ((rotation.get('full_file_screen',[]),rotation.get('full_file_music_blocks',[])),(rotation.get('click_candidates_by_excerpt',[]),rotation.get('excerpt_music_blocks',[]))):
         merged=[]
         for t in sorted(t for row in rows for t in row.get('click_times_s',[]) if math.isfinite(t)):
             if not merged or t-merged[-1]>.008:merged.append(t)
@@ -1418,13 +1446,15 @@ def _recover_click_rotation(rotation,duration):
             part=times[(times>=start)&(times<start+48.)]
             if not 7<=len(part)<=350:continue
             good,_=_rotation_channel(part)
-            candidates.extend({**v,'channel':'L/R full-file','rank_score':_rotation_rank(v)} for v in good)
+            for v in good:
+                check=fit_screen(v['click_times_s'],v['period'],blocks)
+                candidates.append({**v,'channel':'L/R full-file','rank_score':_rotation_rank(v)*(.20 if check.get('rhythm_like') else 1),'musical_screen':check,'rhythm_like':check.get('rhythm_like',False)})
     pool={}
     for v in candidates:
         if v['rpm'] not in pool or v['rank_score']>pool[v['rpm']]['rank_score']:pool[v['rpm']]=v
     ranked=_adjust_rotation_aliases(list(pool.values()))
     for fit in ranked:
-        trial={'start_seconds':float(min(fit['click_times_s'])),'rpm':fit['rpm'],'period_s':round(fit['period'],5),'measured_rpm':round(60/fit['period'],3),'fit_error_ms':fit['fit_ms'],'channel':'L/R full-file','score':fit['score'],'rank_score':fit['rank_score'],'strict':not fit['relaxed'],'tentative_fit':False,'wide_search':bool(fit.get('wide_search')),'phase_groups':fit['phase_groups'],'click_times_s':fit['click_times_s'],'linked_pairs':fit['linked_pairs'],'missing_turns':fit['missing_turns'],'candidate_count':fit['candidate_count'],'speed_error_percent':round((60/fit['period']/fit['rpm']-1)*100,3),'correction_percent':round((fit['rpm']*fit['period']/60-1)*100,3),'full_file_fit':True,'waveform_unchecked':True,'ambiguous':len(ranked)>1 and ranked[0]['rank_score']<ranked[1]['rank_score']*1.24}
+        trial={'start_seconds':float(min(fit['click_times_s'])),'rpm':fit['rpm'],'period_s':round(fit['period'],5),'measured_rpm':round(60/fit['period'],3),'fit_error_ms':fit['fit_ms'],'channel':'L/R full-file','score':fit['score'],'rank_score':fit['rank_score'],'strict':not fit['relaxed'],'tentative_fit':False,'wide_search':bool(fit.get('wide_search')),'phase_groups':fit['phase_groups'],'click_times_s':fit['click_times_s'],'linked_pairs':fit['linked_pairs'],'missing_turns':fit['missing_turns'],'candidate_count':fit['candidate_count'],'speed_error_percent':round((60/fit['period']/fit['rpm']-1)*100,3),'correction_percent':round((fit['rpm']*fit['period']/60-1)*100,3),'full_file_fit':True,'waveform_unchecked':not bool(fit.get('musical_screen')),'musical_screen':fit.get('musical_screen',{}),'rhythm_like':fit.get('rhythm_like',False),'ambiguous':len(ranked)>1 and ranked[0]['rank_score']<ranked[1]['rank_score']*1.24}
         rotation.setdefault('speed_trials',[]).append(trial)
     # Retain the best independently fitted timing, even if only tentative.
     # Do not pick a weaker alternative just because it matches the noise.
@@ -1450,10 +1480,10 @@ def _recover_click_rotation(rotation,duration):
         if previous.get('rpm')!=best.get('rpm') and previous.get('rank_score',previous.get('score',0))>=best.get('rank_score',best['score'])/1.24:
             rotation['detail']+=' Competing cross-excerpt click fits make the result tentative.'
             rotation['certainty']='Tentative';return
-    good=bool(not best.get('tentative_fit') and n>=9 and best.get('fit_error_ms',999)<=16 and corroborated)
+    good=bool(not best.get('tentative_fit') and not best.get('rhythm_like') and n>=9 and best.get('fit_error_ms',999)<=16 and corroborated)
     name='33⅓' if abs(best['rpm']-100/3)<.2 else f"{best['rpm']:g}"
     rotation.update(result=f'Possible {name} RPM',certainty='Possible' if good else 'Tentative',nominal_rpm=best['rpm'],click_matches=[best],display_only_guess=not good,
-                    detail=f'{n} actual clicks fit {measured:.2f} RPM. '+('The noise timing agrees, but the full-file waveform has not been checked for musical rhythm.' if good else 'This timing-only candidate is tentative; musical rhythm or coincidences may imitate it.'))
+                    detail=f'{n} actual clicks fit {measured:.2f} RPM. '+('The noise timing agrees; timing and onset checks cannot establish the medium by themselves.' if good else 'This timing-only candidate is tentative; musical rhythm or coincidences may imitate it.'))
     _finish_rpm_guess(rotation,{})
 
 
@@ -1463,6 +1493,7 @@ def _combine_rotation_evidence(rotation):
     texture=rotation.get('surface_rotation') or {}; event=rotation.get('event_rotation') or {}
     nominal=rotation.get('nominal_rpm')
     fits=[v for v in rotation.get('click_matches',[]) if v.get('rpm')==nominal]
+    fits=[v for v in fits if not v.get('rhythm_like')] or fits
     best=max(fits,key=lambda v:v.get('rank_score',v.get('score',0)),default=None)
     measures={k:v for k,v in [('clicks',best.get('measured_rpm') if best else None),('noise bursts',event.get('measured_rpm')),('surface noise',texture.get('measured_rpm'))] if v}
     agreements=[]; conflicts=[]
@@ -1505,6 +1536,7 @@ def _finish_rpm_guess(rotation,source):
                                 'The pattern is sparse or has competing matches; this is a best guess, not a unique RPM finding, and added no points to the origin score.'))
     rpm=rotation.get('nominal_rpm')
     fits=[v for v in rotation.get('click_matches',[]) if v['rpm']==rpm]
+    fits=[v for v in fits if not v.get('rhythm_like')] or fits
     if not fits:return
     best=max(fits,key=lambda v:v.get('rank_score',v['score']))
     rotation.setdefault('metrics',{}).update(phase_group_count=len(best['phase_groups']),linked_pairs=best['linked_pairs'],
@@ -2216,12 +2248,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         drop_detail=guarded("interruption measurements",lambda:_dropout_details(audio),{'tested':0,'events':[]})
         analog_window=guarded("analog wear measurements",lambda:measure_window(audio,metadata['input_rate'],metadata['channels']),{})
         rotation_diagnostics={}; click_cache=[]; noise_events={}
+        music_profile=guarded("musical onset screening",lambda:onset_profile(audio),{})
         analyzed.append({
             "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
-            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events),[]),
-            "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"]),{}),
+            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile),[]),
+            "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"],music_profile),{}),
             "analog":analog_window,"dropout_detail":drop_detail,
-            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,click_cache),None),
+            "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,click_cache,music_profile),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio,click_cache),
                 {"quiet_frames":0,"crackly_frames":0,"frames":0,"clicks":0,
                  "quiet_clicks":0,"irregular":False,"high_frequency_ratio":0.0}),
@@ -2297,7 +2330,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                 'alias_of_nominal_rpm':fit.get('alias_of_nominal_rpm'),
                 'speed_error_percent':round((60/fit['period']/fit['rpm']-1)*100,3),
                 'correction_percent':round((fit['rpm']*fit['period']/60-1)*100,3),
-                'candidate_count':fit.get('candidate_count'),'impulse_energy_fraction':fit.get('impulse_energy_fraction'),'quiet_click_fraction':fit.get('quiet_click_fraction'),'waveform_similarity':fit.get('waveform_similarity'),'rhythm_like':fit.get('rhythm_like',False),
+                'candidate_count':fit.get('candidate_count'),'impulse_energy_fraction':fit.get('impulse_energy_fraction'),'quiet_click_fraction':fit.get('quiet_click_fraction'),'waveform_similarity':fit.get('waveform_similarity'),'musical_screen':fit.get('musical_screen',{}),'rhythm_like':fit.get('rhythm_like',False),
                 'linked_pairs':fit.get('linked_pairs'),'missing_turns':fit.get('missing_turns'),'phase_groups':groups,
                 'click_times_s':[round(start+t,4) for t in fit.get('click_times_s',[])]}
         if fit:click_matches.append(export_fit(fit))
@@ -2311,12 +2344,16 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     rotation['speed_trials']=trials
     winning_fits=[v for v in click_matches if v['rpm']==rotation.get('nominal_rpm')]
     if winning_fits:
-        top=max(winning_fits,key=lambda f:f['score'])
+        eligible_fits=[v for v in winning_fits if not v.get('rhythm_like')] or winning_fits
+        top=max(eligible_fits,key=lambda f:f.get('rank_score',f['score']))
         rotation['metrics']={'phase_group_count':len(top['phase_groups']),'linked_pairs':top['linked_pairs'],
             'missing_turns':top['missing_turns'],'candidate_count':top['candidate_count'],'measured_rpm':top['measured_rpm'],'click_events':len(top['click_times_s'])}
     if any((w.get('rotation_diagnostics') or {}).get('ambiguous') for w in analyzed) and not click_matches:
         rotation.update(verdict('Ambiguous rotation pattern','Tentative','More than one RPM produced a similar click fit. No unique rotational speed established.'))
     rotation['full_file_screen']=fingerprints.get('click_blocks',[])
+    rotation['full_file_music_blocks']=[{'start_seconds':v['start_seconds'],**v['music_block']} for v in rotation['full_file_screen'] if v.get('music_block')]
+    rotation['excerpt_music_blocks']=[{'start_seconds':start,**w['rotation_diagnostics']['music_block']} for w,(start,_) in zip(analyzed,analyzed_intervals) if w['rotation_diagnostics'].get('music_block')]
+    rotation['rhythm_rejected']=[{'excerpt':i+1,**v} for i,w in enumerate(analyzed) for v in (w.get('noise_events',{}).get('rhythm_rejected',[])+(w.get('upper_disc') or {}).get('rhythm_rejected',[]))]
     texture=_consolidate_rotational_noise(analyzed)
     side_texture=_consolidate_side_rotation(analyzed)
     if not texture and side_texture:texture=side_texture
@@ -2335,6 +2372,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Do not let a noise finding suppress the independent click search.
     if texture:rotation['surface_rotation']=texture
     guarded("full-file click fitting",lambda:_recover_click_rotation(rotation,metadata['duration']),None)
+    rotation.pop('full_file_music_blocks',None);rotation.pop('excerpt_music_blocks',None)
+    for block in rotation['full_file_screen']:block.pop('music_block',None)
     _combine_rotation_evidence(rotation)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Broaden shifted technical searches only when another qualified timing

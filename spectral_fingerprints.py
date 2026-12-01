@@ -5,6 +5,7 @@ independent L/R and low-frequency side-channel checks. No raw samples retained.
 from __future__ import annotations
 import math
 import numpy as np
+from rhythm_screen import onset_profile, event_features
 from scipy import signal
 from origin_fusion import record_speed_reference
 
@@ -159,7 +160,7 @@ def scan_file(path,metadata,command,click_detector,rotation_fit):
                 if not merged or t-merged[-1]>.008:merged.append(t)
             seen_clicks+=len(merged)
             if 0<len(merged)<=600:
-                click_blocks.append({'start_seconds':round(float(start),3),'duration_seconds':round(len(x)/rate,3),'click_times_s':[round(float(start+t),4) for t in merged]})
+                click_blocks.append({'start_seconds':round(float(start),3),'duration_seconds':round(len(x)/rate,3),'click_times_s':[round(float(start+t),4) for t in merged], 'music_block':{'profile':(profile:=onset_profile(work)), 'events':event_features(work,merged,profile)}})
         del x,proc
     persistent=_persistent(tones,frame,'tone')+_persistent(dips,frame,'notch')
     known=[r for r in persistent if r['nominal_hz'] is not None]; other=[r for r in persistent if r['nominal_hz'] is None]
