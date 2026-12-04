@@ -626,20 +626,37 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if fm_gate and qualified(19000,'notch') and not pilot_found and not rds_real:
         add('FM radio',1.0,'A persistent, two-sided 19 kHz suppression notch with FM-compatible bandwidth is a weak receiver-filter clue.',test='pilot_notch')
 
-    # A codec/filter edge, stereo noise, notch, or weak/shifted line alone
-    # cannot identify FM. Preserve observations in context rather than letting
-    # a collection of nonspecific clues become a broadcast origin.
+    # A very steep, repeatable edge near normal FM programme bandwidth
+    # is useful weak evidence even if the pilot was removed in a later copy.
+    # Do not allow other nonspecific observations to stack on that edge.
     pilot_hz=_number((pilot.get('metrics') or {}).get('measured_hz'))
     fm_verified=bool(rds_real or (direct_pilot and pilot.get('certainty') in CONFIRMED
                          and pilot_hz is not None and abs(pilot_hz-19000)<=4.))
+    fm_unverified_bandwidth_points=0.
     if not fm_verified:
-        if fm_gate:fm_codec_status+='; no FM origin credit without a strong pilot or decoded RDS'
         removed=[c for c in contributions['FM radio'] if c['points']>0]
         if removed:
-            context.append('FM-compatible features were measured, but an encoder cutoff or other processing can imitate them. Without a strong near-nominal pilot or decoded RDS, they earn no FM origin points.')
             scores['FM radio']-=sum(c['points'] for c in removed)
             contributions['FM radio']=[c for c in contributions['FM radio'] if c['points']<=0]
             evidence['FM radio']=[]; evidence_strengths['FM radio']=[]
+        count=_number(response.get('tested_sections'),0)
+        sharp=_number(response.get('sharp_sections'),0)
+        no_opposing_band=not any(c['points']<0 and c['test']=='bandwidth' for c in contributions['FM radio'])
+        if (fm_gate and 14.5<=fm_cut<=16.0 and fm_drop>=30 and count>=2
+                and sharp>=max(2,math.ceil(count*2/3)) and no_opposing_band):
+            very_steep=bool(fm_drop>=45 and sharp==count)
+            fm_unverified_bandwidth_points=(1. if fm_codec_category=='encoder_match' else
+                (3. if very_steep else 2.) if fm_codec_category=='ambiguous' else
+                (4. if very_steep else 3.))
+            fm_codec_status+=f'; +{fm_unverified_bandwidth_points:g} tentative FM bandwidth points without multiplex confirmation'
+            add('FM radio',fm_unverified_bandwidth_points,
+                f'A steep FM-compatible edge at {fm_cut:.2f} kHz drops {fm_drop:.1f} dB in {int(sharp)}/{int(count)} excerpts. '
+                +fm_codec_status+'. Bandwidth is supporting evidence only; filtering or encoding can imitate it.',test='bandwidth')
+            context.append('The consistent near-15 kHz cutoff earns tentative FM points, but does not establish radio reception. No strong near-standard pilot or decoded RDS corroborates it.')
+        elif fm_gate:
+            fm_codec_status+='; insufficient standalone bandwidth evidence for FM points'
+        if removed and not fm_unverified_bandwidth_points:
+            context.append('FM-compatible features were measured, but without a strong near-nominal pilot or decoded RDS, the cutoff is not sufficiently diagnostic to earn FM points.')
     # A weak TV-like line is a diagnostic observation, not a medium verdict.
     if tv_found and not tv_strong:
         scores['TV / Video signal']=0.
@@ -662,7 +679,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     spectral=[v for v in qualified if v['test'] in ('digital_highs','digital_filter')]
     distinct=[v for v in qualified if v['test'] not in ('digital_highs','digital_filter')]
     if spectral:distinct.append(max(spectral,key=lambda v:v['available_points']))
-    other_leader=max(scores.values())
+    other_leader=max(v for k,v in scores.items() if k!='FM radio' or fm_verified)
     protected=bool(other_leader>=4 or fm_verified or tv_strong or valid_rotation or disc_crackle or variable)
     eligible=len(distinct)>=2 and any(v['test'] in ('digital_highs','digital_floor') for v in distinct) and not protected
     applied={v['test'] for v in distinct} if eligible else set()
@@ -678,7 +695,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
 
     strongest=max(scores.values())
     if strongest<.6:
-        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'digital_evidence':digital_report,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
+        return {'result':'Origin undetermined','certainty':'Unclear','detail':'No measured evidence distinguishes a recording medium or broadcast source. Digital storage does not identify the original medium.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'digital_evidence':digital_report,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
 
     winner=max(LABELS,key=lambda item:scores[item])
     points=scores[winner]
@@ -701,6 +718,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
         if name=='TV / Video signal': pct=min(pct,76 if tv_strong else 60)
+        if name=='FM radio' and not fm_verified: pct=min(pct,47)
         if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if direct_pilot else 65)
         if name=='FM radio' and not fm_gate and not rds_real:pct=min(pct,72 if pilot.get('certainty') in CONFIRMED else 55)
         if name=='Cassette / Tape' and len(evidence[name])<2: pct=min(pct,60)
@@ -796,7 +814,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                        'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),
                        'score_margin':round(margin,2),'independent_supports':independent,
                        'specific_supports':specific,'confidence_percent':int(percent),
-                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,
+                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,
                        'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,
                        'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,
                        'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),

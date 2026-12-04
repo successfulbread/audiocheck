@@ -376,7 +376,10 @@ def frequency_conclusion(m,gates,result=None):
         elif category=='encoder_match': parts.append('The edge closely matches the declared encoder filter')
         elif category=='earlier_filter': parts.append('The edge lies below the declared encoder filter, supporting an earlier FM-compatible bandwidth limit')
         else: parts.append('The edge supports FM-compatible bandwidth')
-        if gates.get('fm_origin_verified') is False: parts.append('No FM origin points: bandwidth alone is not specific to radio; a strong near-standard pilot or decoded RDS is required')
+        if gates.get('fm_origin_verified') is False:
+            points=gates.get('fm_unverified_bandwidth_points',0)
+            if points: parts.append(f'+{points:g} FM points: steep, repeatable bandwidth limit; tentative evidence only, because filtering or encoding may imitate it')
+            else: parts.append('No FM bandwidth points: the standalone cutoff does not meet the stricter frequency, steepness and persistence requirements')
     elif n and broad is not None and broad>=math.ceil(n*.5) and not gates.get('rds_validated'): parts.append(f'Broad energy above 18 kHz in {int(broad)}/{int(n)} excerpts weighs against ordinary FM')
     else: parts.append('No qualifying FM bandwidth pattern')
     if n and broad==0 and gates.get('fm_cutoff_qualifies'): parts.append('No conflicting broad energy above 18 kHz')
@@ -434,9 +437,9 @@ def bandwidth_html(item,source=None,compact=False):
 
 # These explanations describe the actual scoring rules, not an independent model.
 TESTS={
- 'bandwidth':('Frequency response / channel bandwidth','Sharp bandwidth limits can support radio reception; a gradual treble decline can weakly favour tape. The guide below explains the measured ranges.'),
+ 'bandwidth':('Frequency response / channel bandwidth','A steep, repeated 14.5–16 kHz edge may earn 1–4 tentative FM points even without a pilot; codec ambiguity reduces the weight. A gradual treble decline can weakly favour tape. The guide below explains the measured ranges.'),
  'fm_reception':('FM stereo reception noise','Diffuse L−R noise in quiet, correlated passages is a nonspecific clue. Without a strong pilot or decoded RDS it adds no FM origin points. Music mixing, tape and codec effects can mimic it.'),
- 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Weak residuals and shifted or uncertain tones add no origin points. A strong near-standard pilot is required unless validated RDS establishes an FM stage.'),
+ 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Weak residuals and shifted or uncertain tones add no origin points. A strong near-standard pilot or validated RDS is required for confirmed multiplex evidence; qualifying steep bandwidth alone may earn tentative FM points.'),
  'tv':('TV scanning signals','Only a strong stable near-standard scan tone supports a TV-related stage. Weak or shifted lines are observations only. Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
