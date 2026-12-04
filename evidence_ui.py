@@ -441,6 +441,7 @@ TESTS={
  'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
  'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical onset coincidences and short-impulse characteristics screen for percussion before a fit can support vinyl; rhythm or processing can still imitate repetition.'),
+ 'mechanical_rotation':('Mechanical repetition — cassette / tape','Repeatable nonstandard noise earns 1 point only with multiple matching excerpts and no clear disc crackle or conflicting fit. Possible spool drift, matching treble loss, pitch modulation or strong hiss can corroborate it; combined mechanical points are capped at 3.5. These are not proof of a tape mechanism.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
@@ -528,6 +529,12 @@ def origin_details(item, frequency_graphs=""):
     add('tv','Tests supporting TV / video',measured_section('tv','Radio / TV signals'))
     wear=item.get('analog_wear') or {}; rot=item.get('rotation_evidence') or {}
     if rot:add('rotation','Tests supporting vinyl',origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rotation_display(rot)[0] or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else '')))
+    mech=rot.get('mechanical_interpretation') or {}
+    mechanical_entries=[v for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='mechanical_rotation']
+    mech_data=table(('Applied points','Reason'),[(f"{v['points']:+.2f}",v['reason']) for v in mechanical_entries])
+    if mech.get('measured_rpm') is not None:
+        mech_data=table(('Measurement','Value'),[('Measured repetition',f(mech['measured_rpm'])+' RPM'),('Close standard record speed','Yes' if mech.get('standard_rpm') else 'No'),('Qualified repeated noise','Yes' if mech.get('qualified_noise_repetition') else 'No'),('Matching treble losses',mech.get('periodic_treble_losses',0)),('Matching pitch modulation','Yes' if mech.get('pitch_match') else 'No')])+mech_data
+    add('mechanical_rotation','Tests supporting cassette / tape',origin_section(item,'mechanical_rotation',TESTS['mechanical_rotation'][0],mech_data,'Possible tape-mechanism evidence' if mechanical_entries else 'No qualifying tape-mechanism support'))
     analog_sections={}
     analog_html(wear,include_scores=False,origin=item,sections_out=analog_sections)
     for test in ('crackle','rumble','hiss','alignment','dropouts','treble','wow'):
@@ -538,6 +545,13 @@ def origin_details(item, frequency_graphs=""):
     digital=item.get('digital_evidence') or {}
     for v in digital.get('checks',[]):
         test=v['test'];add(test,'Tests supporting digital',origin_section(item,test,TESTS[test][0],table(('Measured evidence','Finding'),[(v['measurement'],'Qualifies' if v['qualified'] else 'Insufficient evidence')]),digital.get('conclusion') or 'Digital-compatible evidence'))
+    # Never omit a scored test because its optional measurement payload is absent.
+    shown={t for t,_,_ in sections}
+    for test in dict.fromkeys(v.get('test') for entries in (item.get('score_contributions') or {}).values() for v in entries if v.get('points')):
+        if test in shown:continue
+        if test not in TESTS:continue
+        data=table(('Source','Points','Reason'),[(name,f"{v['points']:+.2f}",v['reason']) for name,entries in (item.get('score_contributions') or {}).items() for v in entries if v.get('test')==test])
+        add(test,'Other applied scoring evidence',origin_section(item,test,TESTS[test][0],data,'Applied scoring contribution'))
     # Classify by actual applied points, not by a detector's positive label.
     # A test can support one origin while opposing another; preserve both.
     def tier(test):

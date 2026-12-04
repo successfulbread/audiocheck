@@ -1,4 +1,4 @@
-"""AudioCheQ v3.0.6 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.0.8 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.0.6"
-REQUIRED_ENGINE_VERSION = "3.0.6"
-st.set_page_config(page_title="AudioCheQ v3.0.6 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.0.8"
+REQUIRED_ENGINE_VERSION = "3.0.8"
+st.set_page_config(page_title="AudioCheQ v3.0.8 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.0.6 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.0.6 is missing its audio engine file.")
+    st.error("AudioCheQ v3.0.8 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.0.6 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.0.8 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.0.6 audio engine.")
+    st.error("AudioCheQ could not load its v3.0.8 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.0.6 package if your v3.0.6 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.0.8 package if your v3.0.8 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -58,6 +58,7 @@ analyze_path = _engine.analyze_path
 from archive_source import fetch_archive_audio
 from upload_runtime import analysis_slot, AnalysisBusy, log_memory
 from mobile_upload import mobile_picker, write_mobile_upload
+from report_store import ReportConfig, local_reports, ReportError, new_snapshot
 
 st.markdown("""
 <style>
@@ -371,7 +372,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.0.6</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.0.8</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -387,6 +388,7 @@ def store_report(rows, meta, name, kind):
     # Do not store the uploaded bytes: only the small resulting report.
     st.session_state.report = {"rows": rows, "meta": meta, "name": name, "kind": kind}
     st.session_state.report_error = None
+    st.session_state.pop("published_report", None)
 
 
 def meaningful(item):
@@ -1077,6 +1079,112 @@ def sorted_findings(rows):
     return [(key,items.get(key,{'certainty':'Unclear','result':'Unclear'})) for key in sorted(order,key=rank)]
 
 
+# A frozen report uses the same measured cards as the live view, without
+# embedded file tags, history tags, station text or raw audio.
+RESULT_GROUPS = [('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
+
+
+def result_sections(report, *, public=False):
+    lookup=dict(sorted_findings(report.get('rows', [])))
+    plots=report.get('meta',{}).get('spectrograms',{})
+    if public:
+        # RDS contributes to origin scoring, but raw station/text/tag data are
+        # not required to verify the count. Do not include raw tag text.
+        origin=dict(lookup.get('Likely audio source') or {})
+        findings=dict(origin.get('test_findings') or {})
+        rds=findings.get('RDS / RadioText') or {}
+        rm={k:v for k,v in (rds.get('metrics') or {}).items() if k in ('rds_groups','subcarrier_hz','prominence_db','sample_rate','nyquist_hz')}
+        findings['RDS / RadioText']={'metrics':rm,'certainty':rds.get('certainty','Unclear'),'decoded':bool(rds.get('decoded')),'result':'RDS groups measured' if rds.get('decoded') else 'No validated RDS groups decoded'}
+        origin['test_findings']=findings
+        lookup['Likely audio source']=origin
+        # Show only numeric RDS measurements, not RadioText or station names.
+        lookup['RDS / RadioText']={'metrics':rm,'certainty':rds.get('certainty','Unclear'),'result':'Validated RDS groups' if rds.get('decoded') else 'RDS not decoded','detail':'Station text and file tags are omitted from public reports.'}
+    sections=[]
+    for title,keys in RESULT_GROUPS:
+        if public and title=='Digital file history':continue
+        markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
+        sections.append({'title':title,'html':markup})
+    if public:
+        meta=report.get('meta',{})
+        vals=[('Codec',meta.get('codec')),('Sample rate (Hz)',meta.get('input_rate')),('Channels',meta.get('channels')),('Size (bytes)',meta.get('file_size_bytes')),('Duration analyzed (s)',meta.get('analyzed_seconds'))]
+        from evidence_ui import table
+        sections.append({'title':'File characteristics (without embedded tags)','html':'<div class="ac-grid"><section class="ac-card">'+table(('Measurement','Value'),vals)+'</section></div>'})
+    return sections
+
+
+def report_config():
+    # Derive the real public app URL automatically; no Streamlit secrets.
+    try:
+        return ReportConfig.from_url(st.context.url)
+    except (ReportError, AttributeError, RuntimeError):
+        return None
+
+
+def render_shared_report(config, report_id):
+    st.markdown('<div class="ac-heading">Published analysis</div>',unsafe_allow_html=True)
+    if config is None:
+        st.info('The app URL is unavailable. Open AudioCheQ directly in your browser.')
+        if st.button('Return to AudioCheQ',key='report_home'):
+            st.query_params.clear();st.rerun()
+        return
+    st.link_button('Analyze another recording with AudioCheQ',config.app_url)
+    try:
+        report=local_reports().load(report_id)
+    except ReportError as exc:
+        st.error(str(exc));return
+    st.markdown('<div class="ac-heading">'+html.escape(report['name'])+'</div>',unsafe_allow_html=True)
+    st.caption('Saved analysis · Engine '+report['analyzer_version']+' · Published '+report['published_at'])
+    if report.get('source_url'):
+        st.link_button('Open public audio source',report['source_url'])
+    st.caption('This is a temporary saved snapshot, not a new analysis. It may disappear after a restart or storage cleanup. No audio or private embedded tags are stored. Heuristic evidence scores are not measured probabilities.')
+    for sec in report['sections']:
+        st.markdown('<div class="ac-heading">'+html.escape(sec['title'])+'</div>',unsafe_allow_html=True)
+        # st.html sanitizes stored HTML and does not run JavaScript. Never
+        # pass remote HTML to unsafe_allow_html=True.
+        st.html(sec['html'],unsafe_allow_javascript=False)
+    st.link_button('Open AudioCheQ — analyze your own audio',config.app_url)
+
+
+def publish_controls(report, config):
+    if config is None:
+        st.caption('Public report sharing is unavailable because the app URL could not be detected.')
+        return
+    with st.expander('Save & share results publicly'):
+        existing=st.session_state.get('published_report')
+        if existing:
+            st.success('Temporary public report saved.')
+            st.link_button(existing['name'],existing['url'])
+            st.code(existing['url'],language=None)
+            return
+        st.caption('Saving is optional. The public filename, measurements and graphs are stored temporarily on this app server. Audio, embedded file tags and RadioText are not saved. Anyone with the link can view or copy the report. Links can stop working after a restart, redeployment or storage cleanup.')
+        with st.form('publish_analysis_report'):
+            name=st.text_input('Public recording / audio filename',value=str(report.get('name','Recording')).replace(chr(92),'/').rsplit('/',1)[-1][:240])
+            source_url=st.text_input('Public audio source URL (optional)',placeholder='https://...')
+            consent=st.checkbox('I agree to publish this recording name and analysis publicly, including the optional source link.')
+            submitted=st.form_submit_button('Publish public results')
+        if submitted:
+            if not consent:
+                st.warning('Confirm that you want to publish this report publicly.');return
+            try:
+                with st.spinner('Saving temporary report...'):
+                    snapshot=new_snapshot(name,source_url,report.get('meta',{}).get('analyzer_version',ANALYZER_VERSION),result_sections(report,public=True),duration=float(report.get('meta',{}).get('duration',0)))
+                    report_id=local_reports().save(snapshot)
+                st.session_state.published_report={'name':snapshot['name'],'url':config.link(report_id)}
+                st.success('Temporary public report saved.')
+                st.link_button(snapshot['name'],config.link(report_id))
+                st.code(config.link(report_id),language=None)
+            except ReportError as exc:st.error(str(exc))
+            except Exception:
+                LOGGER.exception('Public report rendering failed')
+                st.error('The report could not be published. Your analysis is still available.')
+
+
+publishing_config=report_config()
+shared_id=getattr(st,'query_params',{}).get('report')
+if shared_id is not None:
+    render_shared_report(publishing_config,shared_id)
+    st.stop()
+
 st.markdown('<div class="ac-heading">Analyze a recording</div>', unsafe_allow_html=True)
 file_tab = st.container()
 with file_tab:
@@ -1093,6 +1201,7 @@ with file_tab:
     if st.button("Reset upload / clear results", key="reset_mobile_upload"):
         st.session_state.report = None
         st.session_state.report_error = None
+        st.session_state.pop("published_report", None)
         st.session_state.pop("mobile_upload_status", None)
         st.session_state.mobile_upload_nonce += 1
         payload = None
@@ -1159,14 +1268,11 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.0.6 deployment completes.')
-    results = sorted_findings(report.get("rows", []))
-    plots = meta.get("spectrograms", {})
-    groups=[('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
-    lookup=dict(results)
-    for heading_name,keys in groups:
-        st.markdown(f'<div class="ac-heading">{html.escape(heading_name)}</div>',unsafe_allow_html=True)
-        st.markdown('<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>',unsafe_allow_html=True)
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.0.8 deployment completes.')
+    publish_controls(report,publishing_config)
+    for sec in result_sections(report):
+        st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)
+        st.markdown(sec['html'],unsafe_allow_html=True)
     if timing.get('stages'):
         with st.expander('Analysis timing (server)'):
             st.caption('Elapsed time for the analysis stages, including chart generation. Upload and browser rendering are not included.')
