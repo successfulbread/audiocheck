@@ -180,37 +180,47 @@ def cassette_mechanism_html(item):
         notes.append(f'RPM trend: {change:+.2f}% across excerpts. '+('Increasing RPM could indicate an emptying supply reel.' if change>0 else 'Decreasing RPM could indicate a filling take-up reel.' if change<0 else 'No directional change established.'))
     if mech.get('pitch_match'):notes.append('Corroboration: measured pitch modulation matches the repetition rate.')
     if mech.get('periodic_treble_losses'):notes.append(f"Corroboration: {mech['periodic_treble_losses']} periodic treble-loss events match the interval; variable tape-to-head contact is possible.")
-    # Path-only SVG is compatible with the existing public-report allowlist.
-    # Scale: 3 drawing units per mm, with a 100 mm cassette body.
-    def circle(x,y,r,fill,stroke='#64748b',sw=1):
-        return f'<path d="M{x-r:.2f} {y:.2f} a{r:.2f} {r:.2f} 0 1 0 {2*r:.2f} 0 a{r:.2f} {r:.2f} 0 1 0 {-2*r:.2f} 0 Z" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>'
+    # Embed a self-contained PNG, like the other saved report graphs. SVG
+    # elements can be stripped by the shared-page HTML sanitizer.
+    from PIL import Image, ImageDraw, ImageFont
+    from io import BytesIO
+    import base64
+    scale=3
+    im=Image.new('RGB',(340*scale,260*scale),'#ffffff')
+    draw=ImageDraw.Draw(im)
+    def box(coords):return tuple(round(v*scale) for v in coords)
+    def rect(coords,fill,outline='#64748b',radius=0):
+        draw.rounded_rectangle(box(coords),radius=round(radius*scale),fill=fill,outline=outline,width=2*scale)
+    def line(coords,fill,width=2):draw.line(box(coords),fill=fill,width=width*scale)
+    def circle(x,y,r,fill,outline='#64748b',width=1):
+        draw.ellipse(box((x-r,y-r,x+r,y+r)),fill=fill,outline=outline,width=width*scale)
     def text(x,y,label,size=11):
-        return f'<text x="{x}" y="{y}" text-anchor="middle" font-size="{size}" fill="#25364a">{esc(label)}</text>'
-    svg='<svg viewBox="0 0 340 248" width="100%" role="img" aria-label="Tentative cassette transport diagram, schematic">'
-    svg+='<path d="M30 20 H310 Q320 20 320 30 V199 Q320 209 310 209 H30 Q20 209 20 199 V30 Q20 20 30 20 Z" fill="#e4eaf0" stroke="#64748b" stroke-width="2"/>'
-    svg+='<path d="M52 35 H288 V145 H52 Z" fill="#b8c5d1" stroke="#64748b"/>'
-    svg+='<path d="M68 208 L85 150 H255 L272 208 Z" fill="#cbd5df" stroke="#64748b"/>'
+        try:font=ImageFont.load_default(size=size*scale)
+        except TypeError:font=ImageFont.load_default()
+        draw.text((x*scale,y*scale),label,fill='#25364a',font=font,anchor='mm')
+    rect((20,20,320,209),'#e4eaf0',radius=10)
+    rect((52,35,288,145),'#b8c5d1',radius=5)
+    draw.polygon([ (round(x*scale),round(y*scale)) for x,y in [(68,208),(85,150),(255,150),(272,208)]],fill='#cbd5df',outline='#64748b')
     for x in (96,244):
-        if kind=='spool':
-            r=dia*1.5
-            svg+=circle(x,91,r,'none','#c17a17',2)
-        else:svg+=circle(x,91,42,'#8393a4')
-        svg+=circle(x,91,16.5,'#edf2f7','#64748b',2)
-        svg+=circle(x,91,8,'#64748b')
+        if kind=='spool':circle(x,91,dia*1.5,None,'#c17a17',2)
+        else:circle(x,91,42,'#8393a4')
+        circle(x,91,16.5,'#edf2f7','#64748b',2)
+        circle(x,91,8,'#64748b')
     if kind=='spool':
-        svg+=f'<path d="M{96-dia*1.5:.2f} 91 H{96+dia*1.5:.2f}" fill="none" stroke="#a8610c" stroke-width="2"/>'
-        svg+=text(170,133,f'{dia:.1f} mm candidate pack')
-    svg+='<path d="M47 172 H293" fill="none" stroke="#604c3d" stroke-width="3"/>'
-    svg+='<path d="M151 173 H189 V196 H151 Z" fill="#64748b" stroke="#475569"/>'
-    svg+=circle(238,177,4.5,'#64748b')
-    svg+=circle(238,198, dia*1.5 if kind=='roller' else 15,'#f6d18b' if kind=='roller' else '#64748b','#a8610c' if kind=='roller' else '#64748b',2)
-    if kind=='roller':
-        svg+='<path d="M250 202 L282 225" fill="none" stroke="#a8610c" stroke-width="2"/>'+text(242,239,'Pinch roller (deck)')
-    elif kind=='capstan':
-        svg+=circle(238,177,dia*1.5,'#f6d18b','#a8610c',2)+'<path d="M241 179 L283 225" fill="none" stroke="#a8610c" stroke-width="2"/>'+text(250,239,'Capstan (deck)')
-    elif kind=='spool':svg+=text(170,232,'Two alternative reel locations')
-    else:svg+=text(170,232,'Component unknown')
-    svg+='</svg>'
+        line((96-dia*1.5,91,96+dia*1.5,91),'#a8610c')
+        text(170,133,f'{dia:.1f} mm candidate pack')
+    line((47,172,293,172),'#604c3d',3)
+    rect((151,173,189,196),'#64748b')
+    circle(238,177,dia*1.5 if kind=='capstan' else 4.5,'#f6d18b' if kind=='capstan' else '#64748b','#a8610c' if kind=='capstan' else '#64748b',2)
+    circle(238,198,dia*1.5 if kind=='roller' else 15,'#f6d18b' if kind=='roller' else '#64748b','#a8610c' if kind=='roller' else '#64748b',2)
+    label={'roller':'Pinch roller (deck)','capstan':'Capstan (deck)','spool':'Two alternative reel locations','generic':'Component unknown'}[kind]
+    if kind=='roller':line((250,202,282,225),'#a8610c')
+    elif kind=='capstan':line((241,179,283,225),'#a8610c')
+    text(170 if kind in ('spool','generic') else 242,239,label)
+    buf=BytesIO();im.save(buf,format='PNG',optimize=True)
+    png=base64.b64encode(buf.getvalue()).decode('ascii')
+    svg='<img width="100%" alt="'+esc(label)+' — tentative cassette diagram" src="data:image/png;base64,'+png+'" />'
+
     return '<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(title)+'<span class="ac-cassette-badge">Tentative</span></div><div class="ac-cassette-diagram">'+svg+'</div><div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(n)+'</div>' for n in notes)+'</div></div>'
 
 

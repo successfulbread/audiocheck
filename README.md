@@ -18,3 +18,6 @@ Main RPM card now shows the tentative cassette diagram, scaled candidate tape-pa
 
 # v3.1.3
 Concise actual-figure diameter calculation beneath the cassette diagram; verified public report serialization. No scoring changes.
+
+# v3.1.4
+Cassette diagrams now use embedded PNG images in live and shared reports, avoiding reliance on SVG rendering. Publish a new report after updating. No scoring changes.

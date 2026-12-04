@@ -15,3 +15,6 @@
 
 # v3.1.3 validation
 16 targeted tests passed, including the public result_sections snapshot round trip and roller/spool calculation. Live deployment and full historical suite not tested.
+
+# v3.1.4 validation
+17 targeted tests passed, including PNG decoding for four mechanism classes, public snapshot round trip, main card placement and report safety. Python compilation passed; engine copies match. Live hosted rendering not verified.
