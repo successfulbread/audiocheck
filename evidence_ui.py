@@ -137,6 +137,9 @@ def rotation_assessment(item):
     certainty='Tentative' if uncertain else 'High'
     prefix='Possible' if uncertain else 'Likely'
     headline=f'{prefix} {label} RPM' if near else f'Possible mechanical repetition at {rpm:.1f} RPM'
+    mech=item.get('mechanical_interpretation') or {}
+    if not near and not conflict and not competing and mech.get('roller_candidate') and abs(rpm/mech['measured_rpm']-1)<=.02:
+        headline=f'Possible cassette roller mechanism ({rpm:.1f} RPM)'
     if best and not clean and method=='Matched clicks':
         headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
     return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
@@ -255,7 +258,9 @@ def rotation_html(item, compact=False, show_graph=True):
     mech=item.get('mechanical_interpretation') or {}
     if mech:
         explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No vinyl rotation points: the timing or disc evidence is insufficient.')
-        if mech.get('cassette_candidate'):explanation+=' A cassette mechanism is possible, not proven.'
+        if mech.get('roller_candidate'):
+            explanation+=f" Possible cassette roller mechanism: at normal compact-cassette tape speed this interval corresponds to an effective roller diameter of {mech['roller_diameter_mm']:.1f} mm, assuming one disturbance per revolution. This does not identify the component or tape position."
+        elif mech.get('cassette_candidate'):explanation+=' A cassette mechanism is possible, not proven.'
         if mech.get('median_envelope_burst_width_ms') is not None:explanation+=f" Median matched noise-envelope width: {mech['median_envelope_burst_width_ms']:.1f} ms (not a measured click duration)."
         if mech.get('periodic_treble_losses'):explanation+=f" {mech['periodic_treble_losses']} treble-loss events match the interval."
         if mech.get('pitch_match'):explanation+=' Tracked pitch modulation agrees with this rate.'
@@ -444,7 +449,7 @@ TESTS={
  'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
  'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical onset coincidences and short-impulse characteristics screen for percussion before a fit can support vinyl; rhythm or processing can still imitate repetition.'),
- 'mechanical_rotation':('Mechanical repetition — cassette / tape','Repeatable nonstandard noise earns 1 point only with multiple matching excerpts and no clear disc crackle or conflicting fit. Possible spool drift, matching treble loss, pitch modulation or strong hiss can corroborate it; combined mechanical points are capped at 3.5. These are not proof of a tape mechanism.'),
+ 'mechanical_rotation':('Mechanical repetition — cassette / tape','Repeatable nonstandard noise earns 1 point for continuous texture or 2 for matched bursts, only with multiple matching excerpts and no clear disc crackle or conflicting fit. A possible roller mechanism, spool drift, matching treble loss, pitch modulation or strong hiss can support tape; combined mechanical points are capped at 4. These are not proof of a tape mechanism.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
