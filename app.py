@@ -1,4 +1,4 @@
-"""AudioCheQ v3.1.0 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.1.1 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.1.0"
-REQUIRED_ENGINE_VERSION = "3.1.0"
-st.set_page_config(page_title="AudioCheQ v3.1.0 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.1.1"
+REQUIRED_ENGINE_VERSION = "3.1.1"
+st.set_page_config(page_title="AudioCheQ v3.1.1 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.1.0 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.1.0 is missing its audio engine file.")
+    st.error("AudioCheQ v3.1.1 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.1.0 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.1.1 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.1.0 audio engine.")
+    st.error("AudioCheQ could not load its v3.1.1 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.1.0 package if your v3.1.0 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.1.1 package if your v3.1.1 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -320,6 +320,33 @@ header[data-testid="stHeader"] {background:transparent;}
 .stApp button:not([data-baseweb="tab"]):not([kind="primary"]):not([data-testid="stBaseButton-primary"]) {background:#E8EEF5!important;border-color:#AAB9CA!important;}
 .stApp button:disabled,.stApp button:disabled * {color:#36465A!important;opacity:1!important;}
 .stApp button:disabled {background:#DCE4ED!important;}
+
+.ac-cassette-card{background:#F7FAFD;border:1px solid #B5C7D8;border-radius:12px;padding:12px;margin:10px 0 2px;}
+.ac-cassette-card-title{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:.87rem;font-weight:850;color:#17324C;margin-bottom:8px;}
+.ac-cassette-badge{display:inline-block;background:#FFF0B8;border:1px solid #D5B45D;border-radius:999px;padding:3px 8px;font-size:.7rem;font-weight:800;color:#5A4307;}
+.ac-cassette-shell{position:relative;max-width:360px;height:144px;margin:8px auto 12px;background:#EAF0F7;border:2px solid #72859A;border-radius:14px;box-shadow:inset 0 0 0 1px #D9E3ED;}
+.ac-cassette-window{position:absolute;left:62px;right:62px;top:28px;height:34px;background:#FDFEFE;border:2px solid #9FB1C1;border-radius:10px;}
+.ac-cassette-strip{position:absolute;left:78px;right:78px;top:44px;height:2px;background:#66788D;}
+.ac-cassette-reel{position:absolute;top:49px;width:58px;height:58px;border:4px solid #6F8298;border-radius:50%;background:#F8FBFD;box-sizing:border-box;}
+.ac-cassette-reel.ac-left{left:60px;}
+.ac-cassette-reel.ac-right{right:60px;}
+.ac-cassette-reel-core{position:absolute;top:68px;width:20px;height:20px;border:3px solid #6F8298;border-radius:50%;background:#F8FBFD;box-sizing:border-box;}
+.ac-cassette-reel-core.ac-left{left:79px;}
+.ac-cassette-reel-core.ac-right{right:79px;}
+.ac-cassette-head{position:absolute;left:50%;transform:translateX(-50%);top:86px;width:42px;height:18px;border:3px solid #6F8298;border-radius:6px;background:#FDFEFE;box-sizing:border-box;}
+.ac-cassette-guide{position:absolute;top:92px;width:16px;height:16px;border:3px solid #6F8298;border-radius:50%;background:#FDFEFE;box-sizing:border-box;}
+.ac-cassette-guide.ac-left{left:132px;}
+.ac-cassette-guide.ac-right{right:132px;}
+.ac-cassette-label{position:absolute;left:0;right:0;text-align:center;font-size:.72rem;font-weight:800;color:#29445F;}
+.ac-cassette-label.ac-top{top:8px;}
+.ac-cassette-label.ac-bottom{bottom:8px;font-size:.7rem;font-weight:700;color:#496277;}
+.ac-cassette-spool .ac-cassette-reel{border-color:#C27A14;box-shadow:0 0 0 5px #FFE2A8;background:#FFF9EC;}
+.ac-cassette-spool .ac-cassette-reel-core{border-color:#C27A14;background:#FFF9EC;}
+.ac-cassette-roller .ac-cassette-guide.ac-right,.ac-cassette-roller .ac-cassette-head{border-color:#C27A14;box-shadow:0 0 0 5px #FFE2A8;background:#FFF9EC;}
+.ac-cassette-generic .ac-cassette-head{border-color:#4E708E;box-shadow:0 0 0 4px #D8E9F9;}
+.ac-cassette-notes{display:grid;gap:5px;}
+.ac-cassette-note{font-size:.78rem;line-height:1.45;color:#223D59;}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -372,7 +399,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.0</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.1</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1269,7 +1296,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.0 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.1 deployment completes.')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)
