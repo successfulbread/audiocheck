@@ -12,3 +12,6 @@ This update adds a small **fun, clearly tentative cassette graphic** to the Mech
 ## Notes
 - This is a **presentation-layer feature** only. It does **not** change the underlying scoring or origin logic.
 - Saved/public report compatibility is preserved because the illustration uses the existing safe HTML/CSS reporting path.
+
+# v3.1.2
+Main RPM card now shows the tentative cassette diagram, scaled candidate tape-pack diameter, roller/capstan highlight, and available drift, pitch and treble-loss evidence. No scoring change.

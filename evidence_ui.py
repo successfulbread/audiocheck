@@ -151,57 +151,68 @@ def rotation_display(item):
 
 
 def cassette_mechanism_html(item):
-    """Fun, clearly tentative cassette-mechanism illustration for nonstandard RPM clues."""
+    """Illustrate a possible component, never an identification or extra score."""
     mech=item.get('mechanical_interpretation') or {}
-    if not mech.get('cassette_candidate'):
-        return ''
     rpm=mech.get('measured_rpm')
-    if not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:
+    if not mech.get('cassette_candidate') or not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:
         return ''
     if mech.get('standard_rpm') is not None or record_speed_nominal(rpm) is not None:
         return ''
-    speed_mm_s=47.625
-    def diameter(value):
-        return 60*speed_mm_s/(math.pi*value)
-    mechanism='generic'
-    title='Possible cassette mechanism'
-    summary=('Fun visual aid only. The timing is compatible with a cassette transport effect, '
-             'but this does not prove cassette origin or identify the exact part.')
-    details=[]
-    css='ac-cassette-generic'
-    dia=None
-    if mech.get('roller_candidate') or (60<=rpm<=110 and not mech.get('drift')):
-        mechanism='roller'; css='ac-cassette-roller'; title='Possible cassette roller mechanism'
-        dia=mech.get('roller_diameter_mm')
-        if not isinstance(dia,(int,float)) or not math.isfinite(dia) or dia<=0:
-            dia=diameter(rpm)
-        details.append(f'Measured RPM: {rpm:.2f}.')
-        details.append(f'Approximate equivalent roller diameter: {dia:.1f} mm.')
-        details.append('Graphic highlight: pinch-roller / capstan area.')
-        summary=('Fun visual aid only. This non-standard repetition falls in a range that can be '
-                 'compatible with a pinch-roller or nearby transport part.')
-    elif 18<=rpm<=45:
-        mechanism='spool'; css='ac-cassette-spool'; title='Possible cassette spool noise'
-        dia=diameter(rpm)
-        details.append(f'Measured RPM: {rpm:.2f}.')
-        details.append(f'Approximate effective spool diameter: {dia:.1f} mm.')
-        details.append('Graphic highlight: reel / spool area.')
-        details.append('Tape position cannot be determined reliably from one RPM alone.')
-        summary=('Fun visual aid only. This rate is compatible with a cassette reel or spool mechanism. '
-                 'The effective diameter depends on how much tape is wound on the reel.')
+    dia=60*47.625/(math.pi*rpm)
+    drift=mech.get('drift') or {}
+    notes=[]
+    kind='generic'; title='Possible cassette mechanism'
+    if 18<=rpm<=45:
+        kind='spool'; title='Possible cassette spool noise'
+        notes.append(f'Estimated effective tape-pack diameter: {dia:.1f} mm. Either reel could be responsible; tape position cannot be determined reliably from one RPM alone.')
+    elif 60<=rpm<=110 and not drift:
+        kind='roller'; title='Possible cassette roller mechanism'
+        notes.append(f'Estimated equivalent pinch roller diameter: {dia:.1f} mm. Roller speed does not indicate tape position.')
+    elif 300<=rpm<=450 and not drift:
+        kind='capstan'; title='Possible cassette capstan mechanism'
+        notes.append(f'Estimated equivalent capstan diameter: {dia:.1f} mm. Capstan speed does not indicate tape position.')
     else:
-        details.append(f'Measured RPM: {rpm:.2f}.')
-        details.append('The rate is non-standard for vinyl and could be compatible with a cassette transport, '
-                       'but it does not clearly fall into a simple spool or roller range.')
-    if mech.get('drift'):
-        d=mech['drift']
-        details.append(f'Observed drift across excerpts: {d.get("change_percent",0):+.2f}% (possible reel-fill change).')
-    bottom='Approx. diameter '+(f'{dia:.1f} mm' if mechanism in ('roller','spool') and isinstance(dia,(int,float)) else 'unavailable')
-    body='<div class="ac-data-section"><div class="ac-measure-head">Tentative cassette mechanism illustration</div><p>'+esc(summary)+'</p>'
-    body+='<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(title)+'<span class="ac-cassette-badge">Tentative</span></div>'
-    body+='<div class="ac-cassette-shell '+css+'"><div class="ac-cassette-window"></div><div class="ac-cassette-strip"></div><div class="ac-cassette-reel ac-left"></div><div class="ac-cassette-reel ac-right"></div><div class="ac-cassette-reel-core ac-left"></div><div class="ac-cassette-reel-core ac-right"></div><div class="ac-cassette-head"></div><div class="ac-cassette-guide ac-left"></div><div class="ac-cassette-guide ac-right"></div><div class="ac-cassette-label ac-top">'+esc(title)+'</div><div class="ac-cassette-label ac-bottom">'+esc(bottom)+'</div></div>'
-    body+='<div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(line)+'</div>' for line in details)+'</div></div></div>'
-    return body
+        notes.append('No particular cassette component can be inferred from this rate.')
+    if kind!='generic':
+        notes.append('Assumes standard cassette speed (47.625 mm/s), one disturbance per revolution and no slippage.')
+    if drift:
+        change=drift.get('change_percent',0)
+        notes.append(f'RPM trend: {change:+.2f}% across excerpts. '+('Increasing RPM could indicate an emptying supply reel.' if change>0 else 'Decreasing RPM could indicate a filling take-up reel.' if change<0 else 'No directional change established.'))
+    if mech.get('pitch_match'):notes.append('Corroboration: measured pitch modulation matches the repetition rate.')
+    if mech.get('periodic_treble_losses'):notes.append(f"Corroboration: {mech['periodic_treble_losses']} periodic treble-loss events match the interval; variable tape-to-head contact is possible.")
+    if not mech.get('pitch_match') and not mech.get('periodic_treble_losses') and not drift:notes.append('No matching pitch, treble-loss or spool-drift evidence established.')
+    # Path-only SVG is compatible with the existing public-report allowlist.
+    # Scale: 3 drawing units per mm, with a 100 mm cassette body.
+    def circle(x,y,r,fill,stroke='#64748b',sw=1):
+        return f'<path d="M{x-r:.2f} {y:.2f} a{r:.2f} {r:.2f} 0 1 0 {2*r:.2f} 0 a{r:.2f} {r:.2f} 0 1 0 {-2*r:.2f} 0 Z" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>'
+    def text(x,y,label,size=11):
+        return f'<text x="{x}" y="{y}" text-anchor="middle" font-size="{size}" fill="#25364a">{esc(label)}</text>'
+    svg='<svg viewBox="0 0 340 248" width="100%" role="img" aria-label="Tentative cassette transport diagram, schematic">'
+    svg+='<path d="M30 20 H310 Q320 20 320 30 V199 Q320 209 310 209 H30 Q20 209 20 199 V30 Q20 20 30 20 Z" fill="#e4eaf0" stroke="#64748b" stroke-width="2"/>'
+    svg+='<path d="M52 35 H288 V145 H52 Z" fill="#b8c5d1" stroke="#64748b"/>'
+    svg+='<path d="M68 208 L85 150 H255 L272 208 Z" fill="#cbd5df" stroke="#64748b"/>'
+    for x in (96,244):
+        if kind=='spool':
+            r=dia*1.5
+            svg+=circle(x,91,r,'none','#c17a17',2)
+        else:svg+=circle(x,91,42,'#8393a4')
+        svg+=circle(x,91,16.5,'#edf2f7','#64748b',2)
+        svg+=circle(x,91,8,'#64748b')
+    if kind=='spool':
+        svg+=f'<path d="M{96-dia*1.5:.2f} 91 H{96+dia*1.5:.2f}" fill="none" stroke="#a8610c" stroke-width="2"/>'
+        svg+=text(170,133,f'{dia:.1f} mm candidate pack')
+    svg+='<path d="M47 172 H293" fill="none" stroke="#604c3d" stroke-width="3"/>'
+    svg+='<path d="M151 173 H189 V196 H151 Z" fill="#64748b" stroke="#475569"/>'
+    svg+=circle(238,177,4.5,'#64748b')
+    svg+=circle(238,198, dia*1.5 if kind=='roller' else 15,'#f6d18b' if kind=='roller' else '#64748b','#a8610c' if kind=='roller' else '#64748b',2)
+    if kind=='roller':
+        svg+='<path d="M250 202 L282 225" fill="none" stroke="#a8610c" stroke-width="2"/>'+text(242,239,'Pinch roller (deck)')
+    elif kind=='capstan':
+        svg+=circle(238,177,dia*1.5,'#f6d18b','#a8610c',2)+'<path d="M241 179 L283 225" fill="none" stroke="#a8610c" stroke-width="2"/>'+text(250,239,'Capstan (deck)')
+    elif kind=='spool':svg+=text(170,232,'Two alternative reel locations')
+    else:svg+=text(170,232,'Component unknown')
+    svg+='</svg>'
+    return '<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(title)+'<span class="ac-cassette-badge">Tentative</span></div><div class="ac-cassette-diagram">'+svg+'</div><div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(n)+'</div>' for n in notes)+'<div class="ac-cassette-note">Illustration only; does not prove cassette origin or identify the actual part. No extra origin points.</div></div></div>'
 
 
 def _selected_rotation_fits(item):
@@ -320,7 +331,6 @@ def rotation_html(item, compact=False, show_graph=True):
         if mech.get('pitch_match'):explanation+=' Tracked pitch modulation agrees with this rate.'
         if mech.get('drift'):explanation+=f" Excerpt rate changes by {mech['drift']['change_percent']:+.2f}%: possible spool-speed change."
         output+=heading('Mechanical interpretation',explanation)
-        output+=cassette_mechanism_html(item)
     if selected:
         best=max(selected,key=lambda v:v.get('rank_score',v.get('score',len(v.get('click_times_s',[])))))
         period=best['period_s']; rpm=best.get('measured_rpm') or 60/period

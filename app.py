@@ -1,4 +1,4 @@
-"""AudioCheQ v3.1.1 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.1.2 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.1.1"
-REQUIRED_ENGINE_VERSION = "3.1.1"
-st.set_page_config(page_title="AudioCheQ v3.1.1 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.1.2"
+REQUIRED_ENGINE_VERSION = "3.1.2"
+st.set_page_config(page_title="AudioCheQ v3.1.2 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.1.1 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.1.1 is missing its audio engine file.")
+    st.error("AudioCheQ v3.1.2 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.1.1 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.1.2 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.1.1 audio engine.")
+    st.error("AudioCheQ could not load its v3.1.2 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.1.1 package if your v3.1.1 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.1.2 package if your v3.1.2 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -321,6 +321,7 @@ header[data-testid="stHeader"] {background:transparent;}
 .stApp button:disabled,.stApp button:disabled * {color:#36465A!important;opacity:1!important;}
 .stApp button:disabled {background:#DCE4ED!important;}
 
+.ac-cassette-diagram{max-width:340px;margin:6px auto;}
 .ac-cassette-card{background:#F7FAFD;border:1px solid #B5C7D8;border-radius:12px;padding:12px;margin:10px 0 2px;}
 .ac-cassette-card-title{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:.87rem;font-weight:850;color:#17324C;margin-bottom:8px;}
 .ac-cassette-badge{display:inline-block;background:#FFF0B8;border:1px solid #D5B45D;border-radius:999px;padding:3px 8px;font-size:.7rem;font-weight:800;color:#5A4307;}
@@ -399,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.1</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.2</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -957,7 +958,7 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import analog_html
         detail_html += analog_html(item)
     if key=='Vinyl rotation':
-        from evidence_ui import rotation_html, rotation_graph_html
+        from evidence_ui import rotation_html, rotation_graph_html, cassette_mechanism_html
         rpm_graph=rotation_graph_html(item)
         if rpm_view['rpm']:
             note='Measured using '+rpm_view['method'].lower()+'. '
@@ -973,7 +974,7 @@ def card(label, item, key=None, evidence_plots=None):
             if not rpm_view.get('click_rpm'):note+='No confirmed repeating click sequence. '
             if rpm_view.get('event_rpm'):note+=f"Event-first noise fit: {rpm_view['event_rpm']:.2f} RPM. "
             if not rpm_view.get('noise_rpm'):note+='No corroborating continuous-noise autocorrelation pattern. '
-            rpm_graph='<p>'+html.escape(note)+'</p>'+rpm_graph
+            rpm_graph=cassette_mechanism_html(item)+'<p>'+html.escape(note)+'</p>'+rpm_graph
         detail_html += rotation_html(item,show_graph=False)
     if key=='Audio bandwidth':
         from evidence_ui import bandwidth_html
@@ -1296,7 +1297,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.1 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.2 deployment completes.')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)

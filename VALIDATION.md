@@ -9,3 +9,6 @@
   - roller-style non-standard RPM producing a tentative cassette roller graphic; and
   - spool-style non-standard RPM producing a tentative cassette spool graphic with the tape-position caution.
 - Existing report sanitization remains compatible because the new markup uses only allowed tags and class attributes.
+
+# v3.1.2 validation
+34 targeted tests passed, including main-card placement and saved-report round trip. Live Streamlit rendering not verified; full suite not run.
