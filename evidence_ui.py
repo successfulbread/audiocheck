@@ -164,23 +164,22 @@ def cassette_mechanism_html(item):
     kind='generic'; title='Possible cassette mechanism'
     if 18<=rpm<=45:
         kind='spool'; title='Possible cassette spool noise'
-        notes.append(f'Estimated effective tape-pack diameter: {dia:.1f} mm. Either reel could be responsible; tape position cannot be determined reliably from one RPM alone.')
+        notes.append('Either reel may be responsible; tape position is unknown.')
     elif 60<=rpm<=110 and not drift:
         kind='roller'; title='Possible cassette roller mechanism'
-        notes.append(f'Estimated equivalent pinch roller diameter: {dia:.1f} mm. Roller speed does not indicate tape position.')
+        
     elif 300<=rpm<=450 and not drift:
         kind='capstan'; title='Possible cassette capstan mechanism'
-        notes.append(f'Estimated equivalent capstan diameter: {dia:.1f} mm. Capstan speed does not indicate tape position.')
+        
     else:
         notes.append('No particular cassette component can be inferred from this rate.')
     if kind!='generic':
-        notes.append('Assumes standard cassette speed (47.625 mm/s), one disturbance per revolution and no slippage.')
+        notes.insert(0,f'At 47.625 mm/s (normal cassette speed), {rpm:.2f} RPM gives {60/rpm:.4f} s per turn and {47.625*60/rpm:.1f} mm per turn; dividing by π gives an estimated {dia:.1f} mm diameter (one noise cycle per turn).')
     if drift:
         change=drift.get('change_percent',0)
         notes.append(f'RPM trend: {change:+.2f}% across excerpts. '+('Increasing RPM could indicate an emptying supply reel.' if change>0 else 'Decreasing RPM could indicate a filling take-up reel.' if change<0 else 'No directional change established.'))
     if mech.get('pitch_match'):notes.append('Corroboration: measured pitch modulation matches the repetition rate.')
     if mech.get('periodic_treble_losses'):notes.append(f"Corroboration: {mech['periodic_treble_losses']} periodic treble-loss events match the interval; variable tape-to-head contact is possible.")
-    if not mech.get('pitch_match') and not mech.get('periodic_treble_losses') and not drift:notes.append('No matching pitch, treble-loss or spool-drift evidence established.')
     # Path-only SVG is compatible with the existing public-report allowlist.
     # Scale: 3 drawing units per mm, with a 100 mm cassette body.
     def circle(x,y,r,fill,stroke='#64748b',sw=1):
@@ -212,7 +211,7 @@ def cassette_mechanism_html(item):
     elif kind=='spool':svg+=text(170,232,'Two alternative reel locations')
     else:svg+=text(170,232,'Component unknown')
     svg+='</svg>'
-    return '<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(title)+'<span class="ac-cassette-badge">Tentative</span></div><div class="ac-cassette-diagram">'+svg+'</div><div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(n)+'</div>' for n in notes)+'<div class="ac-cassette-note">Illustration only; does not prove cassette origin or identify the actual part. No extra origin points.</div></div></div>'
+    return '<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(title)+'<span class="ac-cassette-badge">Tentative</span></div><div class="ac-cassette-diagram">'+svg+'</div><div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(n)+'</div>' for n in notes)+'</div></div>'
 
 
 def _selected_rotation_fits(item):

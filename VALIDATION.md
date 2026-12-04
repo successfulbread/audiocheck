@@ -12,3 +12,6 @@
 
 # v3.1.2 validation
 34 targeted tests passed, including main-card placement and saved-report round trip. Live Streamlit rendering not verified; full suite not run.
+
+# v3.1.3 validation
+16 targeted tests passed, including the public result_sections snapshot round trip and roller/spool calculation. Live deployment and full historical suite not tested.

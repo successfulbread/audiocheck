@@ -15,3 +15,6 @@ This update adds a small **fun, clearly tentative cassette graphic** to the Mech
 
 # v3.1.2
 Main RPM card now shows the tentative cassette diagram, scaled candidate tape-pack diameter, roller/capstan highlight, and available drift, pitch and treble-loss evidence. No scoring change.
+
+# v3.1.3
+Concise actual-figure diameter calculation beneath the cassette diagram; verified public report serialization. No scoring changes.
