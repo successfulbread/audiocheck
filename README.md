@@ -1,3 +1,20 @@
+# v3.2.2 BETA — codec versus FM cutoff differentiation
+
+- BETA displayed in the page title, header, engine version and new shared report metadata. Future releases should retain BETA until explicitly removed.
+- MP3 upper scalefactor band alignment (MPEG-1 long-block boundary, 16.002 kHz at 44.1 kHz and 16 kHz at 48 kHz); matching repeated edges cap unverified FM bandwidth at 0.25 points even when the declared low-pass is higher. This is compatibility, not proof of the cause.
+- Short-window cutoff span, coarse transition width, spectral holes and intermittent broad upper-band recovery. Repeated moving edges plus gaps in lossy audio cap standalone bandwidth at 0.5 points. No extra digital-origin points. Additional 8–14 kHz stereo-difference measurement is descriptive only.
+- Includes 42 offline synthetic codec profiles (MP3, AAC, Opus, Vorbis; 2 signals, local FFmpeg encoders) and the reproducible `tools/build_codec_reference.py` generator. Runtime comparison uses same codec/native rate, measured edge and approximate bitrate, with coarse shape similarity for ranking. Matches are descriptive only; lack of a match is not FM evidence. No runtime re-encoding or new dependencies.
+- Very weak cassette leaders with tempo-related repetition remain undetermined unless an independent meaningful tape clue exists; scores and graphics remain visible.
+- New runtime files `codec_fingerprints.py` and `codec_reference.json` must be uploaded alongside the changed engine, app and supporting modules. Older saved reports remain unchanged.
+- Reference basis: LAME 3.99.5 `quantize_pvt.c` sfBandIndex (https://sources.debian.org/src/lame/3.99.5%2Brepack1-3%2Bdeb7u1/libmp3lame/quantize_pvt.c), Hydrogenaudio LAME Y switch (https://wiki.hydrogenaudio.org/index.php?title=LAME_Y_Switch).
+
+# v3.2.1 — conservative FM and improved disc evidence
+
+- Unverified FM bandwidth alone now earns at most 0.25 points for an encoder match, 1 for ambiguous lossy encoding, 1.5 for an edge below a declared filter, or 2 without an identified lossy filter. A bandwidth-only FM leader is displayed as undetermined, not identified as FM; the measured scores remain visible. Strong pilot and RDS evidence remain decisive. Declared AM encoder matches also receive at most 0.25 bandwidth points.
+- More sensitive local impulse detection when the existing detector returns fewer than five clicks; slightly relaxed crackle thresholds and more credit for corroborated quiet texture. Lower standard-speed texture thresholds still require cross-excerpt support and rhythm screening.
+- Reliable musical BPM subdivisions reduce noise-only cassette rotation scoring by 75% unless independent pitch, drift or periodic treble-loss support exists. The tentative cassette illustration remains available.
+- New 5–15 Hz subsonic resonance measurement shares the existing rumble budget (maximum 0.8 raw points); stable vibration is not unique to vinyl.
+
 # v3.2.0 — musical characteristics and lightweight signal measurements
 
 - New Musical characteristics group: estimated BPM, local tempo stability and measured beat-grid timing scatter; tentative interpretation of steady timing, not a drum-machine identification.

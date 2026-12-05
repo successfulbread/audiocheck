@@ -25,13 +25,14 @@ from metadata_inspector import inspect_metadata
 from rds_inspector import inspect_rds
 from observations import enrich_findings
 from origin_fusion import score_origin, mechanical_rotation_evidence
+from codec_fingerprints import compare_codec
 from fm_evidence import encoder_filter, stereo_reception_window, consolidate_reception, spectral_edge_stability
 from spectral_fingerprints import matching_cluster, scan_file, wide_reference_candidates
 from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.2.0"
+ANALYZER_VERSION = "3.2.2 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -514,12 +515,18 @@ def _click_candidates(x, fs, min_seconds=10):
     peaks, _ = signal.find_peaks(env, height=global_gate,
                                  prominence=global_gate * .6,
                                  distance=max(1, int(.035 * rate / hop)))
-    if len(peaks) == 0:
-        return np.empty(0, dtype=float)
     widths = signal.peak_widths(env, peaks, rel_height=.5)[0] * hop / rate
     contrast = env[peaks] / local[peaks]
     good = (widths <= .014) & (contrast >= 6.0) & (excess[peaks] >= med * 6)
-    return (peaks[good] * hop / rate).astype(float)
+    strong=peaks[good]
+    if len(strong)>=5:return (strong * hop / rate).astype(float)
+    # Quiet impulses need local rather than whole-excerpt contrast.
+    gate=np.maximum(local*4.5,med*3.0)
+    weak,_=signal.find_peaks(env,height=gate,prominence=med*2.5,distance=max(1,int(.035*rate/hop)))
+    ww=signal.peak_widths(env,weak,rel_height=.5)[0]*hop/rate
+    weak=weak[(ww<=.010)&(env[weak]/local[weak]>=5.0)&(excess[weak]>=med*3)]
+    if len(weak)>80:weak=weak[np.argsort(env[weak]/local[weak])[-80:]]
+    return np.unique(np.r_[strong,weak])*hop/rate
 
 
 def _rotation_matches(times, target_period, relaxed=False, *, speed_range=None, tentative=False):
@@ -886,8 +893,8 @@ def _surface_noise_window(audio, click_cache=None):
         active = (full_rms > 0.00020) & (high_rms > 0.00015)
         typical = max(float(np.median(full_rms[active])) if np.any(active) else 0, 1e-5)
         quiet = (active & (full_rms < 0.52 * typical)
-                 & (ratio >= 0.115) & (kurt >= 10))
-        crackly = active & (kurt >= 11) & (ratio >= .045)
+                 & (ratio >= 0.10) & (kurt >= 9))
+        crackly = active & (kurt >= 10) & (ratio >= .045)
         # Existing strong impulsive-click detector is additional independent
         # evidence; use CV to reject exact click trains / drum machines.
         events = click_cache[channel] if click_cache is not None and channel<len(click_cache) else _click_candidates(audio[:, channel].astype(float), SAMPLE_RATE)
@@ -1230,7 +1237,8 @@ def _rotational_noise_window(audio, original_rate, diagnostics=None, music_profi
         if not 25<=60*rate/k<=100:continue
         one=min(nearby(a,k),nearby(b,k)); two=min(nearby(a,2*k),nearby(b,2*k))
         music=nearby(low,k); contrast=one-max(0,music)
-        if one<.085 or two<.065 or contrast<.045:continue
+        standard=any(abs((60*rate/k)/rpm-1)<=.025 for rpm in (100/3,45,78))
+        if one<(.07 if standard else .085) or two<(.055 if standard else .065) or contrast<(.04 if standard else .045):continue
         rhythm,beat=beat_match(profile,k/rate)
         if rhythm>=.52 and music>=.09:
             rejected.append({'method':'continuous noise','rpm':round(60*rate/k,3),'rhythm_score':round(rhythm,3),'related_bpm':round(60/beat,1) if beat else None})
@@ -1258,7 +1266,8 @@ def _consolidate_rotational_noise(windows):
             if near:matched.append({**max(near,key=lambda v:v['score']),'excerpt':i+1})
         if len(matched)<2 or len(matched)<math.ceil(len(rows)/2):continue
         strongest=max(v['correlation'] for v in matched)
-        if strongest<.19:continue
+        standard=any(abs(seed['rpm']/rpm-1)<=.025 for rpm in (100/3,45,78))
+        if strongest<(.15 if standard and len(matched)>=3 else .19):continue
         score=sum(v['score'] for v in matched)
         rpm=float(np.median([v['rpm'] for v in matched]))
         clusters.append((score,rpm,matched))
@@ -2027,12 +2036,13 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'frequency_scan_ceiling_khz':round(min(20000.,metadata['input_rate']/2)/1000,2),
              'sample_rate_limited':bool(limit<18 and cutoff>=limit-1.2),'stored_codec':metadata.get('codec')}
     metrics.update(metadata.get("encoder_filter") or {})
+    metrics["codec_fingerprint"]=compare_codec(metrics, metadata)
     def result(label,certainty,detail):
         r=verdict(label,certainty,detail); r['metrics']=metrics; return r
     if limit<18 and cutoff>=limit-1.2:
         return result(f'Sample rate limits audio to ~{limit:g} kHz','High','The file sampling rate imposes this ceiling; it cannot establish a broadcast filter.')
     if sharp:
-        label='FM-compatible cutoff' if fm_present or mp3_compressed else 'Sharp cutoff'
+        label='Codec-compatible cutoff' if metrics['codec_fingerprint'].get('sfb21_aligned') or metrics['codec_fingerprint'].get('adaptive_codec_candidate') else 'Sharp cutoff'
         return result(f'{label} (~{cutoff:g} kHz)','Possible',f'An adaptive edge at {cutoff:g} kHz appears in {fm_count}/{n} excerpts, with a median local drop of {metrics["fm_edge_drop_db"]:.1f} dB. Broadcast or later digital filtering is possible.')
     if am_sharp or cutoff<=10.5:
         text=f'Audio is restricted near {cutoff:g} kHz.'
@@ -2416,6 +2426,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
                 observed=float(np.median([v['freq'] for v in cluster]));bm.update(fm_edge_khz=round(observed,3),speed_adjusted_fm_edge_khz=round(observed/ratio,3),fm_edge_drop_db=float(np.median([v['drop'] for v in cluster])),sharp_sections=len(cluster))
     reception = consolidate_reception(analyzed)
     bandwidth["fm_reception"] = reception
+    rotation['musical_tempo']=guarded('tempo summary',lambda:tempo_summary(analyzed,rotation),{})
     source = score_origin(rotation=rotation, surface=surface, broadcast=broadcast,
                          pilot=pilot, ndr=ndr, dropout=dropout, bandwidth=bandwidth,
                          metadata=metadata, stereo=stereo, phase=phase_summary,
@@ -2451,7 +2462,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         ('Possible tape dropouts',dropout),
         ('Playback speed',speed),
         ('Pitch / musical tuning',tuning_summary),
-        ('Musical tempo',guarded('tempo summary',lambda:tempo_summary(analyzed,rotation),{})),
+        ('Musical tempo',rotation['musical_tempo']),
         ('Musical key',guarded('key summary',lambda:key_summary(analyzed),{})),
         ('Signal quality checks',guarded('signal summary',lambda:signal_summary(analyzed),{})),
         ('Wow and flutter',wow_summary),

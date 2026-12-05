@@ -1,2 +1,13 @@
-# v3.2.0 validation
-26 selected tests passed: synthetic regular/variable tempo, decoded drum-like pulses, random onset/noise rejection, major/minor chord fixtures, silence and bass metrics, shared-report round trip and tuning-reference display, plus selected v3.1.4 and v3.1.7–3.1.9 regressions. On two decoded 25-second Mozart excerpts the added tempo/key/signal checks took approximately 0.05 seconds each in this environment (excluding existing onset extraction). The tempo was not reliably measurable in those sparse-onset excerpts; individual key guesses differed. No broad musical benchmark, full analyzer end-to-end rerun, full historical test suite or live Streamlit deployment was performed. Existing origin scoring is unchanged. Both engine files are identical and compile.
+# v3.2.2 BETA validation
+
+56 selected tests passed; one legacy UI wording assertion failed identically in v3.2.1 (test_v260_layout_origin_spectrogram.py::test_source_card_has_percent_and_short_explanation_without_false_precision). Full historical suite and live Streamlit deployment not run. Both engine files are identical; changed Python modules compile. A JSON serialization check of the actual Nancy Sinatra codec fingerprint passed.
+
+42 local synthetic encoder profiles built, including 22 detected FM-range edges. Reference profiles cover only the installed FFmpeg encoder implementations and two synthetic input signals, not all encoder versions, settings, source material or transcoding histories. Fixed-filter and strong-pilot tests passed. The adaptive codec candidate is a heuristic, not independently validated on a real-world corpus.
+
+| Recording | FM points v3.2.1 | FM points v3.2.2 BETA | Vinyl | Cassette | Result |
+|---|---:|---:|---:|---:|---|
+| Nancy Sinatra | 1.5 | 0.25 | 0 | 0.8 | Undetermined |
+| Albert Ayler | 1.0 | 0.25 | 2.1 | 1.5 | Tentative vinyl |
+| Agents of Darkness | 1.5 | 0.25 | 0.8 | 0 | Tentative vinyl |
+
+All three ran without optional detector issues; analysis times approximately 7–10 seconds. Nancy Sinatra was rerun after adding the tempo-related weak cassette guard. The guard does not affect the other two results. None has a reliably established actual record speed. Previous broader historical failures are not resolved by this update.

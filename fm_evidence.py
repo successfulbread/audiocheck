@@ -46,6 +46,7 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
     midband=(freq>=350)&(freq<2500)
     highband=(freq>=4500)&(freq<min(7500,original_rate/2-250))
     if highband.sum()<100:return {}
+    upperband=(freq>=8000)&(freq<min(14000,original_rate/2-500))
     stats=[]
     for i in range(n):
         x=audio[i*width:(i+1)*width].astype(float)
@@ -59,7 +60,8 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
         # Average small adjacent bins before flatness to reduce random FFT variance.
         bins=highs[:len(highs)//8*8].reshape(-1,8).mean(axis=1)
         flat=float(np.exp(np.log(bins+1e-20).mean())/(bins.mean()+1e-20))
-        stats.append((i*.25,10*np.log10(np.mean(mid**2)+1e-20),lowratio,ratio,flat,10*np.log10(np.mean(side**2)+1e-20)))
+        upperratio=10*np.log10((np.median(s[upperband])+1e-20)/(np.median(m[upperband])+1e-20)) if upperband.sum()>=100 else np.nan
+        stats.append((i*.25,10*np.log10(np.mean(mid**2)+1e-20),lowratio,ratio,flat,10*np.log10(np.mean(side**2)+1e-20),upperratio))
     a=np.asarray(stats); quiet=np.percentile(a[:,1],35)
     eligible=(a[:,1]<=quiet+3)&(a[:,1]>-75)&(a[:,2]<-12)
     candidate=eligible&(a[:,3]>6)&(a[:,4]>.60)&(a[:,5]>-95)
@@ -72,6 +74,7 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
             'median_side_mid_low_db':round(float(np.median(q[:,2])),2) if len(q) else None,
             'median_side_flatness':round(float(np.median(q[:,4])),3) if len(q) else None,
             'side_ratio_spread_db':round(spread,2) if spread is not None else None,
+            'upper_side_mid_db':round(float(np.median(q[:,6])),2) if len(q) and np.all(np.isfinite(q[:,6])) else None,
             'candidate':supported}
 
 
@@ -98,7 +101,7 @@ def spectral_edge_stability(audio, original_rate, edge_khz, fs=44100):
     freqs=np.fft.rfftfreq(size,1/fs); taper=np.hanning(size)
     centers=np.arange(5250,min(20000,original_rate/2)-125,250.)
     bins=[(freqs>=c-125)&(freqs<c+125) for c in centers]
-    edges=[]; holes=0; tested=0; useful=0
+    edges=[]; holes=0; tested=0; useful=0; holeframes=0; recovery=0; widths=[]
     for start in range(0,len(audio)-block+1,block):
         x=audio[start:start+block].reshape(frames_per_second,size,-1)
         p=np.mean(np.abs(np.fft.rfft(x*taper[None,:,None],axis=1))**2,axis=(0,2))
@@ -110,16 +113,32 @@ def spectral_edge_stability(audio, original_rate, edge_khz, fs=44100):
         useful+=1
         before=levels[:-2]; middle=levels[1:-1]; after=levels[2:]
         mask=(centers[1:-1]<edge_khz*1000-500)&(centers[1:-1]>=8000)
-        holes+=int(np.count_nonzero(mask&(before>-40)&(after>-40)&(middle<np.minimum(before,after)-12)))
+        count=int(np.count_nonzero(mask&(before>-40)&(after>-40)&(middle<np.minimum(before,after)-12)))
+        holes+=count; holeframes+=bool(count)
+        upper=levels[(centers>=edge_khz*1000+500)&(centers<edge_khz*1000+1750)]
+        lower=levels[(centers>=edge_khz*1000-1500)&(centers<edge_khz*1000-500)]
+        if len(upper)>=3 and len(lower)>=3 and np.median(lower)>-40 and np.median(upper)>max(-40,np.median(lower)-12):recovery+=1
         candidates=[]
         for edge in np.arange(max(13000,edge_khz*1000-1500),min(17500,edge_khz*1000+1500)+1,250.):
             lo=levels[(centers>=edge-1250)&(centers<edge-250)]
             hi=levels[(centers>=edge+250)&(centers<edge+1250)]
             if len(lo)<3 or len(hi)<3:continue
-            if np.median(lo)>-40 and np.median(lo)-np.median(hi)>=18 and np.median(hi)<-23:
-                candidates.append(edge/1000)
-        if candidates:edges.append(candidates[0])
+            left=float(np.median(lo)); right=float(np.median(hi))
+            if left>-40 and left-right>=18 and right<-23:
+                local=levels[(centers>=edge-500)&(centers<edge)]
+                next_=levels[(centers>=edge)&(centers<edge+500)]
+                contrast=float(np.median(local)-np.median(next_)) if len(local) and len(next_) else 0
+                candidates.append((left-right+contrast,edge/1000,left,right))
+        if candidates:
+            _,e,left,right=max(candidates); edges.append(e)
+            # 10–90% of the measured dB step, coarse 250 Hz resolution.
+            region=(centers>=e*1000-1250)&(centers<=e*1000+1250)
+            c=centers[region]; z=levels[region]; delta=left-right
+            a=c[(c<=e*1000)&(z>=left-.1*delta)]
+            b=c[(c>=e*1000)&(z<=left-.9*delta)]
+            if len(a) and len(b):widths.append((b[0]-a[-1])/1000)
     return {'short_frames_tested':tested,'short_frames_usable':useful,'short_frames_with_edge':len(edges),
             'short_edge_span_khz':round(max(edges)-min(edges),2) if len(edges)>=2 else None,
             'short_edge_median_khz':round(float(np.median(edges)),2) if edges else None,
-            'local_spectral_holes':holes}
+            'transition_width_khz':round(float(np.median(widths)),2) if widths else None,
+            'spectral_hole_frames':holeframes,'upper_recovery_frames':recovery,'local_spectral_holes':holes}
