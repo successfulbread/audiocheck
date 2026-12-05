@@ -92,7 +92,7 @@ def rumble(x):
     y=signal.resample_poly(x,1,49,axis=0); fs=900
     n=len(y)//(2*fs)
     if n<2:return {'tested':0}
-    values=[]
+    values=[]; resonance=[]
     for i in range(n):
         z=y[i*2*fs:(i+1)*2*fs]
         f,p=signal.welch(z,fs=fs,nperseg=900,axis=0)
@@ -101,10 +101,19 @@ def rumble(x):
         # f bins 1 Hz; sum PSD = integrated power.
         if bass<1e-9:continue
         values.append((float(db(sub)),float(db(sub/max(bass,1e-18)))))
+        band=(f>=5)&(f<=15); freqs=f[band]; power=p[band]
+        peak=int(np.argmax(power)); hz=float(freqs[peak]); total=float(power.sum())
+        flank=float(np.median(p[((f>=2)&(f<=4))|((f>=17)&(f<=25))]))
+        near=np.abs(freqs-hz)<=2; concentration=float(power[near].sum()/max(total,1e-18))
+        if 6<=hz<=14 and db(total)>=-63 and db(total/max(bass,1e-18))>=-22 and db(power[peak]/max(flank,1e-18))>=10 and concentration>=.60 and power[peak]/max(total,1e-18)<=.75:
+            resonance.append(hz)
     if not values:return {'tested':0}
     v=np.asarray(values); persistent=int(np.sum((v[:,0]>=-58)&(v[:,1]>=-12)))
     return {'tested':len(v),'low_dbfs':round(float(np.median(v[:,0])),1),'relative_db':round(float(np.median(v[:,1])),1),'persistent':persistent,
-            'candidate':bool(len(v)>=3 and persistent>=len(v)*.75)}
+            'candidate':bool(len(v)>=3 and persistent>=len(v)*.75),
+            'resonance_hz':float(np.median(resonance)) if resonance else None,
+            'resonance_frames':len(resonance),
+            'resonance_candidate':bool(len(resonance)>=3 and len(resonance)>=len(v)*.5 and max(resonance)-min(resonance)<=3)}
 
 
 def echo_screen(x):
@@ -176,7 +185,7 @@ def consolidate(windows, intervals):
         h=w.get('hiss') or {}
         if h:out['hiss']['sections'].append({'start':round(start,2),**{k:h.get(k) for k in ('frames','usable','quiet_frames','noise_dbfs','flatness','persistent','spread_db','quiet_spread_db','floor_frames','broadband_candidates','possible','supported')},'quiet_readings':[{**v,'time':at(v['time'])} for v in h.get('quiet_readings',[])]})
         s=w.get('surface') or {}
-        if s:out['surface']['sections'].append({'start':round(start,2),**{k:s.get(k) for k in ('quiet_frames','crackly_frames','frames','clicks','quiet_clicks','irregular','channel')},'click_times_s':[at(v) for v in s.get('click_times_s',[])], 'upper_band_quiet_frames':(w.get('upper_disc') or {}).get('quiet_impulsive_frames',0)})
+        if s:out['surface']['sections'].append({'start':round(start,2),**{k:s.get(k) for k in ('quiet_frames','crackly_frames','frames','clicks','quiet_clicks','irregular','channel')},'click_times_s':[at(v) for v in s.get('click_times_s',[])], 'upper_band_quiet_frames':(w.get('upper_disc') or {}).get('quiet_impulsive_frames',0), **{k:v for k,v in (w.get('granular_disc') or {}).items() if k!='rotation'}})
         p=w.get('wow') or {}
         if p:out['wow']['sections'].append({'start':round(start,2),**{k:p.get(k) for k in ('result','rms_cents','rate_hz','prominence_db','tone_hz','nominal_hz','modulation_amplitude_cents','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','fast_prominence_db','valid_fast_band_hz')}})
         d=w.get('dropout_detail') or {};out['dropouts']['tested_frames']+=d.get('tested',0)

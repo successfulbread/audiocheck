@@ -374,6 +374,17 @@ def reference_candidates(windows, selected_hum="auto"):
     return out
 
 
+def shared_tuning(windows, tuning=None):
+    """Same observed pitch candidate for speed and musical panels."""
+    pitch=tuning or {}; pm=pitch.get('metrics') or {}
+    if pm.get('deviation_cents') is not None:return pitch
+    local=[w.get('tuning') or {} for w in windows]
+    local=[x for x in local if (x.get('metrics') or {}).get('deviation_cents') is not None]
+    if not local:return pitch
+    best=max(local,key=lambda x:(x['metrics'].get('votes',0),x['metrics'].get('fraction',0)))
+    return {**best,'result':best['result']+' (local estimate)','certainty':'Tentative','metrics':{**best['metrics'],'local_only':True},'detail':'Excerpts disagree; strongest local tuning cluster only. '+best.get('detail','')}
+
+
 def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, *, selected_hum="auto", base_refs=None):
     """Independent speed tests. RPM is conditional on the nominal disc interpretation.
 
@@ -431,15 +442,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
                   nominal_rpm=nominal,measured_rpm=measured,weak=weak,spread_percent=round(spread,3),
                   family='rpm',weight=.75 if weak else 12 if rot.get('certainty') in ('High','Strong') else 9,
                   tolerance=.6,precision=.35)
-    pitch=tuning or {}; pm=pitch.get('metrics') or {}; pitch_varies=False
-    if pm.get('deviation_cents') is None:
-        # If coherent excerpts disagree, report the best measured local estimate
-        # rather than inventing an offset for noise or unpitched audio.
-        local=[w.get('tuning') or {} for w in windows]
-        local=[x for x in local if (x.get('metrics') or {}).get('deviation_cents') is not None]
-        if local:
-            pitch=max(local,key=lambda x:(x['metrics'].get('votes',0),x['metrics'].get('fraction',0)))
-            pm=pitch['metrics'];pitch_varies=True
+    pitch=shared_tuning(windows,tuning); pm=pitch.get('metrics') or {}; pitch_varies=bool(pm.get('local_only'))
     pitch_test=None
     if isinstance(pm.get('deviation_cents'),(int,float)) and math.isfinite(pm['deviation_cents']):
         off=pm['deviation_cents']; fraction=pm.get('fraction',0)

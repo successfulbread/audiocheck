@@ -60,7 +60,11 @@ def tempo_window(profile):
         for a,b in zip(np.linspace(0,duration,n+1)[:-1],np.linspace(0,duration,n+1)[1:]):
             f=_tempo_grid(on[(on>=a)&(on<b)]-a,b-a)
             if f:local.append(f)
-    return {'fit':fit,'local':local,'onsets':int(len(on)),'duration':duration}
+    # Keep coarse tempo robust; use refined timing only for exceptional regularity.
+    precise=np.asarray(profile.get('precise_onsets') or [],float)
+    refined=_tempo_grid(precise,duration) if len(precise)>=8 else None
+    if refined and fit and abs(refined['bpm']/fit['bpm']-1)>.015:refined=None
+    return {'fit':fit,'local':local,'onsets':int(len(on)),'duration':duration,'refined':refined,'timing_resolution_ms':profile.get('timing_resolution_ms')}
 
 
 def _tempo_align(value, reference):
@@ -91,11 +95,19 @@ def tempo_summary(windows, rotation=None):
     stability='Not established'
     if spread is not None and sufficiently_sampled:
         stability='Very steady' if spread<=.8 and jitter<=20 else 'Fairly steady' if spread<=3 else 'Variable'
-    if stability=='Very steady': note='Regular timing is compatible with a sequenced or click-tracked performance; live drumming can also be very steady.'
+    refined=[r['refined'] for r in results if r.get('refined') and (r.get('timing_resolution_ms') or 100)<=2]
+    refined_rates=[_tempo_align(f['bpm'],bpm) for f in refined]
+    refined_spread=(max(refined_rates)-min(refined_rates))/bpm*100 if len(refined_rates)>=2 else None
+    exceptional=(stability=='Very steady' and len(refined)>=2 and len(refined)>=math.ceil(len(results)*.67) and sum(f['matched_attacks'] for f in refined)>=40 and refined_spread<=.15 and all(f['jitter_ms']<=3.5 and f['attack_fraction']>=.80 and f['beat_coverage']>=.75 for f in refined))
+    if exceptional: note='Exceptionally precise rhythmic timing strongly suggests programmed, quantized or mechanically timed beats rather than unassisted live drumming. It does not establish the drum sound source.'
+    elif stability=='Very steady': note='Regular timing is compatible with a sequenced or click-tracked performance; live drumming can also be very steady.'
     elif stability=='Variable': note='Timing varies across sampled passages; live playing or deliberate tempo changes are possible.'
     elif stability=='Fairly steady': note='Fairly steady timing; this does not distinguish live from programmed drums.'
     else:note='Insufficient independent timing measurements to assess drum or tempo stability.'
     m={'bpm':round(bpm,1),'tempo_stability':stability,'grid_jitter_ms':round(jitter,1),'matching_excerpts':len(fits),'tested_excerpts':len(results),'local_windows':local_count,'matched_attacks':matched,'tempo_spread_percent':round(spread,2) if spread is not None else None}
+    if refined:
+        m['refined_jitter_ms']=round(float(np.median([f['jitter_ms'] for f in refined])),2)
+        m['rhythm_timing_finding']='Strong programmed / mechanically timed rhythm indication' if exceptional else 'No exceptional timing precision established'
     # Compare measured RPM candidates to tempo and subdivisions; never veto based on rate alone.
     rotation=rotation or {}; measurements=(rotation.get('rotation_agreement') or {}).get('measurements') or {}
     relation=[]

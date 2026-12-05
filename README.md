@@ -1,3 +1,12 @@
+# v3.2.3 BETA - granular vinyl crackle and musical timing
+
+- New `granular_crackle.py` measures very short broadband impulses in three disjoint frequency bands from 1 kHz, compares against local noise, screens musical onsets, and considers left, right and stereo difference. Quiet passages use low-band programme level; corroborated quiet impulses can contribute to the existing surface-noise evidence budget. These are not calibrated probabilities. Lower bandwidth material still relies on the earlier surface-noise tests.
+- Granular event-envelope repetition is checked near 33 1/3, 45 and 78 RPM, with first/second-turn agreement, competing-lag checks, rhythm screening and cross-excerpt support. Noise alone does not prove record speed.
+- The frequency guide now immediately follows the frequency response plots; additional signal measurements are nested within the origin evidence disclosure, with no extra points. Both apply to new published reports.
+- Playback speed and musical pitch share the same tuning candidate, including the explicitly marked strongest local estimate when tuning differs across excerpts. Technical speed references remain distinct from musical tuning.
+- Refined onset timing uses approximately 1 ms resolution. Exceptionally regular timing across excerpts (at least 40 matched attacks, at most 3.5 ms RMS jitter per qualifying fit, 0.15% tempo spread and sufficient grid coverage) strongly suggests programmed, quantized or mechanically timed rhythm; it does not identify the actual drum instrument or audio medium.
+- Upload the new runtime file `granular_crackle.py` along with the changed files. Existing codec reference files are still required. Tools and tests remain optional for deployment.
+
 # v3.2.2 BETA — codec versus FM cutoff differentiation
 
 - BETA displayed in the page title, header, engine version and new shared report metadata. Future releases should retain BETA until explicitly removed.

@@ -354,6 +354,9 @@ def rotation_html(item, compact=False, show_graph=True):
         if len(selected)>1:explanation+=' Other matching excerpts may have slightly different fitted intervals.'
         if any(v.get('rhythm_like') or v.get('waveform_unchecked') for v in selected):explanation+=' Repeating percussion may imitate this pattern; cross-excerpt timing alone cannot rule it out.'
         output+=heading('How RPM was calculated',explanation)
+    granular=[(v.get('excerpt'),r) for v in item.get('granular_rotation_trials',[]) for r in v.get('candidates',[])]
+    if granular:
+        output+=heading('Granular crackle repetition', 'Candidate timing from short broadband impulses; requires consistent independent excerpts and disc-noise support.', table(('Excerpt','Candidate RPM','First turn correlation','Second turn correlation'),[(i,f(r.get('rpm'),2),f(r.get('correlation'),3),f(r.get('second_turn_correlation'),3)) for i,r in granular]))
     event=item.get('event_rotation') or {}
     if event:
         output+=heading('Similar noise bursts',f"Events were identified before fitting the spacing. 60 / {event['period_s']:.4f} seconds = approximately {event['measured_rpm']:.1f} RPM in {event['matched_sections']} of {event['tested_sections']} excerpts."+(' Competing fits make this tentative.' if event.get('ambiguous') else ''))
@@ -394,7 +397,7 @@ def analog_html(item,include_scores=True, origin=None, tests=None, sections_out=
         if sections_out is not None:sections_out[group]=markup
         return markup
     surf=(d.get('surface') or {}).get('sections',[])
-    out+=section('crackle','Surface crackle and pops',f'{components.get("crackle") or "Unavailable"}. Sharp, irregular clicks and crackly quiet passages favour disc surface wear; percussion, clipping and digital glitches can imitate them. Counts below use the stronger channel in each excerpt.',table(('Excerpt start','Channel','Active 0.5 s frames','Crackly frames','Quiet crackly frames','Upper-band quiet impulses','Click candidates','Quiet clicks','Irregular'),[(timestamp(v.get('start')),v.get('channel') or 'Unknown',v.get('frames'),v.get('crackly_frames'),v.get('quiet_frames'),v.get('upper_band_quiet_frames',0),v.get('clicks'),v.get('quiet_clicks'),'Yes' if v.get('irregular') else 'No') for v in surf]),components.get('crackle') or 'Not measurable')
+    out+=section('crackle','Surface crackle and pops',f'{components.get("crackle") or "Unavailable"}. Sharp, irregular clicks and crackly quiet passages favour disc surface wear; percussion, clipping and digital glitches can imitate them. Counts below use the stronger channel in each excerpt.',table(('Excerpt start','Channel','Active 0.5 s frames','Crackly frames','Quiet crackly frames','Upper-band quiet impulses','Click candidates','Quiet clicks','Irregular','Granular impulses','Quiet granular impulses','Granular channel'),[(timestamp(v.get('start')),v.get('channel') or 'Unknown',v.get('frames'),v.get('crackly_frames'),v.get('quiet_frames'),v.get('upper_band_quiet_frames',0),v.get('clicks'),v.get('quiet_clicks'),'Yes' if v.get('irregular') else 'No',v.get('granular_events'),v.get('granular_quiet_events'),v.get('granular_channel')) for v in surf]),components.get('crackle') or 'Not measurable')
     hs=(d.get('hiss') or {}).get('sections',[])
     readings=[r for v in hs for r in v.get('quiet_readings',[])]
     out+=section('hiss','Hiss and noise-floor variation',
@@ -524,8 +527,8 @@ def bandwidth_html(item,source=None,compact=False):
     reference='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>Typical ranges overlap; the cutoff is the filter edge, not the last detectable noise.</p>'
     conclusion=frequency_conclusion(m,gates,item.get('result'))
     if compact:
-        return origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)+reference
-    return heading('Measured frequency response and broadcast assessment','',data+'<p>'+esc(concise_text(conclusion,2,300))+'</p>')+reference
+        return reference+origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)
+    return reference+heading('Measured frequency response and broadcast assessment','',data+'<p>'+esc(concise_text(conclusion,2,300))+'</p>')
 
 
 # These explanations describe the actual scoring rules, not an independent model.
@@ -677,6 +680,14 @@ def origin_details(item, frequency_graphs=""):
             out+='<details class="ac-origin-nil-group"><summary>'+esc(title)+f' ({len(entries)})</summary>'+content+'</details>'
         else:out+=origin_group(title,content)
 
+    quality=item.get('signal_quality') or {}
+    if quality:
+        m=quality.get('metrics') or {}
+        data=table(('Measurement','Result'),[
+            ('Near-full-scale samples',f(m.get('near_full_scale_percent'),4)+' %' if m.get('near_full_scale_percent') is not None else 'Unavailable'),
+            ('Exact decoded silence',f(m.get('exact_silence_seconds'),2)+' s' if m.get('exact_silence_seconds') is not None else 'Unavailable'),
+            ('Bass side / mid (40–150 Hz)',f(m.get('bass_side_mid_db'),1)+' dB' if m.get('bass_side_mid_db') is not None else 'Unavailable')])
+        out+=origin_group('Additional signal checks',data+'<p>'+esc(quality.get('detail') or quality.get('result') or '')+'</p><p>Descriptive measurements only; no additional origin points.</p>')
     return out
 
 def origin_totals(item):

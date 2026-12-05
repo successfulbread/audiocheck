@@ -1,13 +1,7 @@
-# v3.2.2 BETA validation
+# v3.2.3 BETA validation
 
-56 selected tests passed; one legacy UI wording assertion failed identically in v3.2.1 (test_v260_layout_origin_spectrogram.py::test_source_card_has_percent_and_short_explanation_without_false_precision). Full historical suite and live Streamlit deployment not run. Both engine files are identical; changed Python modules compile. A JSON serialization check of the actual Nancy Sinatra codec fingerprint passed.
+49 selected tests passed, including granular surface noise and clean synthetic controls, a repeating 33 1/3 RPM synthetic texture, programmed and jittered timing, an actual synthetic pulse waveform, consistent local pitch, report layout and codec/FM regressions. All runtime Python modules compile and both engine files are identical. Historical full-suite assertions were not rerun.
 
-42 local synthetic encoder profiles built, including 22 detected FM-range edges. Reference profiles cover only the installed FFmpeg encoder implementations and two synthetic input signals, not all encoder versions, settings, source material or transcoding histories. Fixed-filter and strong-pilot tests passed. The adaptive codec candidate is a heuristic, not independently validated on a real-world corpus.
+The Jon Anderson 7-inch vinyl recording changes from tentative vinyl (0.8 points) in v3.2.2 to possible vinyl (3.2 points), with 21 short broadband impulses in quiet passages across two excerpts. FM remains 0.25 points. No reliable record RPM was measured. The initial end-to-end run took about 10 seconds, including about 2 seconds for the new granular detector. The musical pitch candidate is -8.5 cents in both panels, explicitly a local estimate. Prior known-vinyl examples were also inspected during development; no confident actual RPM was recovered for these four recordings.
 
-| Recording | FM points v3.2.1 | FM points v3.2.2 BETA | Vinyl | Cassette | Result |
-|---|---:|---:|---:|---:|---|
-| Nancy Sinatra | 1.5 | 0.25 | 0 | 0.8 | Undetermined |
-| Albert Ayler | 1.0 | 0.25 | 2.1 | 1.5 | Tentative vinyl |
-| Agents of Darkness | 1.5 | 0.25 | 0.8 | 0 | Tentative vinyl |
-
-All three ran without optional detector issues; analysis times approximately 7–10 seconds. Nancy Sinatra was rerun after adding the tempo-related weak cassette guard. The guard does not affect the other two results. None has a reliably established actual record speed. Previous broader historical failures are not resolved by this update.
+The exceptionally regular rhythm threshold is heuristic. Synthetic tests do not establish broad real-world sensitivity/specificity. The orchestral comparison recordings are not verified non-vinyl controls. Live Streamlit deployment has not been tested. The user-provided audio is not included in either ZIP.

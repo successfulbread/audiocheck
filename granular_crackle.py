@@ -1,0 +1,49 @@
+"""Local broadband impulse texture independent of isolated sharp clicks."""
+import numpy as np
+from scipy import signal, ndimage
+
+
+def measure_crackle(audio, original_rate, profile=None, fs=44100):
+    if original_rate<24000:return {}
+    a=np.asarray(audio,dtype=np.float32); a=a[:,None] if a.ndim==1 else a
+    x=a; sr=fs
+    hop=round(sr*.0005); rate=sr/hop; n=len(x)//hop
+    if n<rate*4:return {}
+    x=x[:n*hop]
+    mid=x.mean(axis=1); low=signal.sosfilt(signal.butter(2,[80,800],fs=sr,btype="bandpass",output="sos"),mid)
+    local=ndimage.uniform_filter1d(np.mean(low.reshape(n,hop)**2,axis=1),size=round(rate*.10))
+    quiet=(local<.04*np.median(local))&(local>1e-10)
+    on=np.asarray((profile or {}).get('onsets',[])); near=np.zeros(n,bool)
+    for t in on:
+        j=round(t*rate);near[max(0,j-round(.045*rate)):min(n,j+round(.07*rate))]=True
+    if x.shape[1]==2 and np.mean((x[:,0]-x[:,1])**2)>1e-10:
+        x=np.column_stack((x,(x[:,0]-x[:,1])*.5))
+    curves=[]; powers=[]
+    for lo,hi in ((1000,3500),(4000,min(9500,original_rate*.46,sr*.46)),(9500,min(14500,original_rate*.46,sr*.46))):
+        if hi<=lo:return {}
+        y=signal.sosfilt(signal.butter(3,[lo,hi],fs=sr,btype='bandpass',output='sos'),x,axis=0)
+        p=np.mean(y.reshape(n,hop,-1)**2,axis=1); powers.append(p)
+        base=ndimage.median_filter(p,size=(101,1)); curves.append(p/np.maximum(base,1e-11))
+    p,q,_=powers; r,s,h=curves; strength=np.minimum(r,s); reports=[]
+    for ch in range(x.shape[1]):
+        peaks=signal.find_peaks(strength[:,ch],height=4,distance=8)[0]
+        v=peaks[(peaks>=15)&(peaks<n-15)]
+        tail=np.maximum(np.mean(q[v[:,None]+np.arange(4,14),ch],axis=1),np.mean(q[v[:,None]-np.arange(4,14),ch],axis=1))
+        peaks=v[(q[v,ch]>5*tail)&(q[v,ch]>2e-9)&(p[v,ch]>2e-9)&(h[v,ch]>4)&(~near[v]|quiet[v])]
+        counts=np.bincount((peaks/rate*2).astype(int),minlength=int(np.ceil(n/rate*2)))
+        quiet_counts=np.bincount((peaks[quiet[peaks]]/rate*2).astype(int),minlength=len(counts))
+        frames=int(np.sum(counts>=3)); qframes=int(np.sum(quiet_counts>=2))
+        e=np.zeros(n); e[peaks]=np.minimum(np.log1p(strength[peaks,ch]),5)
+        step=10; erate=rate/step; env=ndimage.gaussian_filter1d(e[:len(e)//step*step].reshape(-1,step).sum(axis=1),erate*.012); env-=env.mean()
+        c=signal.correlate(env,env,method='fft')[len(env)-1:];c/=max(c[0],1e-12)
+        rotation=[]
+        if len(peaks)>=25 and n/rate>=12:
+            from rhythm_screen import beat_match
+            for nominal in (100/3,45,78):
+                k0=round(erate*60/nominal); radius=max(2,round(k0*.02)); k=k0-radius+int(np.argmax(c[k0-radius:k0+radius+1]));
+                one=float(c[k]);two=float(c[2*k]); baseline=float(np.percentile(c[round(erate*.6):round(erate*2.4)],95))
+                beat,_=beat_match(profile or {},k/erate)
+                if one>=max(.13,baseline+.055) and two>=.075 and beat<.35:
+                    rotation.append({'rpm':round(60*erate/k,3),'period_s':round(k/erate,5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':0.,'score':round(.65*one+.35*two,4),'alignment_method':'granular_crackle','noise_alignment':{}})
+        reports.append({'granular_events':int(len(peaks)),'granular_frames':frames,'granular_quiet_frames':qframes,'granular_quiet_events':int(np.sum(quiet[peaks])), 'granular_quiet_seconds':round(float(quiet.sum()/rate),2), 'granular_quiet_median_dbfs':round(float(10*np.log10(max(np.median(q[peaks[quiet[peaks]],ch]),1e-15))),1) if np.any(quiet[peaks]) else None,'granular_channel':('L','R','L-R')[ch], 'rotation':rotation})
+    return max(reports,key=lambda v:v['granular_frames']+2*v['granular_quiet_frames'])

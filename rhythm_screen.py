@@ -25,7 +25,19 @@ def onset_profile(audio, fs=44100):
         rises.append(rise);powers.append(p)
     z=np.maximum(*rises); z[:6]=0;z[-6:]=0
     peaks=signal.find_peaks(z,height=7,prominence=4,distance=max(1,round(.075/dt)))[0]
-    return {'onsets':(peaks*dt).round(4).tolist(),'duration':len(a)/fs}
+    # Refine the broad onset envelope with a 1 ms percussion-energy edge.
+    # Timing claims below the old 10 ms grid need measured finer timestamps.
+    fine_hop=max(1,round(rate*.001)); fine_n=len(x)//fine_hop; fine_dt=fine_hop/rate
+    fine=[]
+    if len(peaks)>=8 and fine_n>100:
+        y=signal.sosfilt(signal.butter(2,[65,1800],btype='bandpass',fs=rate,output='sos'),x,axis=0)
+        power=np.mean(y[:fine_n*fine_hop].reshape(fine_n,fine_hop,-1)**2,axis=(1,2))
+        sm=ndimage.uniform_filter1d(power,5)
+        rise=np.maximum(0,np.roll(sm,-3)-np.roll(sm,3));rise[:8]=0;rise[-8:]=0
+        for pk in peaks:
+            j=round(pk*dt/fine_dt);lo=max(8,j-round(.045/fine_dt));hi=min(fine_n-8,j+round(.055/fine_dt))
+            if hi>lo:fine.append((lo+int(np.argmax(rise[lo:hi])))*fine_dt)
+    return {'onsets':(peaks*dt).round(4).tolist(),'precise_onsets':fine,'timing_resolution_ms':fine_dt*1000,'duration':len(a)/fs}
 
 
 def _near(values, targets, tol):

@@ -19,6 +19,7 @@ from bisect import bisect_left, insort
 import numpy as np
 from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
+from granular_crackle import measure_crackle
 from musical_features import tempo_window, tempo_summary, key_window, key_summary, signal_window, signal_summary
 from file_history import inspect_file
 from metadata_inspector import inspect_metadata
@@ -32,7 +33,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.2.2 BETA"
+ANALYZER_VERSION = "3.2.3 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1388,8 +1389,19 @@ def _consolidate_surface(windows):
     upper=[w.get('upper_disc') or {} for w in windows]
     q=sum(v.get('quiet_impulsive_frames',0) for v in upper)
     supported=sum(v.get('quiet_impulsive_frames',0)>=3 for v in upper)
+    granular=[w.get('granular_disc') or {} for w in windows]
+    gq=sum(v.get('granular_quiet_events',0) for v in granular)
+    gs=sum(v.get('granular_quiet_events',0)>=4 for v in granular)
+    gf=sum(v.get('granular_frames',0) for v in granular)
+    # Broad short impulses in near-quiet lead-ins and fades are more useful
+    # than dense musical attacks. Require independent excerpts for full credit.
+    loud_quiet=sum(v.get('granular_quiet_events',0)>=4 and (v.get('granular_quiet_median_dbfs') or -150)>=-55 for v in granular)
+    if gs>=2 and gq>=12 and loud_quiet>=2:
+        return {**verdict('Disc-like granular crackle','Possible',f'{gq} short broadband impulses in quiet passages across {gs} excerpts, plus {gf} half-second frames of granular impulses. This supports a disc transfer; other impulsive noise can imitate it.'),'metrics':{'granular_quiet_events':gq,'granular_supported_sections':gs,'granular_frames':gf}}
     if q>=10 and supported>=2:
         return {**verdict('Disc-like surface crackle','Possible',f'{q} quiet half-second frames in {supported} excerpts contain short, strongly impulsive energy in two separate upper-frequency bands (3.8–7.8 and 8–14 kHz). This is compatible with disc crackle, although other impulsive noise can imitate it.'),'metrics':{'upper_band_quiet_frames':q,'upper_band_supported_sections':supported,'upper_band_tested_sections':len(upper)}}
+    if gq>=8 and loud_quiet>=1:
+        return {**verdict('Some granular surface crackle','Tentative',f'{gq} short broadband impulses in quiet passages; possible disc noise, but not uniquely vinyl.'),'metrics':{'granular_quiet_events':gq,'granular_supported_sections':gs,'granular_frames':gf}}
     return verdict(
         "No distinctive disc crackle found", "Not detected",
         "No sufficiently corroborated irregular high-frequency crackle appeared "
@@ -2263,6 +2275,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             "music_key":guarded("musical key",lambda:key_window(audio,SAMPLE_RATE,(tuning.get("metrics") or {}).get("deviation_cents",0)),{}),
             "music_signal":guarded("additional signal measurements",lambda:signal_window(audio,metadata["channels"],SAMPLE_RATE),{}),
             "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
+            "granular_disc":guarded("granular crackle",lambda:measure_crackle(audio,metadata["input_rate"],music_profile),{}),
             "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile),[]),
             "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"],music_profile),{}),
             "analog":analog_window,"dropout_detail":drop_detail,
@@ -2369,6 +2382,14 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     texture=_consolidate_rotational_noise(analyzed)
     side_texture=_consolidate_side_rotation(analyzed)
     if not texture and side_texture:texture=side_texture
+    # Only promote granular repetition when independently supported disc noise
+    # exists. Never force the known record speed or replace a stronger fit.
+    if not texture and surface.get('certainty') in ('High','Possible'):
+        granular_texture=_consolidate_rotational_noise([{'rotational_noise':(w.get('granular_disc') or {}).get('rotation',[])} for w in analyzed])
+        if granular_texture:
+            granular_texture.update(certainty='Possible',method='granular_crackle')
+            texture=granular_texture
+    rotation['granular_rotation_trials']=[{'excerpt':i+1,'candidates':(w.get('granular_disc') or {}).get('rotation',[])} for i,w in enumerate(analyzed)]
     event_fit=_consolidate_noise_events(analyzed)
     rotation['event_rotation']=event_fit
     rotation['noise_event_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),**w.get('noise_events',{})} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]
@@ -2442,6 +2463,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     # Otherwise refresh the RPM-dependent measurements exactly as before.
     if rotation.get('nominal_rpm') or (rotation.get('metrics') or {}).get('nominal_rpm'):
         speed = speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"],base_refs=base_refs)
+    from forensics import shared_tuning
+    tuning_summary=shared_tuning(analyzed,tuning_summary)
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.
