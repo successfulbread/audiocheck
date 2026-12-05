@@ -1,4 +1,4 @@
-"""AudioCheQ v3.1.7 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.1.8 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.1.7"
-REQUIRED_ENGINE_VERSION = "3.1.7"
-st.set_page_config(page_title="AudioCheQ v3.1.7 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.1.8"
+REQUIRED_ENGINE_VERSION = "3.1.8"
+st.set_page_config(page_title="AudioCheQ v3.1.8 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.1.7 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.1.7 is missing its audio engine file.")
+    st.error("AudioCheQ v3.1.8 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.1.7 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.1.8 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.1.7 audio engine.")
+    st.error("AudioCheQ could not load its v3.1.8 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.1.7 package if your v3.1.7 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.1.8 package if your v3.1.8 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -400,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.7</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.8</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -923,6 +923,7 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('Decoded groups',(m.get('rds_groups') if m else None))
     elif key == 'Digital file history':
         f = item.get('facts') if isinstance(item.get('facts'),dict) else {}
+        add_metric('Encoder / software',f.get('encoder') or 'Not identified')
         add_metric('Bitrate',f.get('bitrate_kbps'),'{} kbps')
 
     quick_html = ('<div class="ac-quick">' + ''.join(
@@ -933,7 +934,7 @@ def card(label, item, key=None, evidence_plots=None):
         supports=[str(s).strip().rstrip('.') for s in (item.get('evidence') or []) if str(s).strip()]
         if len(item.get('supported_stages') or [])>1:
             origin_summary=('<div class="ac-origin-summary"><strong>Combined origin assessment:</strong> '
-                'Recording media and broadcast transmission are evaluated separately. Both may be present; the sequence is unknown.</div>')
+                'Recording and broadcast signatures may coexist; their sequence is unknown.</div>')
         elif supports:
             origin_summary=('<div class="ac-origin-summary"><strong>Why this ranks first:</strong> '
                 +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl'))+' has the highest weighted score. See the measurements and totals below.</div>')
@@ -1331,7 +1332,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.7 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.8 deployment completes.')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)

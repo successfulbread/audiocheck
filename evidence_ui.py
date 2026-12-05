@@ -487,23 +487,37 @@ def bandwidth_html(item,source=None,compact=False):
     summary.extend([('Declared encoder low-pass (kHz)',f(m.get('encoder_lowpass_khz'))),('Encoder filter source',m.get('encoder_filter_source') or 'No readable declared filter'),('FM edge versus encoder low-pass',gates.get('fm_codec_status') or 'Unavailable')])
     if 'fm_cutoff_qualifies' in gates:summary.append(('FM origin bandwidth test',gates.get('fm_codec_status') or ('FM-compatible' if gates['fm_cutoff_qualifies'] else 'Not established')))
     if 'am_cutoff_qualifies' in gates:summary.append(('AM origin bandwidth and mono test','Passed' if gates['am_cutoff_qualifies'] else 'Not established'))
-    text=(str(item.get('detail') or '')+' The edge is the strongest persistent steep decline in spectral energy, not the last detectable frequency or a calibrated −3 dB filter specification. Raw reach includes residual hiss and noise. An isolated pilot or TV line is not broad high-frequency content. FM programme audio is nominally limited around 15 kHz; a steep 13–17.5 kHz edge is compatible, but also possible from codec filtering. Significant broad high-band energy weighs against conventional FM, not necessarily every earlier radio stage. Narrow mono audio can support AM; a sharp edge alone cannot distinguish AM from a later filter. Gradual treble loss is weak evidence of tape wear or copying, not proof. Vinyl and digital audio can also have narrow or wide responses. A sample-rate ceiling is a digital storage limit, not evidence of the original medium.').strip()
-    data=table(('Measurement','Result'),summary)+table(('Excerpt','Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band'),rows)
-    temporal=[v for v in m.get('excerpt_measurements',[]) if 'short_frames_tested' in v]
-    if temporal:
-        data+=table(('Excerpt','Short frames tested','Usable frames','Frames with edge','Median edge (kHz)','Edge span (kHz)','Local spectral holes'),[(i+1,v['short_frames_tested'],v['short_frames_usable'],v['short_frames_with_edge'],f(v.get('short_edge_median_khz')),f(v.get('short_edge_span_khz')),v['local_spectral_holes']) for i,v in enumerate(temporal)])+'<p>Edge variation and spectral gaps describe the filter/encoding behaviour; no separate points.</p>'
-    extras=[]
-    for i,v in enumerate(m.get('excerpt_measurements',[]),1):
-        for step in v.get('filter_steps',[]):extras.append((i,f(step.get('edge_khz')),f(step.get('drop_db'),1)))
-    data+=table(('Excerpt','Candidate filter step (kHz)','Local drop (dB)'),extras)
-    if extras:data+='<p>Several steps can reflect separate filter stages, but are not proof of separate copies.</p>'
-    data+=table(('Upper-band measurement','Result'),[('Noise-like upper-band excerpts',f"{m.get('upper_noise_like_sections',0)}/{n}"),('Upper-band flatness',f(m.get('upper_flatness'),3)),('Upper-band level variation (dB)',f(m.get('upper_variation_db'))),('Upper/midband energy correlation',f(m.get('upper_mid_correlation'),3))])
+    # A single narrow table works on mobile and retains every measured detail.
+    measurements=[('Overall',label,value) for label,value in summary]
+    labels=('Edge / reach (kHz)','Raw reach (kHz)','FM edge (kHz)','FM drop (dB)','AM edge (kHz)','AM drop (dB)','Upper-band level (dB rel.)','Broad high band')
+    for row,v in zip(rows,m.get('excerpt_measurements',[])):
+        scope='Excerpt '+row[0]
+        measurements.extend((scope,label,value) for label,value in zip(labels,row[1:]))
+        if 'short_frames_tested' in v:
+            measurements.extend((scope,label,value) for label,value in (
+                ('Short frames tested',v.get('short_frames_tested')),('Usable frames',v.get('short_frames_usable')),('Frames with edge',v.get('short_frames_with_edge')),('Median edge (kHz)',f(v.get('short_edge_median_khz'))),('Edge span (kHz)',f(v.get('short_edge_span_khz'))),('Local spectral holes',v.get('local_spectral_holes'))))
+        for j,step in enumerate(v.get('filter_steps',[]),1):
+            measurements.append((scope,f'Candidate filter step {j}',f"{f(step.get('edge_khz'))} kHz / {f(step.get('drop_db'),1)} dB drop"))
+    measurements.extend(('Upper band',label,value) for label,value in [('Noise-like upper-band excerpts',f"{m.get('upper_noise_like_sections',0)}/{n}" if n else 'Unavailable'),('Upper-band flatness',f(m.get('upper_flatness'),3)),('Upper-band level variation (dB)',f(m.get('upper_variation_db'),1)),('Upper/midband energy correlation',f(m.get('upper_mid_correlation'),3))])
     if m.get('speed_reference_ratio'):
-        data+=table(('Speed-adjusted interpretation','Value'),[('Corroborated speed ratio',f(m.get('speed_reference_ratio'),5)),('FM edge corrected (kHz)',f(m.get('speed_adjusted_fm_edge_khz'),3)),('AM edge corrected (kHz)',f(m.get('speed_adjusted_am_edge_khz'),3))])
+        measurements.extend(('Speed-adjusted',label,value) for label,value in [('Corroborated speed ratio',f(m.get('speed_reference_ratio'),5)),('FM edge corrected (kHz)',f(m.get('speed_adjusted_fm_edge_khz'),3)),('AM edge corrected (kHz)',f(m.get('speed_adjusted_am_edge_khz'),3))])
+    data=table(('Scope','Measurement','Result'),measurements)
+    guide=table(('Effective upper range','Typical interpretation'),[
+        ('Below 3 kHz','Very narrow AM, telephone or poor recording; weakly diagnostic'),
+        ('3–5 kHz','Common consumer AM bandwidth; stronger with mono and a sharp edge'),
+        ('5–8 kHz','AM, restricted tape or older recording'),
+        ('8–10.5 kHz','Wideband AM or limited analog equipment'),
+        ('10.5–13 kHz','Restricted recording or filtering; not typical AM'),
+        ('13–14.5 kHz','Possible FM or tape'),
+        ('14.5–17 kHz','FM programme audio typically ends near 15 kHz; a steep repeatable cutoff is compatible'),
+        ('17–18 kHz','Broad content weighs against ordinary FM'),
+        ('18–20 kHz','Broad energy weighs against ordinary FM; vinyl, tape and digital overlap'),
+        ('Above 20 kHz','Can occur in analog or high-resolution digital; beyond this bandwidth scan')])
+    reference='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>Typical ranges overlap; the cutoff is the filter edge, not the last detectable noise.</p>'
+    conclusion=frequency_conclusion(m,gates,item.get('result'))
     if compact:
-        conclusion=frequency_conclusion(m,gates,item.get('result'))
-        return origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)
-    return heading('Measured frequency response and broadcast assessment',text,data)
+        return origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)+reference
+    return heading('Measured frequency response and broadcast assessment','',data+'<p>'+esc(concise_text(conclusion,2,300))+'</p>')+reference
 
 
 # These explanations describe the actual scoring rules, not an independent model.

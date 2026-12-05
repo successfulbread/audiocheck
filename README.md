@@ -41,3 +41,9 @@ Cassette diagrams now use embedded PNG images in live and shared reports, avoidi
 - Preserve near-miss notch measurements and weak 8-12 dB treble-loss events separately from confirmed events. Weak evidence is not promoted to a playback-speed reference. The ordinary 12-point family budgets and strong FM exception are unchanged.
 - Origin test sections show measurements first, then a short interpretation, finding and applied score. Remove long generic test introductions and the frequency guide. Individual cards use concise interpretations and actual associated scores. Live and newly shared reports use the same rendering path.
 - Existing tests that intentionally expected zero for qualifying weak evidence have revised expectations. Scoring remains heuristic; increased sensitivity can increase false positives. Previously saved snapshots are not recalculated.
+
+# v3.1.8 — consolidated frequency results and compatible origins
+- Restored the frequency interpretation guide. All measured bandwidth, excerpt, filter-step, temporal, upper-band and speed-adjusted readings are in one results table.
+- Compatible secondary recording/broadcast stages can appear tentatively at 1.5 net points (previously 2.5), with meaningful supporting evidence. Digital-compatible and broadcast stages can coexist; digital storage alone does not qualify, and digital requires measured clues from at least two families.
+- Detected encoder/software is displayed in the main digital file history card; public reports retain the existing metadata privacy policy.
+- Evidence weights, family budgets, cassette images and report storage are unchanged.

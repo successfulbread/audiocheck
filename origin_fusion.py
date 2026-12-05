@@ -959,7 +959,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if name=='Cassette / Tape' and sum(v['positive']>0 for v in buckets[name].values())<2: pct=min(pct,60)
         return max(26,min(95,pct))
     percent=confidence(winner)
-    medium=max(media,key=lambda x:scores[x]); transmission=max(transmissions,key=lambda x:scores[x])
+    transmission=max(transmissions,key=lambda x:scores[x])
     selected=[winner]
     tentative_secondary=set()
 
@@ -972,31 +972,39 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             'FM radio':('bandwidth','pilot','rds','notch','fm_reception','pilot_notch'),
             'AM radio':('bandwidth','am_whistle','am_stereo'),
             'TV / Video signal':('tv',),
+            'Digital source':('digital_highs','digital_filter','digital_floor','digital_stability','digital_stereo'),
         }.get(stage,())
         # Tiny nonspecific cross-medium contributions (e.g. 0.5 wow) do
         # not establish a physical stage. FM/AM bandwidth gates still apply.
         if stage=='FM radio' and not (fm_gate or rds_real or any(c['test']=='pilot' and c['points']>0 for c in contributions[stage])): return False
         if stage=='AM radio' and not am_gate: return False
-        return any(c['test'] in tests and c['points']>=1.2 for c in contributions[stage])
+        qualifying=[c for c in contributions[stage] if c['test'] in tests and c['points']>0]
+        if stage=='Digital source':
+            # A digital file or one isolated property is not a digital stage.
+            return (sum(v['positive']>0 for v in buckets[stage].values())>=2
+                    and any(c['test'] in ('digital_highs','digital_floor','digital_stability') and c['points']>=.65 for c in qualifying)
+                    and sum(c['points'] for c in qualifying)>=2)
+        return any(c['points']>=.75 for c in qualifying) or sum(c['points'] for c in qualifying)>=1.5
 
+    # Broadcast and physical/digital-compatible sources are complementary.
+    # Choose the best supported compatible recording stage, not every runner-up.
+    recording_stages=sorted((*media,'Digital source'),key=lambda x:scores[x],reverse=True)
+    if winner in transmissions:
+        candidates=[x for x in recording_stages if distinct_stage_evidence(x) and scores[x]>=1.5]
+        # A tentative candidate must not crowd out an eligible stronger one.
+        candidates=[x for x in candidates if (scores[x]>=3.8 and confidence(x)>=48) or distinct_stage_evidence(winner)]
+        candidates=candidates[:1]
+    else:
+        candidates=[transmission]
+    for stage in candidates:
+        if stage in selected:continue
+        if stage=='Cassette / Tape' and not any(c['test'] not in ('hiss','bandwidth') and c['points']>0 for c in contributions[stage]):continue
+        if scores[stage]>=3.8 and confidence(stage)>=48 and distinct_stage_evidence(stage):
+            selected.append(stage)
+        elif scores[stage]>=1.5 and distinct_stage_evidence(stage) and distinct_stage_evidence(winner):
+            selected.append(stage)
+            tentative_secondary.add(stage)
     if winner!='Digital source':
-        for stage in (medium,transmission):
-            if stage in selected: continue
-            if stage=='Cassette / Tape' and not any(
-                c['test'] not in ('hiss','bandwidth') and c['points']>0
-                for c in contributions[stage]):
-                continue
-            if scores[stage]>=3.8 and confidence(stage)>=48:
-                selected.append(stage)
-            elif (scores[stage]>=2.5 and distinct_stage_evidence(stage)
-                  and distinct_stage_evidence(winner)
-                  and ((winner in media and stage in transmissions)
-                       or (winner in transmissions and stage in media))):
-                # Different categories are compatible, not runners-up that
-                # must defeat one another. Keep this weaker interpretation
-                # explicitly tentative, without modifying the underlying score.
-                selected.append(stage)
-                tentative_secondary.add(stage)
         if tv_strong and (rds_real or (direct_pilot and pilot.get('certainty') in CONFIRMED and scores['FM radio']>=3.8)):
             for stage in ('FM radio','TV / Video signal'):
                 if stage not in selected: selected.append(stage)
