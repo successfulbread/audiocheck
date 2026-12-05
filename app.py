@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.7 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.2.8 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.2.7 BETA"
-REQUIRED_ENGINE_VERSION = "3.2.7 BETA"
-st.set_page_config(page_title="AudioCheQ v3.2.7 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.2.8 BETA"
+REQUIRED_ENGINE_VERSION = "3.2.8 BETA"
+st.set_page_config(page_title="AudioCheQ v3.2.8 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.2.7 BETA | Audio provenance analysis
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.2.7 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.2.8 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.2.7 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.2.8 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.2.7 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.2.8 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.2.7 BETA package if your v3.2.7 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.2.8 BETA package if your v3.2.8 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -400,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.7 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.8 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -467,7 +467,7 @@ def display_result(key, item):
     raw = str(item.get('result') or 'Unclear')
     metrics = item.get('metrics') if isinstance(item.get('metrics'), dict) else {}
     if key == 'Likely audio source':
-        return raw.replace('Vinyl / Record','Vinyl')
+        return raw.replace('Vinyl / Record','Vinyl / Shellac / Record')
     if key == 'Analog wear / transport':
         if not meaningful(item):
             return 'No strong analog-wear clue'
@@ -770,9 +770,9 @@ def card(label, item, key=None, evidence_plots=None):
     # Options are evidence labels, not interactive buttons. Highlight exactly
     # one conclusion, including an explicit neutral/no-measurement outcome.
     available = {
-        'Likely audio source': ['Vinyl','Cassette','FM','AM','TV / video','Digital','Unclear'],
+        'Likely audio source': ['Vinyl / Shellac','Cassette','FM','AM','TV / video','Digital','Unclear'],
         'Analog wear / transport': ['Record-like','Tape-like','Mixed','No strong clue'],
-        'Vinyl rotation': ['33⅓ RPM','45 RPM','78 RPM','Other RPM','No pattern'],
+        'Vinyl rotation': ['33⅓ RPM','45 RPM','78 RPM','80 RPM','Other RPM','No pattern'],
         'Disc surface noise': ['Crackle','No clear crackle'],
         'Background hiss': ['Hiss-like','No clear hiss','Unmeasurable'],
         'Possible tape dropouts': ['Dropouts','No dropouts'],
@@ -791,7 +791,7 @@ def card(label, item, key=None, evidence_plots=None):
     }
     choice = None
     if key == 'Likely audio source':
-        choice = next((v for v,w in [('Vinyl','vinyl'),('Cassette','cassette'),('FM','fm radio'),
+        choice = next((v for v,w in [('Vinyl / Shellac','vinyl'),('Cassette','cassette'),('FM','fm radio'),
                                    ('AM','am radio'),('TV / video','tv / video'),('Digital','digital')] if w in raw), 'Unclear')
     elif key == 'Analog wear / transport':
         choice = 'Record-like' if 'record-like' in raw else 'Tape-like' if 'tape-like' in raw else 'Mixed' if 'mixed' in raw else 'No strong clue'
@@ -838,7 +838,7 @@ def card(label, item, key=None, evidence_plots=None):
         choices=[*choices,'Weak clue'];choice='Weak clue'
     selected_choices={choice}
     if key=='Likely audio source' and item.get('supported_stages'):
-        mapping={'Vinyl / Record':'Vinyl','Cassette / Tape':'Cassette','FM radio':'FM','AM radio':'AM','TV / Video signal':'TV / video','Digital source':'Digital'}
+        mapping={'Vinyl / Record':'Vinyl / Shellac','Cassette / Tape':'Cassette','FM radio':'FM','AM radio':'AM','TV / Video signal':'TV / video','Digital source':'Digital'}
         selected_choices={mapping.get(x.get('source'),'Unclear') for x in item['supported_stages']}
     options_html = ('<div class="ac-choices" role="group" aria-label="Possible outcomes">'
         + ''.join('<span class="ac-choice '+('ac-chosen' if opt in selected_choices else 'ac-muted')+'" '
@@ -971,12 +971,12 @@ def card(label, item, key=None, evidence_plots=None):
                 'Recording and broadcast signatures may coexist; their sequence is unknown.</div>')
         elif supports:
             origin_summary=('<div class="ac-origin-summary"><strong>Leading finding:</strong> '
-                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl'))+' has the strongest selected evidence. See independent categories and measurements below.</div>')
+                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl / Shellac / Record'))+' has the strongest selected evidence. See independent categories and measurements below.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
     if key=='Likely audio source' and item.get('evidence_buckets'):
         scores=m.get('clue_scores') or {}
-        origin_summary+='<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name.replace("Vinyl / Record","Vinyl").replace("Cassette / Tape","Tape")} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>'
+        origin_summary+='<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name.replace("Vinyl / Record","Vinyl / Shellac").replace("Cassette / Tape","Tape")} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>'
     if key=='Likely audio source' and (item.get('stage_assessments') or item.get('supported_stages')):
         from evidence_ui import stage_html
         origin_summary += stage_html(item)
@@ -1210,7 +1210,7 @@ def result_sections(report, *, public=False):
         sections.append({'title':title,'html':markup})
     if public:
         meta=report.get('meta',{})
-        vals=[('Codec',meta.get('codec')),('Sample rate (Hz)',meta.get('input_rate')),('Channels',meta.get('channels')),('Size (bytes)',meta.get('file_size_bytes')),('Duration analyzed (s)',meta.get('analyzed_seconds'))]
+        vals=[('Codec',meta.get('codec')),('Sample rate (Hz)',meta.get('input_rate')),('Channels',meta.get('channels')),('Size (bytes)',meta.get('file_size_bytes')),('Duration analyzed (s)',meta.get('analyzed_seconds')),('Analysis mode',meta.get('analysis_mode')),('Fingerprint coverage (s)',meta.get('full_scan_seconds'))]
         from evidence_ui import table
         sections.append({'title':'File characteristics (without embedded tags)','html':'<div class="ac-grid"><section class="ac-card">'+table(('Measurement','Value'),vals)+'</section></div>'})
     return sections
@@ -1293,6 +1293,7 @@ st.markdown('<div class="ac-heading">Analyze a recording</div>', unsafe_allow_ht
 file_tab = st.container()
 with file_tab:
     st.caption("Select an audio recording from your device (maximum 12 MB and five minutes).")
+    analysis_mode = st.radio("Analysis depth", ["Standard", "Deep"], horizontal=True, help="Standard selects informative continuous excerpts; Deep samples more audio and scans the whole file for fingerprints and clicks.")
     mobile_status = st.session_state.get("mobile_upload_status")
     if mobile_status:
         st.info(mobile_status)
@@ -1325,7 +1326,7 @@ with file_tab:
                     payload = None
                     st.info("File received by the server. Audio analysis has started.")
                     with st.spinner("Analyzing recording..."):
-                        rows, meta = analyze_path(path, name, charts=True)
+                        rows, meta = analyze_path(path, name, charts=True, mode=analysis_mode.lower())
                     store_report(rows, meta, name, "Mobile compatibility upload")
                     del rows, meta
                 st.session_state.mobile_upload_status = "Analysis completed. Results are below."
@@ -1372,7 +1373,9 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.7 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.8 BETA deployment completes.')
+    if meta.get("analysis_mode"):
+        st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)
@@ -1392,7 +1395,7 @@ if report:
                    f'Sample type: {meta.get("sample_fmt") or "unknown"} · '
                    f'Stored bit depth: {meta.get("bits_per_sample") or "unknown"} · '
                    f'Size: {meta.get("file_size_bytes", 0):,} bytes · '
-                   f'Analyzed: {meta.get("analyzed_seconds", 0):.1f} s')
+                   f'Mode: {meta.get("analysis_mode", "unknown").title()} · Analyzed: {meta.get("analyzed_seconds", 0):.1f} s')
         # These measurements remain available but are not recording-origin evidence.
         raw_items=dict(report.get('rows', []))
         origin_notes=(raw_items.get('Likely audio source') or {}).get('observations') or []

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.7 BETA: measured recording-path evidence.
+"""AudioCheQ v3.2.8 BETA: measured recording-path evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -33,7 +33,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.2.7 BETA"
+ANALYZER_VERSION = "3.2.8 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -101,6 +101,40 @@ def _windows(duration):
         return [(0.0, float(width))]
     starts = np.linspace(0.0, max(0.0, duration - width), n)
     return [(float(start), float(width)) for start in starts]
+
+def _standard_windows(path, duration):
+    """Cheap whole-file loudness screen; select disjoint continuous excerpts.
+
+    Digital silence is excluded from quiet targets. Each zone contributes at
+    most one excerpt, so a repeated noise measurement is not counted twice.
+    """
+    if duration <= 38:
+        count, width = 1, min(25., duration)
+    elif duration <= 95:
+        count, width = 2, 15.
+    else:
+        count, width = 3, 14.
+    rate=2000
+    raw=_command(['ffmpeg','-nostdin','-v','error','-i',str(path),'-map','0:a:0','-vn','-ac','2','-ar',str(rate),'-f','f32le','pipe:1'],timeout=30)
+    x=np.frombuffer(raw.stdout,dtype='<f4'); hop=rate
+    if len(x)<hop:return [(float(a),width) for a in np.linspace(0,duration-width,count)]
+    power=np.mean(x[:len(x)//hop*hop].reshape(-1,hop)**2,axis=1)
+    active=power[power>1e-10]
+    if not len(active):return [(float(a),width) for a in np.linspace(0,duration-width,count)]
+    med=float(np.median(active)); quiet=(power>max(1e-10,med*1e-5))&(power<med*.18)
+    music=power>=med*.5
+    out=[]
+    for i in range(count):
+        lo=i*duration/count; hi=(i+1)*duration/count-width
+        starts=np.unique(np.r_[lo, np.arange(np.ceil(lo*2)/2,hi,.5), max(lo,hi)])
+        def merit(start):
+            a=int(start*2); b=min(len(power),int((start+width)*2))
+            q=float(np.mean(quiet[a:b])) if b>a else 0.
+            m=float(np.mean(music[a:b])) if b>a else 0.
+            live=float(np.mean(power[a:b]>1e-10)) if b>a else 0.
+            return (q+min(m,.45)*.65 if i%2==0 else m+.25*q)-.8*(1-live)
+        out.append((float(max(starts,key=merit)),float(width)))
+    return out
 
 def _decode_window(path, start, seconds):
     p = _command([
@@ -1236,7 +1270,7 @@ def _rotational_noise_window(audio, original_rate, diagnostics=None, music_profi
         if not 25<=60*rate/k<=100:continue
         one=min(nearby(a,k),nearby(b,k)); two=min(nearby(a,2*k),nearby(b,2*k))
         music=nearby(low,k); contrast=one-max(0,music)
-        standard=any(abs((60*rate/k)/rpm-1)<=.025 for rpm in (100/3,45,78))
+        standard=any(abs((60*rate/k)/rpm-1)<=.025 for rpm in (100/3,45,78,80))
         if one<(.07 if standard else .085) or two<(.055 if standard else .065) or contrast<(.04 if standard else .045):continue
         rhythm,beat=beat_match(profile,k/rate)
         if rhythm>=.52 and music>=.09:
@@ -1265,7 +1299,7 @@ def _consolidate_rotational_noise(windows):
             if near:matched.append({**max(near,key=lambda v:v['score']),'excerpt':i+1})
         if len(matched)<2 or len(matched)<math.ceil(len(rows)/2):continue
         strongest=max(v['correlation'] for v in matched)
-        standard=any(abs(seed['rpm']/rpm-1)<=.025 for rpm in (100/3,45,78))
+        standard=any(abs(seed['rpm']/rpm-1)<=.025 for rpm in (100/3,45,78,80))
         if strongest<(.15 if standard and len(matched)>=3 else .19):continue
         score=sum(v['score'] for v in matched)
         rpm=float(np.median([v['rpm'] for v in matched]))
@@ -2194,13 +2228,13 @@ def _diagnostics(windows):
             "pilot_frequency_scatter_hz": round(float(np.median(pilot)),2) if pilot else None,
             "sampled_sections": len(windows)}
 
-def analyze_path(path, file_name=None, *, charts=False):
+def analyze_path(path, file_name=None, *, charts=False, mode="standard"):
     """Read selected portions of a 4--300 second file, return (rows, metadata)."""
     with tempfile.TemporaryDirectory(prefix="audiocheq_previews_") as plot_dir:
-        return _analyze_path(path, file_name, charts=charts, plot_dir=Path(plot_dir))
+        return _analyze_path(path, file_name, charts=charts, plot_dir=Path(plot_dir), mode=mode)
 
 
-def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
+def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standard"):
     path = Path(path)
     if path.suffix.lower() not in EXTENSIONS:
         raise ValueError("Upload MP3, MPEG audio, WAV, FLAC, OGG or M4A audio.")
@@ -2238,7 +2272,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     plot_sections = [] if charts else None
     analyzed_seconds = 0.0
     analyzed_intervals = []
-    for start, seconds in _windows(metadata["duration"]):
+    if mode not in ("standard", "deep"):raise ValueError("Unknown analysis mode")
+    intervals = _windows(metadata["duration"]) if mode=="deep" else guarded("Excerpt selection",lambda:_standard_windows(path,metadata["duration"]),_windows(metadata["duration"]))
+    metadata["analysis_mode"]=mode
+    for start, seconds in intervals:
         tick=time.perf_counter()
         audio = _decode_window(path, start, seconds)
         timings["Excerpt decoding"]=timings.get("Excerpt decoding",0.)+time.perf_counter()-tick
@@ -2274,7 +2311,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             "music_key":guarded("musical key",lambda:key_window(audio,SAMPLE_RATE,(tuning.get("metrics") or {}).get("deviation_cents",0)),{}),
             "music_signal":guarded("additional signal measurements",lambda:signal_window(audio,metadata["channels"],SAMPLE_RATE),{}),
             "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
-            "granular_disc":guarded("granular crackle",lambda:measure_crackle(audio,metadata["input_rate"],music_profile),{}),
+            "granular_disc":guarded("granular crackle",lambda:measure_crackle(audio,metadata["input_rate"],music_profile,bandwidth=bandwidth_feature),{}),
             "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile),[]),
             "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"],music_profile),{}),
             "analog":analog_window,"dropout_detail":drop_detail,
@@ -2313,8 +2350,9 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         del a, b, audio # Drop strided views as well as the backing decoded array.
     if not analyzed:
         raise ValueError("The audio was silent or too faint to analyze.")
-    fingerprints=guarded("full-recording fingerprints",lambda:scan_file(path,metadata,_command,_click_candidates,_rotation_channel),
-        {**verdict('Full-recording screening unavailable','Not measurable','The optional scan could not finish.'),'metrics':{},'known':[],'unidentified':[],'click_blocks':[]})
+    scan_label="Full-recording" if mode=="deep" else "Selected-excerpt"
+    fingerprints=guarded(scan_label.lower()+" fingerprints",lambda:scan_file(path,metadata,_command,_click_candidates,_rotation_channel, intervals=None if mode=="deep" else [(a,min(b,8.)) for a,b in analyzed_intervals], scan_clicks=mode=="deep"),
+        {**verdict(scan_label+' screening unavailable','Not measurable','The optional scan could not finish.'),'metrics':{},'known':[],'unidentified':[],'click_blocks':[]})
     rotation = _consolidate_vinyl(analyzed)
     surface = _consolidate_surface(analyzed)
     electrical = _consolidate_electrical(analyzed)
@@ -2424,10 +2462,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         hz=feature['frequency_hz']; nom=feature.get('nominal_hz')
         if nom==19000 and abs(hz-19000)<=4 and (pilot.get('certainty')=='Not detected' or (pilot.get('metrics') or {}).get('pilot_tier')=='unqualified_trace'):
             if pilot.get('result')=='Conflicting pilot-like frequencies':continue
-            pilot={**verdict('Possible persistent FM pilot','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line in {feature['frames']}/{feature['tested_frames']} frames."),'metrics':{'measured_hz':hz,'nominal_hz':19000,'prominence_db':feature['prominence_db'],'pilot_tier':'full_scan','strong_sections':feature['frames']}}
+            pilot={**verdict('Possible persistent FM pilot','Tentative',f"{scan_label} screening found a stable {hz:.2f} Hz line in {feature['frames']}/{feature['tested_frames']} frames."),'metrics':{'measured_hz':hz,'nominal_hz':19000,'prominence_db':feature['prominence_db'],'pilot_tier':'full_scan','strong_sections':feature['frames']}}
         if nom in (15625,15734.26) and abs(hz-nom)<=4 and broadcast.get('certainty') not in ('High','Possible'):
             name='NTSC-type' if nom==15734.26 else 'PAL/SECAM-type'
-            broadcast={**verdict('Possible '+name+' TV interference','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db'],'persistent_frames':feature['frames']}}
+            broadcast={**verdict('Possible '+name+' TV interference','Tentative',f"{scan_label} screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db'],'persistent_frames':feature['frames']}}
     base_refs=reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"])
     wide_refs=wide_reference_candidates(fingerprints,base_refs,rotation)
     if wide_refs:
@@ -2540,7 +2578,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     metadata.pop("format_tags", None)
     return rows, metadata
 
-def analyze(data: bytes, filename: str, *, charts=False):
+def analyze(data: bytes, filename: str, *, charts=False, mode="standard"):
     """Bytes-oriented API wrapper; temporary file is always removed."""
     ext = Path(filename).suffix.lower()
     if ext not in EXTENSIONS:
@@ -2550,4 +2588,4 @@ def analyze(data: bytes, filename: str, *, charts=False):
     with tempfile.TemporaryDirectory(prefix="audiocheck_") as tempdir:
         path = Path(tempdir) / ("upload" + ext)
         path.write_bytes(data)
-        return analyze_path(path, filename, charts=charts)
+        return analyze_path(path, filename, charts=charts, mode=mode)

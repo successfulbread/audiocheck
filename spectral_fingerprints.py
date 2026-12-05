@@ -120,12 +120,12 @@ def _persistent(records, total, kind):
         if not any(abs(v['frequency_hz']-r['frequency_hz'])<= (1.5 if kind=='tone' else 12) and v['channel']==r['channel'] for v in unique):unique.append(r)
     return unique[:60]
 
-def scan_file(path,metadata,command,click_detector,rotation_fit):
+def scan_file(path,metadata,command,click_detector,rotation_fit, *, intervals=None, scan_clicks=True):
     rate=min(int(metadata['input_rate']),192000); duration=float(metadata['duration']); channels=int(metadata['channels'])
     tones=[]; dips=[]; click_blocks=[]; frame=0; analyzed=0.; seen_clicks=0
     # Read bounded native-rate chunks; no full-length PCM held in memory.
-    for start in np.arange(0,duration,16.):
-        length=min(16.,duration-start)
+    spans=[(float(start),min(16.,duration-start)) for start in np.arange(0,duration,16.)] if intervals is None else intervals
+    for start,length in spans:
         if length<.1:continue
         proc=command(['ffmpeg','-nostdin','-v','error','-ss',f'{start:.3f}','-i',str(path),'-t',f'{length:.3f}','-map','0:a:0','-vn','-f','f32le','-acodec','pcm_f32le','-ac',str(channels),'-ar',str(rate),'pipe:1'],timeout=60)
         x=np.frombuffer(proc.stdout,dtype='<f4'); x=x[:len(x)//channels*channels].reshape(-1,channels); analyzed+=len(x)/rate
@@ -150,7 +150,7 @@ def scan_file(path,metadata,command,click_detector,rotation_fit):
                     lines,_,_=_frame_lines(low,1000)
                     tones.extend({**v,'channel':'L-R','frame':frame,'time':time} for v in lines if v['freq']<150)
         # Full-file click screening uses the same detection and fit rules.
-        if len(x)>=rate*2.5:
+        if scan_clicks and len(x)>=rate*2.5:
             g=math.gcd(rate,44100); work=signal.resample_poly(x,44100//g,rate//g,axis=0) if rate!=44100 else x
             times=[]
             same=channels==2 and np.array_equal(work[:,0],work[:,1])
@@ -166,7 +166,7 @@ def scan_file(path,metadata,command,click_detector,rotation_fit):
     known=[r for r in persistent if r['nominal_hz'] is not None]; other=[r for r in persistent if r['nominal_hz'] is None]
     # Preserve actual times and candidates in screening; detailed RPM detector
     # may additionally use the continuous absolute-time clicks when qualified.
-    return {'result':f'{len(known)} known-frequency and {len(other)} unidentified persistent features' if persistent else 'No persistent spectral fingerprints found','certainty':'Possible' if persistent else 'Not detected','detail':'Full-recording screen for repeated narrow lines and two-sided notches. A frequency match is a candidate, not a verified device or station. Ultrasonic lines are not decoded subcarriers.','metrics':{'scanned_seconds':round(analyzed,2),'tested_frames':frame,'scan_rate_hz':rate,'nyquist_hz':rate/2,'click_candidates':seen_clicks},'known':known,'unidentified':other,'click_blocks':click_blocks}
+    return {'result':f'{len(known)} known-frequency and {len(other)} unidentified persistent features' if persistent else 'No persistent spectral fingerprints found','certainty':'Possible' if persistent else 'Not detected','detail':('Full-recording' if intervals is None else 'Selected-excerpt')+' screen for repeated narrow lines and two-sided notches. A frequency match is a candidate, not a verified device or station. Ultrasonic lines are not decoded subcarriers.','metrics':{'scanned_seconds':round(analyzed,2),'tested_frames':frame,'scan_rate_hz':rate,'nyquist_hz':rate/2,'click_candidates':seen_clicks},'known':known,'unidentified':other,'click_blocks':click_blocks}
 
 def wide_reference_candidates(fingerprints, independent_refs, rotation):
     """Wider searches only with independent, qualified speed support.

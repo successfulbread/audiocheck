@@ -1,3 +1,10 @@
+# v3.2.8 BETA — fast sampling and historical discs
+
+- Default Standard mode uses a cheap 2 kHz stereo loudness preview, selects disjoint continuous excerpts (up to 25, 30 or 42 seconds according to file duration), prioritizes non-silent quiet passages in alternate zones and representative musical sections in the others. Native-rate fingerprint screening covers up to eight seconds per selected excerpt; no redundant full-file click scan. Deep uses the existing 25-second distributed windows plus the whole-file native-rate fingerprint and click scan. Absolute event times remain tied to their source excerpts, never stitched together.
+- Adaptive granular crackle bands use actual spectral reach and native sample rate, allowing historical narrow-band transfers to be tested. Recognize 76–84 RPM as historical disc-compatible timing (78 or near 80 nominal); 90 and 100 RPM are additional granular timing candidates and earn limited historical-disc points only with separately supported crackle or subsonic resonance. This does not prove material or playback speed. Suppress a cassette diagram based on a harmonic of the primary 78/80-compatible finding. Internal origin keys stay unchanged for compatibility; display labels include shellac.
+- Analysis mode and sampled durations are shown in results and newly saved public reports. No new runtime files or dependencies. Standard prioritizes throughput and can miss localized clues; select Deep and re-upload when needed. No guaranteed server latency.
+- Replace matching files in the repository root. Reboot Streamlit. See VALIDATION.md for local benchmarks and test results.
+
 # v3.2.7 BETA - harmonic RPM preference
 
 - Compare measured nonstandard candidates harmonically related to near-33 or near-45 RPM noise patterns. Prefer the nonstandard rate tentatively if noise texture and burst fits agree within 2%, at least one repeats in two excerpts, and the standard rate lacks equivalent cross-method or clear physical disc support. No automatic doubling or halving; rates must actually be measured. Near-78 RPM and rhythm-screen protections remain.

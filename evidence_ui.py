@@ -138,12 +138,13 @@ def rotation_assessment(item):
     harmonic=preferred_harmonic(item)
     if harmonic:
         rpm=harmonic['rpm']; method='Matching noise burst and texture rates'; strong=False
-    ref,label=min(((100/3,'33⅓'),(45,'45'),(78,'78')),key=lambda x:abs(rpm/x[0]-1))
+    ref,label=min(((100/3,'33⅓'),(45,'45'),(78,'78'),(80,'80')),key=lambda x:abs(rpm/x[0]-1))
+    if record_speed_nominal(rpm) in (78.,80.):ref=record_speed_nominal(rpm);label=f'{ref:g}'
     # A click fit was explicitly tested against its nominal speed (up to 12%).
     if method=='Matched clicks' and nominal and abs(rpm/nominal-1)<=.12:
         ref,label=nominal,('33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}')
-    near=record_speed_nominal(rpm) is not None and abs(rpm/ref-1)<=.03+1e-9
-    far_from_standard=abs(rpm/ref-1)>.03
+    near=record_speed_nominal(rpm) is not None and (abs(rpm/ref-1)<=.03+1e-9 or (ref==80 and 76<=rpm<=84))
+    far_from_standard=not near
     uncertain=conflict or competing or weak_click or not strong or far_from_standard
     certainty='Tentative' if uncertain else 'High'
     prefix='Possible' if uncertain else 'Likely'
@@ -168,7 +169,7 @@ def rotation_display(item):
 def prefer_record_diagram(item):
     """Do not illustrate cassette hardware for a preferred standard disc rate."""
     view=rotation_assessment(item)
-    if view.get('nominal')==78.:return True
+    if view.get('nominal') in (78.,80.):return True
     standard=view.get('nominal')
     if standard is None:return False
     click=view.get('click_rpm'); noise=view.get('noise_rpm'); event=view.get('event_rpm')
@@ -497,7 +498,7 @@ def stage_html(item):
     for group in groups:
         findings=[]
         for stage in group.get('findings',[]):
-            source='TV-related scan signal' if stage.get('source')=='TV / Video signal' else str(stage.get('source')).replace('Vinyl / Record','Vinyl')
+            source='TV-related scan signal' if stage.get('source')=='TV / Video signal' else str(stage.get('source')).replace('Vinyl / Record','Vinyl / Shellac / Record')
             findings.append('<div class="ac-stage-title">'+esc(source)+'</div><div class="ac-stage-reason">'+esc(f(stage.get('score'),2))+' weighted points. '+esc(stage.get('certainty') or 'Evidence estimate')+'.</div>')
         sections.append('<div class="ac-origin-stage"><div class="ac-stage-label">'+esc(group.get('category'))+'</div>'+''.join(findings)+'<div class="ac-stage-reason">'+esc(group.get('summary') or '')+'</div></div>')
     return heading('Recording path assessment','Compatible findings may coexist; recording sequence unknown. Weighted points are not probabilities.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
@@ -791,7 +792,7 @@ def origin_totals(item):
                 cells.append(cell)
             rows_b.append((family,*cells))
         bucket_html=heading('Evidence-family balance','Applied positive points / family budget; deductions in parentheses. Strong FM fingerprints may exceed the ordinary 12-point total.',table(('Evidence family',*SHORT),rows_b))
-    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl')+'.')+'</p>')
+    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl / Shellac / Record'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl / Shellac / Record')+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

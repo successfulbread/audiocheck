@@ -1,3 +1,18 @@
+# v3.2.8 BETA validation
+
+Four local Standard runs with evidence graphs enabled, one BLAS thread, one run per recording. Timings include plotting but not uploading or browser rendering. The initial benchmark preceded the final narrow historical-band correction preserving the existing 85 RPM tape gate; later changes were UI labels and documentation. These are indicative local results, not Streamlit guarantees.
+
+| Recording | Standard detailed / fingerprint seconds | Elapsed | Finding |
+|---|---:|---:|---|
+| Ninon Vallin, Pathé 1928 | 42 / 24 | 9.71 s | Possible Vinyl / Record; 81.82 RPM measured |
+| CIA | 42 / 24 | 8.88 s | Tentative Cassette / Tape; 33.78 RPM primary, alternative cassette candidate |
+| Jon Anderson, Too Much | 42 / 24 | 7.74 s | Tentative Vinyl / Record; RPM undetermined |
+| Agents of Darkness | 42 / 24 | 6.97 s | Tentative Vinyl / Record; RPM undetermined |
+
+Pathé Deep: 100 s detailed / 222.3 s fingerprint coverage; 13.29 s elapsed with graphs; Tentative Vinyl / Record; 81.82 RPM measured. All five runs reported no nonfatal analyzer issues. Standard selection can lose corroboration (CIA no longer prefers 67.57 RPM in this sampled run; Too Much has weaker vinyl confidence). Neither establishes true historical nominal speed. 90/100 RPM are contextual candidates, not automatically identified discs. The adaptive detector was validated on synthetic 6.5 kHz-bandlimited impulses with a clean control. Raw RDS remains a separate check and may take longer. Broad FFT sharing was not implemented; the main speed improvement comes from limiting detailed coverage and eliminating redundant click scans.
+
+Targeted regression run: 19 passed, 1 failed. The one failure (`test_bandwidth_alone_and_encoder`) also fails in unchanged v3.2.7, because it expects an undetermined origin rather than tentative FM. The initial 85 RPM tape-scoring regression was corrected and the relevant test passes. New tests cover disjoint quiet excerpt selection, narrow-band crackle, historic rate interpretation, suppression of the cassette harmonic, and exclusion from automatic speed correction. Full historical suite not rerun. Streamlit package not installed locally, live deployment not tested. Both engine files compile and match byte-for-byte. No user audio is included.
+
 # v3.2.7 BETA validation
 
 - 22 selected tests passed: v3.2.4 review, v3.2.5 tentative leads, v3.2.6 visibility (expectations updated for new preference), and v3.2.7 harmonic preference. Covers single-method and missing-alternative controls, musical rhythm, disc evidence, near-78 suppression, score cap, and public report rendering.

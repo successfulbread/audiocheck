@@ -33,7 +33,9 @@ RECORD_SPEEDS = (100/3, 45., 78.)
 def record_speed_nominal(rpm):
     rpm=_number(rpm)
     if rpm is None or rpm<=0:return None
-    nearest=min(RECORD_SPEEDS,key=lambda n:abs(rpm/n-1))
+    # Prefer conventional 78 where it fits; older discs may run near 80.
+    if 76<=rpm<=84:return 78. if abs(rpm/78.-1)<=RECORD_SPEED_TOLERANCE else 80.
+    nearest=min(RECORD_SPEEDS[:3],key=lambda n:abs(rpm/n-1))
     return nearest if abs(rpm/nearest-1)<=RECORD_SPEED_TOLERANCE+1e-9 else None
 
 
@@ -65,7 +67,7 @@ def cassette_noise_candidates(rotation):
     for candidate in measured_harmonic_candidates(rotation):
         # A half/double-rate alternative to near-78 record timing is not a
         # separate cassette signature. Keep raw trials available for inspection.
-        if record_speed_nominal(candidate.get('related_to_rpm'))==78.:continue
+        if record_speed_nominal(candidate.get('related_to_rpm')) in (78.,80.):continue
         if not any(abs(v['rpm']/candidate['rpm']-1)<=.018 and v['kind']==candidate['kind'] for v in candidates):
             candidates.append(candidate)
     return sorted(candidates,key=lambda v:(v['qualified'],v['repeated'],v['matched'],v['kind']=='bursts'),reverse=True)
@@ -88,7 +90,7 @@ def harmonic_rotation_preference(rotation, candidates=None, *, disc_supported=Fa
         if n>=1 and total>=n:anchors.append({'rpm':rpm,'kind':kind,'matched':int(n),'tested':int(total)})
     # Preserve the existing near-78 and corroborated standard-click precedence.
     click_rates=[_number(f.get('measured_rpm')) for f in r.get('click_matches',[]) if not f.get('rhythm_like')]
-    if any(record_speed_nominal(v)==78. for v in click_rates+[a['rpm'] for a in anchors]):return None
+    if any(record_speed_nominal(v) in (78.,80.) for v in click_rates+[a['rpm'] for a in anchors]):return None
     if any(v and record_speed_nominal(v) and any(abs(a['rpm']/v-1)<=.02 for a in anchors) for v in click_rates):return None
     all_rates=anchors+candidates
     bpm=_number(((r.get('musical_tempo') or {}).get('metrics') or {}).get('bpm'))
@@ -619,6 +621,16 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         already=.8 if len(rsecs)>=2 else .4 if rsecs else 0.
         w=max(0.,(.8 if consistent else .35)-already)
         if w:add('Vinyl / Record',w,f'Persistent 5–15 Hz subsonic resonance near {sum(freqs)/len(freqs):.1f} Hz in {len(freqs)} excerpt(s); possible tonearm resonance, also compatible with other low-frequency vibration.',test='rumble')
+    # Historical disc timing (not an assumed nominal playback reference).
+    # 90/100 require independent physical support, since cassette rollers
+    # can also run in this range. Keep within the existing rotation bucket.
+    for fit in (texture,event):
+        hzrpm=_number(fit.get('measured_rpm'),0)
+        historical=76<=hzrpm<=84 or any(abs(hzrpm/n-1)<=.025 for n in (90.,100.))
+        if historical and fit.get('certainty') in USABLE and not fit.get('ambiguous') and not fit.get('rhythm_like') and _number(fit.get('matched_sections'),0)>=2 and (len(resonance)>=2 or (surface.get('certainty') in ('High','Strong','Possible') and 'crackle' in s and not s.startswith('no '))):
+            already=sum(max(0.,v['points']) for v in contributions['Vinyl / Record'] if v['test']=='rotation')
+            if already<2.0:add('Vinyl / Record',2.0-already,f'{hzrpm:.2f} RPM recurring noise with separate disc-like resonance or crackle; compatible with historical grooved-disc speeds, not a confirmed nominal speed.',test='rotation')
+            break
     # Changes in the measured high-band level are not independent evidence of
     # hiss modulation: the music itself can raise the noise-floor estimate.
     # Report those readings but award no extra points for variation.

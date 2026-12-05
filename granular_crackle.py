@@ -4,8 +4,8 @@ from scipy import signal, ndimage
 from signal_primitives import rolling_median_1d
 
 
-def measure_crackle(audio, original_rate, profile=None, fs=44100):
-    if original_rate<24000:return {}
+def measure_crackle(audio, original_rate, profile=None, fs=44100, bandwidth=None):
+    if original_rate<8000:return {}
     a=np.asarray(audio,dtype=np.float32); a=a[:,None] if a.ndim==1 else a
     x=a; sr=fs
     hop=round(sr*.0005); rate=sr/hop; n=len(x)//hop
@@ -20,7 +20,15 @@ def measure_crackle(audio, original_rate, profile=None, fs=44100):
     if x.shape[1]==2 and np.mean((x[:,0]-x[:,1])**2)>1e-10:
         x=np.column_stack((x,(x[:,0]-x[:,1])*.5))
     curves=[]; powers=[]
-    for lo,hi in ((1000,3500),(4000,min(9500,original_rate*.46,sr*.46)),(9500,min(14500,original_rate*.46,sr*.46))):
+    # Use actual spectral reach as well as the native Nyquist limit. Preserve
+    # the original wideband detector; move all three bands into the usable
+    # spectrum for narrow historical transfers, not just the highest band.
+    feature=bandwidth or {}
+    reach=feature.get('raw_reach_khz') or feature.get('cutoff_khz')
+    top=min(14500.,original_rate*.46,sr*.46,float(reach)*1000 if reach else 14500.)
+    if top<2800:return {}
+    bands=((1000,3500),(4000,9500),(9500,top)) if top>=12000 else ((max(350.,top*.14),top*.36),(top*.40,top*.64),(top*.69,top*.93))
+    for lo,hi in bands:
         if hi<=lo:return {}
         y=signal.sosfilt(signal.butter(3,[lo,hi],fs=sr,btype='bandpass',output='sos'),x,axis=0)
         p=np.mean(y.reshape(n,hop,-1)**2,axis=1); powers.append(p)
@@ -40,11 +48,11 @@ def measure_crackle(audio, original_rate, profile=None, fs=44100):
         rotation=[]
         if len(peaks)>=25 and n/rate>=12:
             from rhythm_screen import beat_match
-            for nominal in (100/3,45,78):
+            for nominal in (100/3,45,78,80,90,100):
                 k0=round(erate*60/nominal); radius=max(2,round(k0*.02)); k=k0-radius+int(np.argmax(c[k0-radius:k0+radius+1]));
                 one=float(c[k]);two=float(c[2*k]); baseline=float(np.percentile(c[round(erate*.6):round(erate*2.4)],95))
                 beat,_=beat_match(profile or {},k/erate)
                 if one>=max(.13,baseline+.055) and two>=.075 and beat<.35:
                     rotation.append({'rpm':round(60*erate/k,3),'period_s':round(k/erate,5),'correlation':round(one,4),'second_turn_correlation':round(two,4),'music_correlation':0.,'score':round(.65*one+.35*two,4),'alignment_method':'granular_crackle','noise_alignment':{}})
-        reports.append({'granular_events':int(len(peaks)),'granular_frames':frames,'granular_quiet_frames':qframes,'granular_quiet_events':int(np.sum(quiet[peaks])), 'granular_quiet_seconds':round(float(quiet.sum()/rate),2), 'granular_quiet_median_dbfs':round(float(10*np.log10(max(np.median(q[peaks[quiet[peaks]],ch]),1e-15))),1) if np.any(quiet[peaks]) else None,'granular_channel':('L','R','L-R')[ch], 'rotation':rotation})
+        reports.append({'granular_events':int(len(peaks)),'granular_frames':frames,'granular_quiet_frames':qframes,'granular_quiet_events':int(np.sum(quiet[peaks])), 'granular_quiet_seconds':round(float(quiet.sum()/rate),2), 'granular_quiet_median_dbfs':round(float(10*np.log10(max(np.median(q[peaks[quiet[peaks]],ch]),1e-15))),1) if np.any(quiet[peaks]) else None,'granular_channel':('L','R','L-R')[ch], 'rotation':rotation,'granular_band_limits_hz':[[round(lo),round(hi)] for lo,hi in bands]})
     return max(reports,key=lambda v:v['granular_frames']+2*v['granular_quiet_frames'])

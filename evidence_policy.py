@@ -37,7 +37,7 @@ def measured_harmonic_candidates(rotation):
                 rpm=number(fit.get('rpm'))
                 if rpm<=0 or fit.get('rhythm_like') or (fit.get('musical_screen') or {}).get('rhythm_like'):continue
                 if not (18<=rpm<=45 or 60<=rpm<=110 or 300<=rpm<=450):continue
-                if min(abs(rpm/r-1) for r in RECORD_SPEEDS)<=.075:continue
+                if 76<=rpm<=84 or min(abs(rpm/r-1) for r in RECORD_SPEEDS)<=.075:continue
                 anchor=next((a for a in anchors if harmonic_ratio(rpm,number(a['measured_rpm']))),None)
                 if not anchor:continue
                 # Require the actual measured candidate, already screened by its detector.
