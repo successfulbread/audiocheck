@@ -30,7 +30,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.1.4"
+ANALYZER_VERSION = "3.1.6"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -293,7 +293,7 @@ def _residual_pilot_channel(ch, original_rate):
         floor=np.median(powers[:,floorband],axis=1)
         snr=10*np.log10(np.maximum(peak,1e-30)/np.maximum(floor,1e-30))
         level=10*np.log10(np.maximum(peak,1e-30))
-        good=(snr>=18)&(level>=-155)
+        good=(snr>=(14 if abs(f[j]-19000)<=4 else 18))&(level>=-155)
         if int(good.sum())<max(2,math.ceil(.75*frames)):
             continue
         freq=float(np.median(f[k[good]]))
@@ -305,7 +305,7 @@ def _residual_pilot_channel(ch, original_rate):
         rivals=peaks[(abs(f[peaks]-freq)>3)&(abs(f[peaks]-freq)<=55)]
         isolation=10*np.log10(max(float(median[j]),1e-30)/max(float(np.max(median[rivals])) if len(rivals) else 0,1e-30))
         relative=dbfs-10*np.log10(rms)
-        qualified=bool(dbfs>=-118 and relative>=-120 and isolation>=6 and prominence>=20)
+        qualified=bool(dbfs>=(-124 if abs(freq-19000)<=4 else -118) and relative>=-120 and isolation>=6 and prominence>=(16 if abs(freq-19000)<=4 else 20))
         options.append({'freq':freq,'snr':prominence,'relative':relative,'level_dbfs':dbfs,
                         'isolation_db':float(isolation),'frames':frames,'matching_frames':int(good.sum()),
                         'spread_hz':spread,'persistent':True,'pass':False,'tentative':False,
@@ -333,12 +333,12 @@ def _spectrum_window(x, original_rate):
                 if candidate:
                     candidate['pass'] = bool(candidate['pass'] and candidate['snr'] >= 18)
                     candidate['tentative'] = bool(candidate['persistent'] and
-                                                  candidate['snr'] >= 15 and
+                                                  candidate['snr'] >= (12 if abs(candidate['freq']-19000)<=4 else 15) and
                                                   candidate['relative'] >= -106)
             attempts=[a for a in attempts if a and a['tentative']]
         broadcast[name]=max((m for m in attempts if m),
             key=lambda m:(m['pass'],m['tentative'],m['snr']),default=None)
-    if not broadcast.get('FM stereo pilot'):
+    if not (broadcast.get('FM stereo pilot') or {}).get('pass'):
         residuals=[]
         for channel,ch in enumerate(channels,1):
             r=_residual_pilot_channel(ch,original_rate)
@@ -1587,7 +1587,7 @@ def _consolidate_fm_pilot(windows, original_rate):
     if not eligible:
         return verdict('19 kHz unavailable','Not measurable',
             f'Original sample rate {original_rate:,} Hz gives a Nyquist limit of {original_rate/2:,.0f} Hz; the 19 kHz pilot search needs preserved high-frequency content.')
-    if not measured:
+    if not measured or (not strong and len(weak)<2):
         residuals=[w.get('broadcast',{}).get('FM residual screen') for w in windows]
         traces=[r for r in residuals if r]
         qualified=[r for r in traces if r.get('residual_qualified')]
@@ -1595,7 +1595,7 @@ def _consolidate_fm_pilot(windows, original_rate):
         cluster=matching_cluster(qualified,3.)
         accepted=bool(cluster and (len(cluster)>=2 or (len(windows)==1 and cluster[0]['matching_frames']>=3)))
         best=max(cluster if accepted else traces,key=lambda r:r['level_dbfs'],default=None)
-        if best:
+        if best and (accepted or not measured):
             freq=float(np.median([r['freq'] for r in cluster])) if accepted else best['freq']
             metrics={'measured_hz':round(freq,2),'nominal_hz':19000,'deviation_hz':round(freq-19000,2),
                      'prominence_db':round(best['snr'],1),'residual_level_dbfs':round(best['level_dbfs'],1),
@@ -1610,7 +1610,7 @@ def _consolidate_fm_pilot(windows, original_rate):
                      'Below the reliable level/isolation or cross-excerpt threshold; may be codec or numerical residue. No pilot points.')
             return {'result':'Possible residual FM pilot' if accepted else 'No pilot found (unqualified trace)',
                     'certainty':'Tentative' if accepted else 'Not detected','detail':detail,'metrics':metrics}
-        return verdict('No pilot found','Not detected',
+        if not measured:return verdict('No pilot found','Not detected',
             'Neither the standard nor the sensitive residual screen found a stable isolated 19 kHz line. A receiver or encoder can remove the pilot.')
     best=max(measured,key=lambda m:(m.get('pass',False),m['snr']))
     obs=float(np.median([r['freq'] for r in measured]))

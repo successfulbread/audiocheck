@@ -1,7 +1,7 @@
 """Safe HTML for the measured-data areas of the existing Streamlit cards."""
 import html
 import math
-from origin_fusion import record_speed_nominal
+from origin_fusion import record_speed_nominal, cassette_noise_candidates
 
 
 def esc(value):
@@ -153,14 +153,16 @@ def rotation_display(item):
 def cassette_mechanism_html(item):
     """Illustrate a possible component, never an identification or extra score."""
     mech=item.get('mechanical_interpretation') or {}
-    rpm=mech.get('measured_rpm')
-    if not mech.get('cassette_candidate') or not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:
+    candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item)
+    rpm=candidates[0]['rpm'] if candidates else mech.get('measured_rpm')
+    if not (candidates or mech.get('cassette_candidate')) or not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:
         return ''
-    if mech.get('standard_rpm') is not None or record_speed_nominal(rpm) is not None:
-        return ''
+    if record_speed_nominal(rpm) is not None:return ''
     dia=60*47.625/(math.pi*rpm)
-    drift=mech.get('drift') or {}
+    same_rate=bool(mech.get('measured_rpm') and abs(rpm/mech['measured_rpm']-1)<=.02)
+    drift=(mech.get('drift') or {}) if same_rate else {}
     notes=[]
+    if (item.get('rotation_agreement') or {}).get('conflicting_pairs') or mech.get('tape_noise_conflict'):notes.append('Competing RPM fits; component is illustrative only.')
     kind='generic'; title='Possible cassette mechanism'
     if 18<=rpm<=45:
         kind='spool'; title='Possible cassette spool noise'
@@ -178,8 +180,8 @@ def cassette_mechanism_html(item):
     if drift:
         change=drift.get('change_percent',0)
         notes.append(f'RPM trend: {change:+.2f}% across excerpts. '+('Increasing RPM could indicate an emptying supply reel.' if change>0 else 'Decreasing RPM could indicate a filling take-up reel.' if change<0 else 'No directional change established.'))
-    if mech.get('pitch_match'):notes.append('Corroboration: measured pitch modulation matches the repetition rate.')
-    if mech.get('periodic_treble_losses'):notes.append(f"Corroboration: {mech['periodic_treble_losses']} periodic treble-loss events match the interval; variable tape-to-head contact is possible.")
+    if same_rate and mech.get('pitch_match'):notes.append('Corroboration: measured pitch modulation matches the repetition rate.')
+    if same_rate and mech.get('periodic_treble_losses'):notes.append(f"Corroboration: {mech['periodic_treble_losses']} periodic treble-loss events match the interval; variable tape-to-head contact is possible.")
     # Embed a self-contained PNG, like the other saved report graphs. SVG
     # elements can be stripped by the shared-page HTML sanitizer.
     from PIL import Image, ImageDraw, ImageFont
@@ -518,12 +520,12 @@ def bandwidth_html(item,source=None,compact=False):
 TESTS={
  'bandwidth':('Frequency response / channel bandwidth','A steep, repeated 14.5–16 kHz edge may earn 1–4 tentative FM points even without a pilot; codec ambiguity reduces the weight. A gradual treble decline can weakly favour tape. The guide below explains the measured ranges.'),
  'fm_reception':('FM stereo reception noise','Diffuse L−R noise in quiet, correlated passages is a nonspecific clue. Without a strong pilot or decoded RDS it adds no FM origin points. Music mixing, tape and codec effects can mimic it.'),
- 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Weak residuals and shifted or uncertain tones add no origin points. A strong near-standard pilot or validated RDS is required for confirmed multiplex evidence; qualifying steep bandwidth alone may earn tentative FM points.'),
- 'tv':('TV scanning signals','Only a strong stable near-standard scan tone supports a TV-related stage. Weak or shifted lines are observations only. Nearby-screen interference is also possible.'),
+ 'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Stable weak near-standard lines and corroborated shifted tones earn limited points; unstable traces do not. A strong near-standard pilot or validated RDS is required for confirmed multiplex evidence; qualifying steep bandwidth alone may earn tentative FM points.'),
+ 'tv':('TV scanning signals','Only a strong stable near-standard scan tone supports a TV-related stage (9 points). Weak or shifted lines are observations only. Nearby-screen interference is also possible.'),
  'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
  'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical onset coincidences and short-impulse characteristics screen for percussion before a fit can support vinyl; rhythm or processing can still imitate repetition.'),
- 'mechanical_rotation':('Mechanical repetition — cassette / tape','Repeatable nonstandard noise earns 1 point for continuous texture or 2 for matched bursts, only with multiple matching excerpts and no clear disc crackle or conflicting fit. A possible roller mechanism, spool drift, matching treble loss, pitch modulation or strong hiss can support tape; combined mechanical points are capped at 4. These are not proof of a tape mechanism.'),
+ 'mechanical_rotation':('Mechanical repetition — cassette / tape','Repeatable nonstandard noise earns 1.5 points for texture or 2.5 for matched bursts; competing fits earn 0.5–1 point when otherwise qualified. Clear disc crackle and musical rhythm limit scoring. A possible roller mechanism, spool drift, matching treble loss, pitch modulation or strong hiss can support tape; raw mechanical points are capped at 5, then limited to the 4-point family budget. These are not proof of a tape mechanism.'),
  'crackle':('Surface crackle','Irregular clicks favour vinyl (1.2, 4 or 7 points by certainty). Tentative crackle earns 1.6 when quiet-frame texture recurs across excerpts or quiet clicks corroborate it; strong RPM evidence reduces crackle points by 25% to avoid counting the same impulses twice.'),
  'hiss':('Hiss and noise-floor variation','Broadband hiss supports both tape and vinyl. Stable, flat noise in quiet passages earns more weight; flatness near 1 indicates broadband noise, and IQR measures level variation.'),
  'wow':('Wow and flutter','Slow cyclic wow near disc rotation rates gives up to 3.5 vinyl points with click corroboration, or 2 without. Non-disc wow or faster flutter gives up to 3 tape points, plus at most 1.1 for separate faster variation; RMS cents measure typical pitch deviation.'),
@@ -531,17 +533,18 @@ TESTS={
  'treble':('Treble dropouts','Repeated short high-band loss while mid-band sound remains steady favours tape contact problems (up to 3.5 points); changes in music can imitate it.'),
  'alignment':('Tape-head alignment','Coherent two-band L/R delay supports tape: 5.5–6 points for varying delay, 1.5–2.5 for fixed delay. Mixing and stereo processing can imitate fixed offsets.'),
  'rumble':('Rumble','Persistent 10–35 Hz energy relative to bass gives weak vinyl support (up to 0.8 points); machinery and handling may cause it.'),
- 'phase':('AM channel format','Mono or near-mono audio supports conventional AM only in combination with a narrow filter edge. Its points are already included under frequency response; ordinary stereo delay and polarity are not scored.'),
- 'conflict':('Head alignment conflict adjustment','Corroborated tape defects can resolve a close tie; strong disc evidence can preserve both origins.'),
- 'tape_corroboration':('Corroborating tape defects','Two or three distinct mechanical evidence families add 1.5 or 3 points; similar dropout measurements are grouped.'),
- 'am_stereo':('AM stereo identification candidates','Persistent low-frequency stereo-difference tones at historical AM ID frequencies support AM only alongside a compatible narrow filter.'),
+ 'phase':('AM channel format','Mono or near-mono audio supports conventional AM only in combination with a narrow filter edge. Distinct stereo channels count against ordinary AM when the bandwidth is AM-like; ordinary stereo delay and polarity are not scored.'),
+ 'conflict':('Head alignment conflict adjustment','Corroborated tape-head alignment and transport defects deduct one vinyl point unless independent disc evidence is strong.'),
+ 'tape_corroboration':('Corroborating tape defects','Two or three distinct mechanical evidence families add raw 1.5 or 3 points before family limits; similar dropout measurements are grouped.'),
+ 'am_stereo':('AM stereo identification candidates','Low-frequency stereo-difference lines are candidate clues, not sufficient confirmation of AM stereo.'),
  'am_whistle':('AM whistle / suppression notch','Persistent 9 or 10 kHz tones or two-sided notches weakly corroborate an AM-compatible path.'),
  'pilot_notch':('FM pilot suppression notch','A two-sided dip near 19 kHz can support an FM receiver filter when bandwidth is independently compatible.'),
- 'digital_highs':('Programme-like upper frequencies','Up to 2 digital points for substantial varying 18–20 kHz content correlated with programme audio in multiple excerpts; noise alone is insufficient.'),
- 'digital_floor':('Low measured quiet-band level','Up to 2 digital points for consistently low 4.8–7.4 kHz energy in actual non-silent quiet passages, not for missing hiss measurements.'),
- 'digital_stability':('Stable measured reference pitch','Up to 1 digital point for exceptionally stable tracked technical references in multiple excerpts; missing wow measurements do not qualify.'),
- 'digital_stereo':('Distinct stereo mix','Up to 1 digital point for low measured cross-channel correlation across multiple bands and balanced channels; this is not a direct crosstalk test.'),
- 'digital_filter':('Sharp upper-band filtering','Up to 1 digital point for repeatable steep upper-band filtering in lossless audio; a codec setting or sample-rate limit alone does not qualify. Combined spectral points are capped at 2.'),
+ 'digital_highs':('Programme-like upper frequencies','Up to 4 digital points for substantial varying 18–20 kHz content correlated with programme audio in multiple excerpts; noise alone is insufficient.'),
+ 'digital_floor':('Low measured quiet-band level','Up to 4 digital points for consistently low 4.8–7.4 kHz energy in actual non-silent quiet passages, not for missing hiss measurements.'),
+ 'digital_stability':('Stable measured reference pitch','Up to 2 digital points for exceptionally stable tracked technical references in multiple excerpts; missing wow measurements do not qualify.'),
+ 'digital_stereo':('Distinct stereo mix','Up to 2 digital points for low measured cross-channel correlation across multiple bands and balanced channels; this is not a direct crosstalk test.'),
+ 'digital_filter':('Sharp upper-band filtering','Up to 2 digital points for repeatable steep upper-band filtering in lossless audio; a codec setting or sample-rate limit alone does not qualify. Combined spectral points are capped at 4.'),
+ 'digital_conflict':('Digital-origin contradictions','Strong disc, tape or broadcast signatures weaken an exclusively digital-original interpretation, but do not negate digital storage or a later digital transfer.'),
  'fallback':('Digital fallback','No distinctive evidence means origin undetermined, not a digital master.'),
 }
 SOURCES=('Vinyl / Record','Cassette / Tape','FM radio','AM radio','TV / Video signal','Digital source')
@@ -552,6 +555,11 @@ def test_points(item,test):
 def origin_section(item,test,title,data,conclusion):
     points=test_points(item,test)
     applied='; '.join(f'{name} {v:+.2f}' for name,v in points.items() if v) or '0 points'
+    limits=[]
+    for name,entries in (item.get('score_contributions') or {}).items():
+        raw=sum(e.get('raw_points',e['points']) for e in entries if e.get('test')==test)
+        if abs(raw-points.get(name,0))>.005:limits.append(f'{name}: {raw:+.2f} raw → {points.get(name,0):+.2f} after family weighting')
+    if limits:data+= '<p>'+esc('; '.join(limits))+'.</p>'
     supported=[name for name,v in sorted(points.items(),key=lambda x:-x[1]) if v>0]
     opposed=[name for name,v in points.items() if v<0]
     if supported or opposed:
@@ -668,9 +676,25 @@ def origin_totals(item):
     adjustments=[]
     for name,entries in contrib.items():
         for e in entries:
-            if e.get('test') in ('conflict','fallback'):
+            if e.get('test') in ('conflict','digital_conflict','fallback'):
                 adjustments.append((name,e.get('test'),f"{e['points']:+.2f}",e.get('reason','')))
-    return heading('Final weightings and conclusion','Independent clues means different evidence types. Heuristic weights: positive supports, negative opposes, zero is neutral.',table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl')+'.')+'</p>')
+    buckets=item.get('evidence_buckets') or {}
+    bucket_html=''
+    if buckets:
+        names=list(next(iter(buckets.values())))
+        rows_b=[]
+        for family in names:
+            cells=[]
+            for source in SOURCES:
+                b=buckets.get(source,{}).get(family,{})
+                cap=b.get('budget',0);pos=b.get('positive',0);neg=b.get('negative',0);raw=b.get('raw_positive',0)
+                cell=f'{pos:g} / {cap:g}' if cap else '—'
+                if raw>pos:cell+=f' (raw {raw:g})'
+                if neg:cell+=f' ({neg:+g})'
+                cells.append(cell)
+            rows_b.append((family,*cells))
+        bucket_html=heading('Evidence-family balance','Applied positive points / fixed family budget; deductions shown separately. Each source has a 12-point ordinary evidence ceiling, divided by diagnostic relevance; individual tests may use less. Strong FM technical signatures can exceed it. Unused capacity is not reassigned to other tests. No points for missing evidence.',table(('Evidence family',*SHORT),rows_b))
+    return heading('Final weightings and conclusion','The table below shows applied weights after family weighting. Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl')+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

@@ -21,3 +21,17 @@ Concise actual-figure diameter calculation beneath the cassette diagram; verifie
 
 # v3.1.4
 Cassette diagrams now use embedded PNG images in live and shared reports, avoiding reliance on SVG rendering. Publish a new report after updating. No scoring changes.
+
+# v3.1.5 — balanced origin evidence
+- Conventional AM requires mono or near-mono channels; distinct stereo with AM-like bandwidth earns a -3 point channel conflict. An isolated low-frequency ID-like tone is insufficient to establish AM stereo.
+- Weak persistent near-19 kHz lines now have a more sensitive detection tier. Qualified weak pilot evidence earns 1.5–2.5 FM points; strong pilot and validated RDS remain higher weight. No pilot is required for the existing steep FM-compatible bandwidth points.
+- Qualifying nonstandard cassette-compatible noise receives 1.5 points (texture) or 2.5 (matched bursts). Competing measurements earn 0.5–1 when otherwise qualified; simple ratios reduce credit. Mechanical tape evidence is capped at 5 points. Known rhythm and clear disc crackle still restrict scoring.
+- Cassette diagrams are independent of scoring and depict a plausible nonstandard noise candidate even with a competing RPM fit or weak evidence, using an embedded PNG in main and saved results. Existing saved reports do not change automatically.
+- All weights are heuristic; actual accuracy needs a labeled reference corpus.
+
+# v3.1.6 — evidence-family budgets
+- Rank from seven explicitly classified evidence families, not the sum of unconstrained individual tests. Six positive evidence families plus consistency adjustments. Each origin has 12 ordinary positive points allocated according to relevance. These are ceilings, not expected scores, and unused capacity is never reassigned. Strong verified FM technical signals can use a larger broadcast fingerprint budget (20 in that family); a strong TV scan tone is limited to 9 points because equipment interference is also possible.
+- Individual raw detector weights are retained for explanation; selected raw ranges are rescaled to maintain certainty distinctions and related positives are capped per source/family. Existing limited corroboration bonuses remain within the corresponding family cap. Negative evidence is not normalized away. Evidence totals and confidence use the applied family weights. No points for missing tests or storage codec alone.
+- Digital has a 12-point budget: frequency response 4, measured quiet noise 4, pitch stability 2, channel behaviour 2. A single qualifying clue earns quarter credit; full weights require independent corroboration including programme-like high frequencies or measured low quiet-band noise. Digital findings are retained in the presence of other source evidence; explicit deductions account for strong conflicting disc, tape or broadcast signatures. Digital origin is not established by digital storage.
+- Main origin card lists all six signed totals; Why includes each family’s applied points / budget, raw versus applied weights and negative deductions. Public snapshots use the same rendering path. Cassette graphics, RPM detection and weak-pilot detection remain unchanged. Previously saved reports are not recalculated.
+- These are heuristic weights, not calibrated probabilities. Equal ceilings address detector-count imbalance but do not guarantee equal accuracy or equal positive evidence on every recording.
