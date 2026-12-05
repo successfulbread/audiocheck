@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.5 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.2.7 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.2.5 BETA"
-REQUIRED_ENGINE_VERSION = "3.2.5 BETA"
-st.set_page_config(page_title="AudioCheQ v3.2.5 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.2.7 BETA"
+REQUIRED_ENGINE_VERSION = "3.2.7 BETA"
+st.set_page_config(page_title="AudioCheQ v3.2.7 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.2.5 BETA | Audio provenance analysis
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.2.5 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.2.7 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.2.5 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.2.7 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.2.5 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.2.7 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.2.5 BETA package if your v3.2.5 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.2.7 BETA package if your v3.2.7 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -400,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.5 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.7 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -757,8 +757,9 @@ def card(label, item, key=None, evidence_plots=None):
     result = display_result(key, item)
     pill = {'strong':'Clear finding', 'good':'Possible', 'maybe':'Tentative', 'none':'Not confirmed'}[cls]
     if key=='Vinyl rotation':
-        from evidence_ui import rotation_assessment
+        from evidence_ui import rotation_assessment, displayed_cassette_candidate
         rpm_view=rotation_assessment(item)
+        cassette_view=displayed_cassette_candidate(item)
         cls={'High':'strong','Tentative':'maybe','Not detected':'none'}.get(rpm_view['certainty'],'none')
         pill={'strong':'Clear timing finding','maybe':'Tentative','none':'Not confirmed'}[cls]
     if evidence_plots:
@@ -898,7 +899,11 @@ def card(label, item, key=None, evidence_plots=None):
         if positive:
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
-        add_metric('Measured RPM',rpm_view['rpm'],'{:.2f} RPM')
+        add_metric('Preferred measured RPM' if rpm_view.get('harmonic_preference') else 'Primary measured RPM',rpm_view['rpm'],'{:.2f} RPM')
+        if rpm_view.get('harmonic_preference'):
+            add_metric('Related measured RPM',rpm_view['harmonic_preference']['anchor']['rpm'],'{:.2f} RPM')
+        if cassette_view and (not rpm_view['rpm'] or abs(cassette_view['rpm']/rpm_view['rpm']-1)>.02):
+            add_metric('Cassette candidate (tentative)',cassette_view['rpm'],'{:.2f} RPM')
         if rpm_view['rpm']:add_metric('Seconds per turn',60/rpm_view['rpm'],'{:.4f} s')
         if rpm_view.get('difference') is not None:add_metric('Difference from standard',rpm_view['difference'],'{:+.2f}%')
     elif key == 'Wow and flutter':
@@ -996,10 +1001,12 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import analog_html
         detail_html += analog_html(item)
     if key=='Vinyl rotation':
-        from evidence_ui import rotation_html, rotation_graph_html, cassette_mechanism_html, prefer_record_diagram
+        from evidence_ui import rotation_html, rotation_graph_html, cassette_mechanism_html, prefer_record_diagram, cassette_alternatives_html
         rpm_graph=rotation_graph_html(item)
         if rpm_view['rpm']:
             note='Measured using '+rpm_view['method'].lower()+'. '
+            if rpm_view.get('harmonic_preference'):note+='Matching burst and texture rates favour this measured harmonic; the related rate remains a plausible alternative. '
+            elif cassette_view and cassette_view.get('harmonic_alternative'):note+='The primary and cassette candidate rates are harmonically related; a disc is not established. '
             if rpm_view.get('nominal') is not None:note+='The standard speed is an interpretation, not a measured original speed. '
             mech=item.get('mechanical_interpretation') or {}
             if any(v.get('rhythm_like') for v in item.get('click_matches',[])):note+='Some fitted clicks coincide with musical rhythm; those fits cannot support vinyl RPM or playback speed. '
@@ -1013,7 +1020,7 @@ def card(label, item, key=None, evidence_plots=None):
             if rpm_view.get('event_rpm'):note+=f"Event-first noise fit: {rpm_view['event_rpm']:.2f} RPM. "
             if not rpm_view.get('noise_rpm'):note+='No corroborating continuous-noise autocorrelation pattern. '
             from evidence_ui import concise_text
-            rpm_graph=cassette_mechanism_html(item)+rpm_graph+'<p>'+html.escape(concise_text(note,2,280))+'</p>'
+            rpm_graph=cassette_alternatives_html(item)+cassette_mechanism_html(item)+rpm_graph+'<p>'+html.escape(concise_text(note,2,280))+'</p>'
         detail_html += rotation_html(item,show_graph=False)
     if key=='Audio bandwidth':
         from evidence_ui import bandwidth_html
@@ -1365,7 +1372,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.5 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.7 BETA deployment completes.')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)

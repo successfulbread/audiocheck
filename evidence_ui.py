@@ -2,7 +2,7 @@
 import html
 import math
 import re
-from origin_fusion import record_speed_nominal, cassette_noise_candidates
+from origin_fusion import record_speed_nominal, cassette_noise_candidates, harmonic_rotation_preference
 
 
 def esc(value):
@@ -103,6 +103,13 @@ def _rotation_legend():
             '<span><i class="ac-rpm-key-tick"></i> Expected turn</span><span><i class="ac-rpm-key-texture" style="display:inline-block;width:18px;border-bottom:3px solid #187554"></i> Repeating noise interval (not an event)</span></div>')
 
 
+def preferred_harmonic(item):
+    mech=item.get('mechanical_interpretation') or {}
+    if mech.get('harmonic_evaluated'):return mech.get('harmonic_preference')
+    return harmonic_rotation_preference(item,mech.get('cassette_visual_candidates') or None,
+                                        disc_supported=any(mech.get(k) for k in ('click_record','event_record','texture_record')))
+
+
 def rotation_assessment(item):
     """Presentation-only synthesis; never modify the underlying engine evidence."""
     texture=item.get('surface_rotation') or {}
@@ -128,6 +135,9 @@ def rotation_assessment(item):
         rpm=click_rpm; method='Matched clicks'; strong=False
     else:
         return {'rpm':None,'nominal':None,'choice':None,'certainty':'Tentative' if item.get('certainty')=='Tentative' else 'Not detected','headline':item.get('result') or 'No reliable RPM pattern','method':None,'conflict':False}
+    harmonic=preferred_harmonic(item)
+    if harmonic:
+        rpm=harmonic['rpm']; method='Matching noise burst and texture rates'; strong=False
     ref,label=min(((100/3,'33⅓'),(45,'45'),(78,'78')),key=lambda x:abs(rpm/x[0]-1))
     # A click fit was explicitly tested against its nominal speed (up to 12%).
     if method=='Matched clicks' and nominal and abs(rpm/nominal-1)<=.12:
@@ -145,7 +155,9 @@ def rotation_assessment(item):
         headline=f'Tentative {label} RPM ({rpm:.1f} measured)' if near else f'Tentative timing candidate: {rpm:.1f} RPM';certainty='Tentative'
     if best and not clean and method=='Matched clicks':
         headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
-    return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
+    if harmonic:
+        headline=f'Tentative mechanical repetition: {rpm:.2f} RPM'
+    return {'harmonic_preference':harmonic,'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
 
 
 def rotation_display(item):
@@ -163,20 +175,51 @@ def prefer_record_diagram(item):
     return bool(click and any(r and record_speed_nominal(r)==standard and abs(r/click-1)<=.02 for r in (noise,event)))
 
 
-def cassette_mechanism_html(item):
-    """Illustrate a possible component, never an identification or extra score."""
-    if prefer_record_diagram(item):return ''
+def displayed_cassette_candidate(item):
+    """Single source for the diagram and its prominently displayed measured rate."""
+    if prefer_record_diagram(item):return None
     mech=item.get('mechanical_interpretation') or {}
     candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item)
-    rpm=candidates[0]['rpm'] if candidates else mech.get('measured_rpm')
+    harmonic=preferred_harmonic(item)
+    candidate=harmonic['candidate'] if harmonic else candidates[0] if candidates else {'rpm':mech.get('measured_rpm')}
+    rpm=candidate.get('rpm')
     if not (candidates or mech.get('cassette_candidate')) or not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0:
-        return ''
-    if record_speed_nominal(rpm) is not None:return ''
+        return None
+    if record_speed_nominal(rpm) is not None:return None
+    return candidate
+
+
+def cassette_alternatives_html(item):
+    """Show every measured candidate used for cassette interpretation, not inferred multiples."""
+    chosen=displayed_cassette_candidate(item)
+    if not chosen:return ''
+    mech=item.get('mechanical_interpretation') or {}
+    candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item) or [chosen]
+    rows=[]
+    harmonic=preferred_harmonic(item)
+    if harmonic:
+        a=harmonic['anchor']
+        rows.append((f"{a['rpm']:.2f} RPM",'Noise texture' if a['kind']=='texture' else 'Noise bursts',f"{int(a['matched'])}/{int(a['tested'])} excerpts",f"Related rate (ratio {harmonic['ratio']:g}:1)",'Alternative'))
+    for c in candidates:
+        rpm=c.get('rpm')
+        if not isinstance(rpm,(int,float)) or not math.isfinite(rpm) or rpm<=0 or record_speed_nominal(rpm) is not None:continue
+        support=f"{c['matched']}/{c['tested']} excerpts" if c.get('tested') else 'Not separately counted'
+        relation=f"Harmonic of {c['related_to_rpm']:.2f} RPM" if c.get('harmonic_alternative') and c.get('related_to_rpm') else 'Nonstandard timing candidate'
+        rows.append((f'{rpm:.2f} RPM', 'Noise bursts' if c.get('kind')=='bursts' else 'Noise texture' if c.get('kind')=='texture' else 'Measured repetition',support,relation,'Preferred / Illustrated' if harmonic and c==chosen else 'Illustrated' if c==chosen else 'Corroborating rate' if harmonic and abs(rpm/harmonic['rpm']-1)<=.02 else 'Alternative'))
+    return heading('Harmonic timing candidates' if harmonic else 'Tentative cassette timing candidates',('Burst and texture fits favour the preferred rate, but are from the same recording. ' if harmonic else '')+'Related rates may describe the same repeating disturbance; they do not establish separate recording stages or a record speed.',table(['Measured rate','Method','Support','Relationship','Use'],rows))
+
+
+def cassette_mechanism_html(item):
+    """Illustrate a possible component, never an identification or extra score."""
+    candidate=displayed_cassette_candidate(item)
+    if not candidate:return ''
+    mech=item.get('mechanical_interpretation') or {}
+    rpm=candidate['rpm']
     dia=60*47.625/(math.pi*rpm)
     same_rate=bool(mech.get('measured_rpm') and abs(rpm/mech['measured_rpm']-1)<=.02)
     drift=(mech.get('drift') or {}) if same_rate else {}
     notes=[]
-    if candidates and candidates[0].get('harmonic_alternative'):notes.append(f"Measured alternative is harmonically related to {candidates[0]['related_to_rpm']:.2f} RPM; not independent proof.")
+    if candidate.get('harmonic_alternative'):notes.append(f"Measured alternative is harmonically related to {candidate['related_to_rpm']:.2f} RPM; not independent proof.")
     if (item.get('rotation_agreement') or {}).get('conflicting_pairs') or mech.get('tape_noise_conflict'):notes.append('Competing RPM fits; component is illustrative only.')
     kind='generic'; title='Possible cassette mechanism'
     if 18<=rpm<=45:
@@ -238,7 +281,7 @@ def cassette_mechanism_html(item):
     png=base64.b64encode(buf.getvalue()).decode('ascii')
     svg='<img width="100%" alt="'+esc(label)+' — tentative cassette diagram" src="data:image/png;base64,'+png+'" />'
 
-    return '<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(title)+'<span class="ac-cassette-badge">Tentative</span></div><div class="ac-cassette-diagram">'+svg+'</div><div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(n)+'</div>' for n in notes)+'</div></div>'
+    return '<div class="ac-cassette-card"><div class="ac-cassette-card-title">'+esc(f'{title} — {rpm:.2f} RPM')+'<span class="ac-cassette-badge">Tentative</span></div><div class="ac-cassette-diagram">'+svg+'</div><div class="ac-cassette-notes">'+''.join('<div class="ac-cassette-note">'+esc(n)+'</div>' for n in notes)+'</div></div>'
 
 
 def _selected_rotation_fits(item):
@@ -333,6 +376,7 @@ def rotation_html(item, compact=False, show_graph=True):
         output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Evidence priority: sharp clicks, then similar noise bursts, then continuous noise texture. Noise-only repetition remains tentative; musical rhythm can mimic all three.')
     validation=item.get('rotation_validation') or {}
     if validation.get('status')=='tentative':output+=heading('Rotation reliability',validation.get('detail') or 'Candidate only; no speed-correction reference.')
+    if compact or show_graph:output+=cassette_alternatives_html(item)
     if agreement.get('harmonic_pairs'):output+=heading('Harmonic alternatives','Related rates are not independent agreement; more than one defect per turn or multiple copying stages may explain them.')
     screened=[v for v in (item.get('speed_trials') or [])+(item.get('click_matches') or []) if (v.get('musical_screen') or {}).get('checked_events')]
     rejected=item.get('rhythm_rejected') or []

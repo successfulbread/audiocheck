@@ -1,3 +1,13 @@
+# v3.2.7 BETA - harmonic RPM preference
+
+- Compare measured nonstandard candidates harmonically related to near-33 or near-45 RPM noise patterns. Prefer the nonstandard rate tentatively if noise texture and burst fits agree within 2%, at least one repeats in two excerpts, and the standard rate lacks equivalent cross-method or clear physical disc support. No automatic doubling or halving; rates must actually be measured. Near-78 RPM and rhythm-screen protections remain.
+- Preferred rate, related standard-like rate and supporting methods appear together in live and newly saved results, with the cassette diagram using the preferred measured rate. A shared disturbance is counted once; existing weak harmonic scoring remains capped at 0.65, and the alternative does not independently earn vinyl timing points or become a playback-speed reference.
+- No new runtime files or dependencies. Upload matching update files and reboot Streamlit.
+
+# v3.2.6 BETA - visible mechanical timing alternatives
+
+The mechanical card shows the primary measured RPM and any separate cassette illustration candidate. A visible table lists measured cassette alternatives, methods, excerpt support and harmonic relationships, before the diagram. The same candidate selects the graphic and displayed rate. Near-78 RPM precedence remains unchanged. No detection or scoring changes.
+
 # v3.2.5 BETA - tentative findings and standard record speeds
 
 - Retain measured weak leads as Tentative when the stricter origin gate is not met. Each recording-path category can present its best such lead independently. Existing evidence scores, family budgets, contradiction deductions and stronger classification gates are unchanged, except for suppressing near-78 harmonic-only cassette alternatives. Codec-compatible cutoff alone, file format alone and music-related rotation alone do not establish a stage.

@@ -1,3 +1,14 @@
+# v3.2.7 BETA validation
+
+- 22 selected tests passed: v3.2.4 review, v3.2.5 tentative leads, v3.2.6 visibility (expectations updated for new preference), and v3.2.7 harmonic preference. Covers single-method and missing-alternative controls, musical rhythm, disc evidence, near-78 suppression, score cap, and public report rendering.
+- Fresh CIA.mp3 analysis: preferred 67.569 RPM (texture, 2/4 excerpts); corroborating 66.951 RPM (bursts, 1/4); related 33.88 RPM (texture, 3/4). Tentative Cassette / Tape, 1.15 points; no qualifying FM evidence; no nonfatal issues. Local analysis time 14.81 s. No record speed reference from the harmonic group.
+- The preference is a heuristic, not proof of mechanical shaft speed; the standard-like rate could still be the underlying cycle. Full historical suite and live Streamlit deployment not retested. Previously documented historical failures remain unresolved.
+
+# v3.2.6 BETA validation
+
+- Fresh v3.2.5 analysis of supplied CIA.mp3: 33.88 RPM primary texture, 67.569 RPM texture harmonic (2/4 excerpts), 66.951 RPM burst harmonic (1/4); tentative cassette, no nonfatal issues. No scoring changes in v3.2.6.
+- 10 selected tests passed, including visible alternatives in saved-report markup, shared candidate selection, 78 RPM suppression and PNG round-trip. Full historical suite and live deployment not verified.
+
 # v3.2.5 BETA validation
 
 - 37 selected tests passed, including four new tests and revised assertions reflecting the intended tentative-lead policy. Both engine files compile and are byte-identical.

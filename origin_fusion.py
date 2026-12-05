@@ -71,6 +71,54 @@ def cassette_noise_candidates(rotation):
     return sorted(candidates,key=lambda v:(v['qualified'],v['repeated'],v['matched'],v['kind']=='bursts'),reverse=True)
 
 
+def harmonic_rotation_preference(rotation, candidates=None, *, disc_supported=False):
+    """Prefer a measured nonstandard harmonic only with cross-method support.
+
+    Excerpt counts are not added across methods: both may measure the same
+    disturbance. Preserve raw rates; never synthesize a doubled/halved RPM.
+    """
+    r=rotation or {}
+    candidates=list(cassette_noise_candidates(r) if candidates is None else candidates)
+    if disc_supported or record_speed_reference(r):return None
+    anchors=[]
+    for kind,key in (('texture','surface_rotation'),('bursts','event_rotation')):
+        f=r.get(key) or {}; rpm=_number(f.get('measured_rpm'))
+        if not rpm or f.get('ambiguous') or f.get('rhythm_like') or f.get('certainty') not in USABLE:continue
+        n=_number(f.get('matched_sections'),0); total=_number(f.get('tested_sections'),0)
+        if n>=1 and total>=n:anchors.append({'rpm':rpm,'kind':kind,'matched':int(n),'tested':int(total)})
+    # Preserve the existing near-78 and corroborated standard-click precedence.
+    click_rates=[_number(f.get('measured_rpm')) for f in r.get('click_matches',[]) if not f.get('rhythm_like')]
+    if any(record_speed_nominal(v)==78. for v in click_rates+[a['rpm'] for a in anchors]):return None
+    if any(v and record_speed_nominal(v) and any(abs(a['rpm']/v-1)<=.02 for a in anchors) for v in click_rates):return None
+    all_rates=anchors+candidates
+    bpm=_number(((r.get('musical_tempo') or {}).get('metrics') or {}).get('bpm'))
+    def rhythm(rate):
+        return bool(bpm and (r.get('musical_tempo') or {}).get('certainty')=='Possible' and any(abs(rate/(bpm*q)-1)<=.025 for q in (.25,1/3,.5,2/3,.75,1.,4/3,1.5,2.)))
+    choices=[]
+    for c in candidates:
+        rpm=_number(c.get('rpm'))
+        if not rpm or record_speed_nominal(rpm) is not None or rhythm(rpm):continue
+        related=[a for a in anchors if record_speed_nominal(a['rpm']) in (100/3,45.) and harmonic_ratio(rpm,a['rpm']) and a['matched']>=2]
+        if not related:continue
+        cluster=[v for v in all_rates if _number(v.get('rpm'),0)>0 and abs(v['rpm']/rpm-1)<=.02 and _number(v.get('matched'),0)>=1 and _number(v.get('tested'),0)>=_number(v.get('matched'),0)]
+        methods={}
+        for v in cluster:
+            k=v.get('kind')
+            if k not in ('texture','bursts'):continue
+            if k not in methods or v['matched']>methods[k]['matched']:methods[k]=v
+        if len(methods)<2 or max(v['matched'] for v in methods.values())<2:continue
+        # A standard-rate group with both methods is not weaker merely for
+        # having a standard speed. Leave the preference unresolved in that case.
+        anchor=max(related,key=lambda a:a['matched'])
+        if len({a['kind'] for a in anchors if abs(a['rpm']/anchor['rpm']-1)<=.02})>=2:continue
+        preferred=max(methods.values(),key=lambda v:(v['matched'],v['kind']=='bursts'))
+        choices.append({'rpm':preferred['rpm'],'candidate':preferred,'anchor':anchor,'support':list(methods.values()),'ratio':harmonic_ratio(preferred['rpm'],anchor['rpm']), 'certainty':'Tentative'})
+    if not choices:return None
+    choices.sort(key=lambda v:max(x['matched'] for x in v['support']),reverse=True)
+    if any(abs(v['rpm']/choices[0]['rpm']-1)>.02 for v in choices[1:]):return None
+    return choices[0]
+
+
 def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
     """Reuse measured event times, treble losses and tracked pitch; no new audio pass.
 
@@ -99,8 +147,13 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
     rpm=(_number(m.get('measured_rpm')) if click_ok else ep if event_ok else tp if texture_ok else None)
     tape_candidates=cassette_noise_candidates(r)
     tape_fit=next((v for v in tape_candidates if v['qualified']),None)
+    harmonic_preference=harmonic_rotation_preference(r,tape_candidates,disc_supported=click_ok or crackle)
+    if harmonic_preference:
+        rpm=harmonic_preference['rpm']
+        tape_fit=next((v for v in tape_candidates if v['qualified'] and abs(v['rpm']/rpm-1)<=.02),None)
+        event_disc=texture_disc=False
     # A competing standard-speed fit must not erase the nonstandard candidate.
-    if tape_fit and not click_ok: rpm=tape_fit['rpm']
+    if tape_fit and not click_ok and not harmonic_preference: rpm=tape_fit['rpm']
     nonstandard=bool(rpm and record_speed_nominal(rpm) is None)
     # A moderately off-speed record remains plausible; don't award tape
     # points just because an old disc was transferred a few percent fast.
@@ -130,6 +183,7 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
     # speeds is a possible reel clue; don't use it for a fixed record reference.
     drift=None
     for fit in (event if event_ok else {},texture if texture_ok else {}):
+        if harmonic_preference and abs(_number(fit.get('measured_rpm'),0)/rpm-1)>.02:continue
         rows=sorted((v for v in fit.get('excerpts',[]) if _number(v.get('rpm')) and _number(v.get('start_seconds')) is not None),key=lambda v:v['start_seconds'])
         if len(rows)<3 or rows[-1]['start_seconds']-rows[0]['start_seconds']<30:continue
         values=[float(v['rpm']) for v in rows]
@@ -144,11 +198,11 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
         n=_number(fit.get('matched_sections'),0); tested=_number(fit.get('tested_sections'),0)
         return n>=2 and tested>=n and n>=math.ceil(tested/2)
     qualified_noise=bool((event_ok and repeated(event)) or (texture_ok and repeated(texture)))
-    qualified_noise=bool(qualified_noise or tape_fit)
+    qualified_noise=bool(tape_fit) if harmonic_preference else bool(qualified_noise or tape_fit)
     competing=bool(agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs') or event.get('ambiguous') or texture.get('ambiguous')
                    or (ep and tp and abs(ep/tp-1)>.02))
     # Simple ratios are compatible with a shared periodic source or rhythm.
-    related=bool(ep and tp and harmonic_ratio(ep,tp))
+    related=bool(harmonic_preference or (ep and tp and harmonic_ratio(ep,tp)))
     tape_noise=bool(tape_fit and not click_ok and not crackle)
     weak_tape=bool(tape_noise and competing)
     tempo=r.get('musical_tempo') or {}; bpm=_number((tempo.get('metrics') or {}).get('bpm'))
@@ -162,6 +216,7 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
             'drift':drift,'median_envelope_burst_width_ms':widths[len(widths)//2] if widths else None,
             'qualified_noise_repetition':qualified_noise,'tape_noise_candidate':tape_noise,
             'tempo_related':tempo_related,
+            'harmonic_preference':harmonic_preference, 'harmonic_evaluated':True,
             'cassette_visual_candidates':tape_candidates, 'tape_noise_conflict':weak_tape, 'related_rpm_ratio':related,
             'roller_candidate':bool(tape_noise and 60<=rpm<=110 and not drift),
             'roller_diameter_mm':round(60*47.625/(math.pi*rpm),2) if tape_noise and 60<=rpm<=110 and not drift else None,
@@ -886,10 +941,15 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         bpm=_number((rotation.get('musical_tempo') or {}).get('metrics',{}).get('bpm'))
         candidate_tempo=bool(bpm and (rotation.get('musical_tempo') or {}).get('certainty')=='Possible' and any(abs(v['rpm']/(bpm*q)-1)<=.025 for q in (.25,1/3,.5,2/3,.75,1.,4/3,1.5,2.)))
         if v.get('harmonic_alternative') and not candidate_tempo and not valid_rotation and not disc_crackle:
-            weak(T,'mechanical_rotation',.65 if v['matched']>=2 else .5,f"Measured {v['rpm']:.2f} RPM alternative in {int(v['matched'])}/{int(v['tested'])} excerpts is harmonically related to {v['related_to_rpm']:.2f} RPM; a possible tape mechanism, not an independent rotation confirmation.");break
+            preferred=transport.get('harmonic_preference')
+            if preferred:
+                weak(T,'mechanical_rotation',.65,f"Preferred tentative {preferred['rpm']:.2f} RPM harmonic group: noise bursts and texture agree; related to {preferred['anchor']['rpm']:.2f} RPM. One capped timing clue, not independent proof of tape.")
+            else:
+                weak(T,'mechanical_rotation',.65 if v['matched']>=2 else .5,f"Measured {v['rpm']:.2f} RPM alternative in {int(v['matched'])}/{int(v['tested'])} excerpts is harmonically related to {v['related_to_rpm']:.2f} RPM; a possible tape mechanism, not an independent rotation confirmation.")
+            break
         if not v.get('harmonic_alternative') and not candidate_tempo and not transport.get('tempo_related') and min(abs(v['rpm']/x-1) for x in RECORD_SPEEDS)>.075 and not fit.get('ambiguous') and not valid_rotation and not disc_crackle:
             weak(T,'mechanical_rotation',.5 if v['matched']>=2 else .3,f"Tentative {v['rpm']:.2f} RPM noise fit in {int(v['matched'])}/{int(v['tested'])} excerpts; limited cassette-mechanism support.");break
-    if not valid_rotation and not (agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs')):
+    if not valid_rotation and not transport.get('harmonic_preference') and not (agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs')):
         for fit in (event,texture):
             if (record_speed_nominal(fit.get('measured_rpm')) is not None and fit.get('certainty') in USABLE and not fit.get('rhythm_like') and not fit.get('ambiguous') and _number(fit.get('matched_sections'),0)>=2 and _number(fit.get('matched_sections'),0)>=.5*_number(fit.get('tested_sections'),999)):
                 weak(V,'rotation',.5 if fit is event else .3,'Repeated near-standard record timing, without confirmed clicks or independent disc evidence.');break
