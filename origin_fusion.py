@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 from math import isfinite
+from evidence_policy import MEDIUM, BROADCAST, TV, stage_groups, harmonic_ratio, measured_harmonic_candidates
 
 LABELS = ('Vinyl / Record', 'Cassette / Tape', 'FM radio', 'AM radio',
           'TV / Video signal', 'Digital source')
@@ -43,6 +44,7 @@ def record_speed_reference(rotation):
     measured=_number(m.get('measured_rpm'))
     standard=record_speed_nominal(measured)
     if nominal is None or standard is None or abs(standard-nominal)>.2:return False
+    if (r.get('rotation_validation') or {}).get('status')=='tentative':return False
     return any(not f.get('rhythm_like') and abs(_number(f.get('rpm'),-999)-nominal)<.2 and _number(f.get('measured_rpm'),0)>0
                for f in r.get('click_matches',[]))
 
@@ -60,7 +62,10 @@ def cassette_noise_candidates(rotation):
         far=min(abs(rpm/x-1) for x in RECORD_SPEEDS)>.075
         candidates.append({'rpm':rpm,'kind':kind,'matched':n,'tested':total,'repeated':repeated,
                            'qualified':bool(repeated and far and not fit.get('ambiguous'))})
-    return sorted(candidates,key=lambda v:(v['qualified'],v['repeated'],v['kind']=='bursts',v['matched']),reverse=True)
+    for candidate in measured_harmonic_candidates(rotation):
+        if not any(abs(v['rpm']/candidate['rpm']-1)<=.018 and v['kind']==candidate['kind'] for v in candidates):
+            candidates.append(candidate)
+    return sorted(candidates,key=lambda v:(v['qualified'],v['repeated'],v['matched'],v['kind']=='bursts'),reverse=True)
 
 
 def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
@@ -83,8 +88,8 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
     texture_standard=record_speed_nominal(tp) if texture_ok else None
     # Noise-only fits get smaller weight and require a separate disc-like
     # characteristic. Matching timing methods are not independent sources.
-    event_disc=bool(event_standard and crackle and not agreement.get('conflicting_pairs'))
-    texture_disc=bool(texture_standard and crackle and not agreement.get('conflicting_pairs'))
+    event_disc=bool(event_standard and crackle and not (agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs')))
+    texture_disc=bool(texture_standard and crackle and not (agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs')))
     if click_ok:
         event_disc=bool(event_standard==nominal and abs(ep/m['measured_rpm']-1)<=.02) if event_ok else False
         texture_disc=bool(texture_standard==nominal and abs(tp/m['measured_rpm']-1)<=.02) if texture_ok else False
@@ -137,10 +142,10 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
         return n>=2 and tested>=n and n>=math.ceil(tested/2)
     qualified_noise=bool((event_ok and repeated(event)) or (texture_ok and repeated(texture)))
     qualified_noise=bool(qualified_noise or tape_fit)
-    competing=bool(agreement.get('conflicting_pairs') or event.get('ambiguous') or texture.get('ambiguous')
+    competing=bool(agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs') or event.get('ambiguous') or texture.get('ambiguous')
                    or (ep and tp and abs(ep/tp-1)>.02))
     # Simple ratios are compatible with a shared periodic source or rhythm.
-    related=bool(ep and tp and any(abs(max(ep,tp)/min(ep,tp)/q-1)<=.015 for q in (1.5,2.,3.,4/3)))
+    related=bool(ep and tp and harmonic_ratio(ep,tp))
     tape_noise=bool(tape_fit and not click_ok and not crackle)
     weak_tape=bool(tape_noise and competing)
     tempo=r.get('musical_tempo') or {}; bpm=_number((tempo.get('metrics') or {}).get('bpm'))
@@ -214,7 +219,7 @@ def digital_origin_evidence(response, metadata, stereo, phase, wow, hiss, analog
     # or near-digital silence (which could be inserted during editing).
     quiet_sections=0; quiet_total=0; quiet_low=0
     for section in (analog.get('hiss') or {}).get('sections',[]):
-        if not section.get('usable'):continue
+        if not section.get('usable') or section.get('adaptive_band'):continue
         vals=[_number(v.get('noise_dbfs')) for v in section.get('quiet_readings',[])]
         vals=[v for v in vals if v is not None and v>-120]
         low=sum(v<=-75 for v in vals)
@@ -334,17 +339,11 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                  bandwidth, metadata, stereo, phase, wow, power, speed,
                  rds=None, hiss=None, analog=None, fingerprints=None):
     """Give a ranked best guess with measured supporting evidence and caveats."""
-    scores = {name: 0.0 for name in LABELS}
-    evidence = {name: [] for name in LABELS}
-    evidence_strengths = {name: [] for name in LABELS}
     context = []
     contributions = {name: [] for name in LABELS}
 
     def add(which, weight, reason, strength='support', *, test):
         weight = round(float(weight), 2)
-        scores[which] += weight
-        evidence[which].append(reason)
-        evidence_strengths[which].append(strength)
         contributions[which].append({"points":round(float(weight),2),"reason":reason,"strength":strength,"test":test})
 
     rotation = rotation or {}
@@ -362,6 +361,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # Keep the keyword arguments for compatibility with existing callers.
     rds = rds or {}
     hiss = hiss or {}
+    power = power or {}
 
     rpm = str(rotation.get('result', ''))
     transport=mechanical_rotation_evidence(rotation,surface,analog,wow)
@@ -615,6 +615,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     pilot_tier=(pilot.get('metrics') or {}).get('pilot_tier')
     ndr_result=str(ndr.get('result','')).lower()
     ndr_found = (ndr.get('certainty') in USABLE and 'detected' in ndr_result and 'not detected' not in ndr_result and not ndr_result.startswith('no '))
+    notch_metrics=ndr.get('metrics') or {}
+    notch_center=_number(notch_metrics.get('notch_median_hz'),_number(notch_metrics.get('notch_candidate_hz')))
+    measured_reach=_number(response.get('estimated_cutoff_khz'))
+    notch_in_band=not (notch_center is not None and measured_reach is not None and measured_reach+.5<notch_center/1000)
+    if not notch_in_band:
+        ndr_found=False
+        context.append('The measured 10 kHz notch lies above the programme cutoff; residual codec/noise-band structure is not scored as broadcast evidence.')
     decoded = rds.get('decoded') if isinstance(rds.get('decoded'),dict) else {}
     groups = _number((rds.get('metrics') or {}).get('rds_groups'),0)
     rds_real = bool(decoded and groups>=2 and rds.get('certainty') in CONFIRMED)
@@ -778,9 +785,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if not fm_verified:
         removed=[c for c in contributions['FM radio'] if c['points']>0]
         if removed:
-            scores['FM radio']-=sum(c['points'] for c in removed)
             contributions['FM radio']=[c for c in contributions['FM radio'] if c['points']<=0]
-            evidence['FM radio']=[]; evidence_strengths['FM radio']=[]
         count=_number(response.get('tested_sections'),0)
         sharp=_number(response.get('sharp_sections'),0)
         no_opposing_band=not any(c['points']<0 and c['test']=='bandwidth' for c in contributions['FM radio'])
@@ -815,9 +820,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             add('FM radio',weight,'Persistent weak pilot-like line at %.2f Hz; limited FM evidence, not multiplex confirmation.'%hz,test='pilot')
     # Weak TV findings require a measured, persistent, near-nominal line.
     if tv_found and not tv_strong:
-        scores['TV / Video signal']=0.
         contributions['TV / Video signal']=[]
-        evidence['TV / Video signal']=[]; evidence_strengths['TV / Video signal']=[]
         tm=broadcast.get('metrics') or {}; hz=_number(tm.get('measured_hz')); prom=_number(tm.get('prominence_db'),0)
         n=_number(tm.get('matching_sections'),0); span=_number(tm.get('frequency_span_hz'),999)
         if hz is not None and min(abs(hz-x) for x in (15625.,15734.26))<=4 and prom>=10 and ((n>=1 and (span<=3 or n==1)) or (_number(tm.get('persistent_frames'),0)>=3 and prom>=24)):
@@ -854,8 +857,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             add('Digital source',-2.,'Measured disc-like crackle weakens the clean digital-original interpretation.',test='digital_conflict')
         if variable and not (strong_disc or valid_rotation):
             add('Digital source',-4. if not disc_crackle else -2.,'Variable tape-compatible channel timing weighs against an exclusively digital original.',test='digital_conflict')
-        if fm_verified or tv_strong:
-            add('Digital source',-4.,'A strong broadcast-related technical signature weighs against an exclusively digital origin; a digital copy is still possible.',test='digital_conflict')
     # Fractional tier: measured near-misses, not missing data or failed quality
     # controls. No second vote for a test already awarded positive points.
     def weak(which,test,weight,reason):
@@ -879,9 +880,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # from record speeds. A weak single excerpt cannot identify a medium.
     for v in transport.get('cassette_visual_candidates',[]):
         fit=event if v['kind']=='bursts' else texture
-        if not transport.get('tempo_related') and min(abs(v['rpm']/x-1) for x in RECORD_SPEEDS)>.075 and not fit.get('ambiguous') and not valid_rotation and not disc_crackle:
+        bpm=_number((rotation.get('musical_tempo') or {}).get('metrics',{}).get('bpm'))
+        candidate_tempo=bool(bpm and (rotation.get('musical_tempo') or {}).get('certainty')=='Possible' and any(abs(v['rpm']/(bpm*q)-1)<=.025 for q in (.25,1/3,.5,2/3,.75,1.,4/3,1.5,2.)))
+        if v.get('harmonic_alternative') and not candidate_tempo and not valid_rotation and not disc_crackle:
+            weak(T,'mechanical_rotation',.65 if v['matched']>=2 else .5,f"Measured {v['rpm']:.2f} RPM alternative in {int(v['matched'])}/{int(v['tested'])} excerpts is harmonically related to {v['related_to_rpm']:.2f} RPM; a possible tape mechanism, not an independent rotation confirmation.");break
+        if not v.get('harmonic_alternative') and not candidate_tempo and not transport.get('tempo_related') and min(abs(v['rpm']/x-1) for x in RECORD_SPEEDS)>.075 and not fit.get('ambiguous') and not valid_rotation and not disc_crackle:
             weak(T,'mechanical_rotation',.5 if v['matched']>=2 else .3,f"Tentative {v['rpm']:.2f} RPM noise fit in {int(v['matched'])}/{int(v['tested'])} excerpts; limited cassette-mechanism support.");break
-    if not valid_rotation and not agreement.get('conflicting_pairs'):
+    if not valid_rotation and not (agreement.get('conflicting_pairs') or agreement.get('harmonic_pairs')):
         for fit in (event,texture):
             if (record_speed_nominal(fit.get('measured_rpm')) is not None and fit.get('certainty') in USABLE and not fit.get('rhythm_like') and not fit.get('ambiguous') and _number(fit.get('matched_sections'),0)>=2 and _number(fit.get('matched_sections'),0)>=.5*_number(fit.get('tested_sections'),999)):
                 weak(V,'rotation',.5 if fit is event else .3,'Repeated near-standard record timing, without confirmed clicks or independent disc evidence.');break
@@ -895,6 +900,14 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         weak(T,'alignment',.7,'Several coherent shifted channel frames; tentative tape-head alignment clue.')
     if not response.get('sample_rate_limited') and not codec_limited and not fm_gate and n_response and gradual_count>=1 and cutoff_type=='Spectral reach only' and ('Limited highs' in bw or 'Narrow range' in bw):
         weak(T,'bandwidth',.5,'A smooth treble decline in some excerpts is weakly tape-compatible.')
+    # Abrupt narrow bandwidth is a restricted recording-chain clue, not proof
+    # of tape. Give only fractional credit, and only for a measured edge below
+    # the sample/declared codec ceiling. It is never a standalone stage gate.
+    declared=_number(response.get('encoder_lowpass_khz'),_number((metadata.get('encoder_filter') or {}).get('encoder_lowpass_khz')))
+    if (not response.get('sample_rate_limited') and cutoff is not None and 3<=cutoff<=10.5 and
+        am_sharp and nyq>=cutoff+1.5 and (declared is None or declared>cutoff+1.5) and not low_bit
+        and any(c['points']>0 and c['test'] in ('mechanical_rotation','alignment','wow','treble','dropouts','tape_corroboration') for c in contributions[T])):
+        weak(T,'bandwidth',1.0,'A repeatable restricted-bandwidth edge below the stored sampling/declared filter ceiling is compatible with a limited-bandwidth copying chain, including tape or radio; not medium-specific.')
     # Weak broadcast bandwidth: do not reward codec/sample-rate ceilings or
     # ignore strong incompatible programme content. One measured edge is enough
     # for a small clue, but the prior strong-edge and verified FM rules remain.
@@ -908,12 +921,12 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # Near-miss technical fingerprints retain shape/persistence checks.
     pm=pilot.get('metrics') or {}; hz=_number(pm.get('measured_hz')); prom=_number(pm.get('prominence_db'),0)
     matches=_number(pm.get('strong_sections'),0)+_number(pm.get('possible_sections'),0)
-    if not rds_real and hz is not None and abs(hz-19000)<=4 and prom>=10 and matches>=2 and _number(pm.get('relative_db'),-90)>=-100:
+    if not rds_real and pm.get('pilot_tier')!='unqualified_trace' and hz is not None and abs(hz-19000)<=4 and prom>=10 and matches>=2 and _number(pm.get('relative_db'),-90)>=-100:
         weak(F,'pilot',.75,'A weak, repeated near-19 kHz line; tentative FM pilot evidence.')
     nm=ndr.get('metrics') or {}; center=_number(nm.get('notch_median_hz'),_number(nm.get('notch_candidate_hz')))
-    if not rds_real and center is not None and 9500<=center<=10500 and _number(nm.get('notch_depth_db'),0)>=1.8 and _number(nm.get('notch_bilateral_db'),0)>=.9 and _number(nm.get('notch_occurrence_percent'),0)>=50 and _number(nm.get('notch_control_advantage_db'),0)>=.5:
+    if notch_in_band and not rds_real and center is not None and 9500<=center<=10500 and _number(nm.get('notch_depth_db'),0)>=1.8 and _number(nm.get('notch_bilateral_db'),0)>=.9 and _number(nm.get('notch_occurrence_percent'),0)>=50 and _number(nm.get('notch_control_advantage_db'),0)>=.5:
         weak(F,'notch',.35,'Shallow recurring two-sided 10 kHz dip; weak broadcast-filter clue.')
-    if not rds_real and ndr_found and fm_gate and center is not None and _number(nm.get('notch_depth_db'),0)>=2.3:weak(F,'notch',.5,'Measured 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
+    if notch_in_band and not rds_real and ndr_found and fm_gate and center is not None and _number(nm.get('notch_depth_db'),0)>=2.3:weak(F,'notch',.5,'Measured 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
     if not rds_real and fm_gate and not opposing and _number(((bandwidth.get('fm_reception') or {}).get('metrics') or {}).get('candidate_excerpts'),0)>=1:
         weak(F,'fm_reception',.35,'Measured stereo-difference noise accompanies FM-like bandwidth.')
     if am_gate and not rds_real and any(v.get('nominal_hz') in (9000,10000) and _number(v.get('frames'),0)>=2 and _number(v.get('persistence_percent'),0)>=45 and _number(v.get('prominence_db'),0)>=12 for v in features):
@@ -924,7 +937,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     weak_high=[v for v in fs if v.get('broad_high_content') and not v.get('upper_noise_like') and _number(v.get('upper_mid_correlation'),0)>=.25 and _number(v.get('upper_variation_db'),0)>=2.5]
     if weak_high:
         weak(D,'digital_highs',.65,f'{len(weak_high)}/{len(fs)} excerpts contain programme-like upper-band energy at the weaker threshold; limited digital-compatible support.')
-    quietvals=[_number(v.get('noise_dbfs')) for sec in (analog.get('hiss') or {}).get('sections',[]) if sec.get('usable') for v in sec.get('quiet_readings',[])]
+    quietvals=[_number(v.get('noise_dbfs')) for sec in (analog.get('hiss') or {}).get('sections',[]) if sec.get('usable') and not sec.get('adaptive_band') for v in sec.get('quiet_readings',[])]
     quietvals=[v for v in quietvals if v is not None and v>-120]
     if len(quietvals)>=3 and sum(v<=-68 for v in quietvals)>=.67*len(quietvals) and not hiss_found:
         weak(D,'digital_floor',.65,f'{sum(v<=-68 for v in quietvals)}/{len(quietvals)} non-silent quiet readings at or below −68 dBFS; weak clean-source clue.')
@@ -938,14 +951,15 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         weak(D,'digital_filter',.4,'Measured upper-band filter below the lossless file ceiling; weak digital-processing clue.')
     # A weak-only digital score must still respect strong contrary signatures.
     if not qualified and any(e['points']>0 for e in contributions[D]):
-        if strong_disc or valid_rotation or variable or fm_verified or tv_strong:
-            add(D,-4.,'Strong analogue or broadcast evidence weighs against an exclusively digital original.',test='digital_conflict')
+        if strong_disc or valid_rotation or variable:
+            add(D,-4.,'Strong physical-medium evidence weighs against a direct digital-only path; earlier digital stages remain possible.',test='digital_conflict')
         elif disc_crackle:add(D,-2.,'Disc-like crackle weighs against an exclusively digital original.',test='digital_conflict')
     if variable and len(tape_families)>=2 and not strong_disc:
         add('Vinyl / Record',-1.,'Corroborated tape-head alignment and transport defects weaken the uncorroborated disc interpretation.',test='conflict')
 
     buckets=balance_evidence(contributions)
     scores={name:round(sum(e['points'] for e in entries),2) for name,entries in contributions.items()}
+    evidence={name:[e['reason'] for e in entries if e['points']>0] for name,entries in contributions.items()}
     if not fm_verified:
         fm_unverified_bandwidth_points=round(sum(e['points'] for e in contributions['FM radio'] if e['test']=='bandwidth' and e['points']>0),2)
         if fm_unverified_bandwidth_points and not fm_gate:fm_codec_status='Weak measured FM-compatible edge'
@@ -958,28 +972,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if weak_reasons:v['measurement']+=' '+weak_reasons[0]
 
     strongest=max(scores.values())
-    bandwidth_only_fm=(scores['FM radio']==strongest and not fm_verified and not any(e['points']>0 and e['test'] in ('pilot','rds','notch','pilot_notch') for e in contributions['FM radio']))
-    rhythm_only_tape=(scores['Cassette / Tape']==strongest and strongest<1.5 and transport.get('tempo_related')
-        and not any(e['points']>=.8 and e['test']!='mechanical_rotation' for e in contributions['Cassette / Tape']))
-    if rhythm_only_tape:context.append('Tempo-related repetition and weak ancillary tape clues do not establish a cassette origin.')
-    if strongest<.6 or bandwidth_only_fm or rhythm_only_tape:
-        return {'result':'Origin undetermined','certainty':'Unclear','detail':'Evidence remains insufficient to distinguish a recording medium or broadcast source. See the individual measured clues and points.','evidence':[],'supported_stages':[],'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'digital_evidence':digital_report,'guess_percent':0,'fallback_guess':False,'metrics':{'clue_scores':{k:round(v,2) for k,v in scores.items()},'source_rank':'Unknown','leading_score':round(strongest,2),'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'am_cutoff_qualifies':am_gate,'rds_validated':rds_real}}
-
-    winner=max(LABELS,key=lambda item:scores[item])
-    points=scores[winner]
-    runner=max((x for x in LABELS if x!=winner),key=lambda name:scores[name])
-    margin=points-scores[runner]
-    specific=sum(e['strength']=='specific' and e['points']>0 for e in contributions[winner])
-    independent=sum(v['positive']>0 for v in buckets[winner].values())
-    # Compare competing media with other media and broadcasts with other
-    # broadcasts, rather than treating a tape recording of radio as a contradiction.
-    media=('Vinyl / Record','Cassette / Tape'); transmissions=('FM radio','AM radio','TV / Video signal')
+    media=('Vinyl / Record','Cassette / Tape'); transmissions=('FM radio','AM radio')
     def confidence(name):
         pts=scores[name]
         if name=='Digital source':
-            competitor=max(scores[x] for x in LABELS if x!=name)
+            competitor=max(scores[x] for x in MEDIUM if x!=name)
             return min(65,round(35+30*min(1.,pts/6)*pts/(pts+max(0.,competitor)+1.)))
-        competitors=(*media,'Digital source') if name in media else transmissions
+        competitors=MEDIUM if name in media else (TV,) if name==TV else transmissions
         competitor=max((scores[x] for x in competitors if x!=name),default=0)
         dominance=pts/(pts+max(0,competitor)+2.7) if pts>0 else 0
         completeness=min(1.,max(0,pts)/7.)
@@ -991,11 +990,6 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if name=='FM radio' and not fm_gate and not rds_real:pct=min(pct,72 if pilot.get('certainty') in CONFIRMED else 55)
         if name=='Cassette / Tape' and sum(v['positive']>0 for v in buckets[name].values())<2: pct=min(pct,60)
         return max(26,min(95,pct))
-    percent=confidence(winner)
-    transmission=max(transmissions,key=lambda x:scores[x])
-    selected=[winner]
-    tentative_secondary=set()
-
     def distinct_stage_evidence(stage):
         # Shared hiss is compatible with many media, not independent proof of
         # a second medium. Require a meaningful medium-specific measurement.
@@ -1020,80 +1014,59 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                     and sum(c['points'] for c in qualifying)>=2)
         return any(c['points']>=.75 for c in qualifying) or sum(c['points'] for c in qualifying)>=1.5
 
-    # Broadcast and physical/digital-compatible sources are complementary.
-    # Choose the best supported compatible recording stage, not every runner-up.
-    recording_stages=sorted((*media,'Digital source'),key=lambda x:scores[x],reverse=True)
-    if winner in transmissions:
-        candidates=[x for x in recording_stages if distinct_stage_evidence(x) and scores[x]>=1.5]
-        # A tentative candidate must not crowd out an eligible stronger one.
-        candidates=[x for x in candidates if (scores[x]>=3.8 and confidence(x)>=48) or distinct_stage_evidence(winner)]
-        candidates=candidates[:1]
-    else:
-        candidates=[transmission]
-    for stage in candidates:
-        if stage in selected:continue
-        if stage=='Cassette / Tape' and not any(c['test'] not in ('hiss','bandwidth') and c['points']>0 for c in contributions[stage]):continue
-        if scores[stage]>=3.8 and confidence(stage)>=48 and distinct_stage_evidence(stage):
-            selected.append(stage)
-        elif scores[stage]>=1.5 and distinct_stage_evidence(stage) and distinct_stage_evidence(winner):
-            selected.append(stage)
-            tentative_secondary.add(stage)
-    if winner!='Digital source':
-        if tv_strong and (rds_real or (direct_pilot and pilot.get('certainty') in CONFIRMED and scores['FM radio']>=3.8)):
-            for stage in ('FM radio','TV / Video signal'):
-                if stage not in selected: selected.append(stage)
-                tentative_secondary.discard(stage)
-            context.insert(0,'Both FM and TV-related technical signals are supported. The TV tone may reflect nearby equipment rather than a second broadcast.')
-        if variable and strong_disc and scores['Vinyl / Record']>=4 and scores['Cassette / Tape']>=4:
-            for stage in media:
-                if stage not in selected: selected.append(stage)
-                tentative_secondary.discard(stage)
+    # Determine each category independently. Weak bandwidth-only FM cannot
+    # hide a real physical finding, and TV equipment does not compete with FM.
+    def has(stage, tests, minimum=0.):
+        return any(c['test'] in tests and c['points']>=minimum and c['points']>0 for c in contributions[stage])
+    def eligible(stage):
+        pts=scores[stage]
+        if stage==TV:return pts>=.5 and has(stage,('tv',),.5)
+        if stage=='FM radio':return pts>=1.5 and (fm_verified or has(stage,('pilot','rds'),.75) or (fm_gate and has(stage,('notch','pilot_notch'),.5)))
+        if stage=='AM radio':return pts>=1.5 and am_gate
+        if stage=='Digital source':return pts>=1.5 and distinct_stage_evidence(stage)
+        if stage=='Vinyl / Record':return pts>=.6 and has(stage,('rotation','crackle','rumble','wow'),.5)
+        if stage=='Cassette / Tape':
+            if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow'),.8) and pts<1.5:return False
+            return pts>=.65 and (has(stage,('mechanical_rotation','alignment'),1.) or (has(stage,('mechanical_rotation','alignment','wow','treble','dropouts'),.5) and sum(v['positive']>0 for v in buckets[stage].values())>=2))
+        return False
+    selected=[]
+    for category in (MEDIUM,BROADCAST,(TV,)):
+        supported=sorted((x for x in category if eligible(x)),key=lambda x:scores[x],reverse=True)
+        if not supported:continue
+        selected.append(supported[0])
+        # A second medium/transmission needs independent, meaningful support;
+        # a lone shared hiss floor or generic cutoff is not a second stage.
+        for x in supported[1:]:
+            if scores[x]<1.5 or not distinct_stage_evidence(x):continue
+            if x in media and supported[0] in media:
+                # Two analogue media need evidence not already explained by a single noisy transfer.
+                tape_specific=has('Cassette / Tape',('alignment','wow','treble'),1.5) and sum(v['positive']>0 for v in buckets['Cassette / Tape'].values())>=2
+                disc_specific=valid_rotation or (disc_crackle and has('Vinyl / Record',('rotation','rumble'),.75))
+                if not (tape_specific and disc_specific):continue
+            selected.append(x)
     def stage_certainty(stage):
-        if stage in tentative_secondary or confidence(stage)<48: return 'Tentative'
-        return 'Stronger evidence' if confidence(stage)>=70 else 'Possible'
-    ranked_stages=[{'source':x,'score':round(scores[x],2),'confidence':confidence(x),
-                    'certainty':stage_certainty(x),
-                    'evidence':evidence[x], 'stage':'Physical medium' if x in media else 'Broadcast / transmission' if x in transmissions else 'Digital-compatible source'} for x in selected]
-    if len(selected)>1:
-        if any(x in media for x in selected) and any(x in transmissions for x in selected):
-            context.insert(0,'A physical medium and broadcast transmission may coexist: a record or tape may have been played on radio or TV, or a broadcast may have been recorded onto tape or disc. Their sequence is unknown.')
-        else:
-            context.insert(0,'Multiple source-related signatures are supported. Their sequence and whether they represent separate recording stages are unknown.')
-        if tentative_secondary:
-            context.insert(0,'The additional stage is tentative; its independent evidence is compatible with the leading interpretation but does not confirm a combined recording history.')
-    if winner=='Digital source':
-        certainty='Possible' if percent>=48 else 'Tentative'
-        result=('Possible ' if certainty=='Possible' else 'Tentative ')+'Digital source'
+        if stage==TV:return 'Strong equipment evidence' if tv_strong else 'Tentative'
+        return 'Stronger evidence' if confidence(stage)>=70 else 'Possible' if confidence(stage)>=48 else 'Tentative'
+    ranked_stages,groups=stage_groups(selected,scores,confidence,stage_certainty,evidence,metadata,power,response,broadcast)
+    if not selected:
+        result='Origin undetermined';certainty='Unclear';winner='Unknown';percent=0;points=strongest;runner=max(LABELS,key=lambda x:scores[x]);independent=specific=0
     else:
-        certainty='High' if percent>=70 and (specific or independent>=2) else 'Possible' if percent>=48 else 'Tentative'
-        result=('Likely ' if certainty=='High' else 'Possible ' if certainty=='Possible' else 'Tentative ')+winner
-    if winner=='TV / Video signal':
-        result=('Possible ' if certainty!='Tentative' else 'Tentative ')+'TV / video-related signal'
-        certainty='Possible' if certainty=='High' else certainty
-    if len(selected)>1:
-        if tentative_secondary:
-            result='Tentative combined origin: '+' + '.join(selected)
-            # Do not promote the confidence of the leading stage merely
-            # because another compatible stage was identified.
+        winner=max(selected,key=lambda x:scores[x]);points=scores[winner];percent=confidence(winner)
+        runner=max((x for x in LABELS if x!=winner),key=lambda x:scores[x])
+        specific=sum(c['strength']=='specific' and c['points']>0 for c in contributions[winner]);independent=sum(v['positive']>0 for v in buckets[winner].values())
+        if len(selected)>1:
+            result=('Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Possible')+' combined origin: '+' + '.join('TV-related interference' if x==TV else x for x in selected)
+            certainty='Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Possible'
+        elif winner==TV:
+            result='TV-related interference; recording origin undetermined';certainty='Possible' if tv_strong else 'Tentative'
         else:
-            result='Possible combined origin: '+' + '.join(selected)
-            certainty='Possible' if certainty=='Tentative' else certainty
-    detail_parts=[v for stage in selected for v in evidence[stage]]+context[:4]
-    detail_parts.append(f'Leading clue score {points:.1f}; runner-up {runner} at {scores[runner]:.1f}.')
-    detail_parts.append('The percentage is a heuristic evidence score, not a measured probability of the original master format.')
-    detail_parts.append('A recording may pass through radio, tape, disc and digital copies in succession.')
-    ordered=sorted(scores.items(),key=lambda x:-x[1])
-    return {'result':result,'certainty':certainty,'detail':' '.join(detail_parts),
-            'evidence':evidence[winner], 'supported_stages':ranked_stages, 'context':context, 'score_contributions':contributions, 'evidence_buckets':buckets,
-            'alternative':runner,'guess_percent':int(percent),
-            'fallback_guess':False,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':{k:round(v,2) for k,v in ordered},
-                       'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),
-                       'score_margin':round(margin,2),'independent_supports':independent,
-                       'specific_supports':specific,'confidence_percent':int(percent),
-                       'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,
-                       'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,
-                       'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,
-                       'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),
-                       'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),
-                       'am_broadband_exclusion':broad_am and not rds_real}}
+            certainty='High' if percent>=70 and (specific or independent>=2) else 'Possible' if percent>=48 else 'Tentative'
+            if winner=='Digital source' and certainty=='High':certainty='Possible'
+            result=('Likely ' if certainty=='High' else 'Possible ' if certainty=='Possible' else 'Tentative ')+winner
+    if len(selected)>1:context.insert(0,'Independent recording, broadcast and equipment findings may coexist. Their sequence and whether they represent separate stages are unknown.')
+    if TV in selected:context.insert(0,'A TV scan line may originate from nearby equipment; TV-related interference is not proof of a television broadcast.')
+    if not selected:detail='Evidence remains insufficient to identify a recording medium or broadcast source. See individual measurements and weighted scores.'
+    else:detail=' '.join([v for x in selected for v in evidence[x]]+context[:4])
+    detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
+    return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'digital_evidence':digital_report,
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}

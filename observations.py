@@ -117,7 +117,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         median_noise=float(summary.get('quiet_hiss_dbfs',-100))
         add('Background hiss',
             f'{summary.get("floor_frames",0)} of {quiet_count} quieter one-second frames formed stable floor groups; measured high-band level near '
-            f'{median_noise:.1f} dBFS in the 4.8–7.4 kHz range.',
+            f'{median_noise:.1f} dBFS in {summary.get("band_description","the measured upper band")}. ',
             f'{sum(int(bool(x.get("possible"))) for x in measured_hiss)}/{len(measured_hiss)} sections '
             'showed a possible sustained broadband noise bed rather than only loud instrumental passages.')
     else:
@@ -282,7 +282,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
                 add(key,f'{loc}: {name} candidate {r["freq"]:,.2f} Hz; {r["snr"]:.1f} dB above nearby spectrum; {r["relative"]:.1f} dB relative to signal power; persistence {"yes" if r.get("persistent") else "no"}; passed {"yes" if r.get("pass") else "no"}.')
             elif name=='FM stereo pilot' and (w.get('broadcast') or {}).get('FM residual screen'):
                 q=w['broadcast']['FM residual screen']
-                add(key,f'{loc}: sensitive screen {q["freq"]:,.2f} Hz, {q["level_dbfs"]:.1f} dBFS, {q["snr"]:.1f} dB prominence, {q["matching_frames"]}/{q["frames"]} frames; {"qualified locally" if q["residual_qualified"] else "unqualified trace"}.')
+                add(key,f'{loc}: sensitive screen {q["freq"]:,.2f} Hz, {q["level_dbfs"]:.1f} dBFS, {q["snr"]:.1f} dB prominence, {q.get("isolation_db",0):.1f} dB isolation, {q["matching_frames"]}/{q["frames"]} frames; {"qualified locally" if q["residual_qualified"] else "unqualified trace"}.')
             else:
                 add(key,f'{loc}: {name}, no qualifying candidate retained (or insufficient original bandwidth).')
         r=w.get('ndr') or {}

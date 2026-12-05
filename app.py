@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.3 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.2.4 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.2.3 BETA"
-REQUIRED_ENGINE_VERSION = "3.2.3 BETA"
-st.set_page_config(page_title="AudioCheQ v3.2.3 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.2.4 BETA"
+REQUIRED_ENGINE_VERSION = "3.2.4 BETA"
+st.set_page_config(page_title="AudioCheQ v3.2.4 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.2.3 BETA | Audio provenance analysis
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.2.3 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.2.4 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.2.3 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.2.4 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.2.3 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.2.4 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.2.3 BETA package if your v3.2.3 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.2.4 BETA package if your v3.2.4 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -400,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.3 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.4 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -576,7 +576,7 @@ def why(key, item):
 
     if key == 'Likely audio source':
         return ('The origin assessment combines separately measured physical and broadcast signatures. '
-                'Verified FM pilot and TV signals receive high weight. An ordinary FM-origin verdict requires a compatible bandwidth edge; decoded RDS identifies FM multiplex data directly. '
+                'A reliable FM pilot or decoded RDS supports a radio stage. A TV scan line identifies possible equipment interference, not necessarily a TV broadcast. Encoding and frequency edges are assessed separately. '
                 'See each measurement, its applied points and the final totals below.')
 
     if key == 'Analog wear / transport':
@@ -933,7 +933,7 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('Measured RPM',m.get('measured_rpm'),'{:.3f}')
         add_metric('Nominal RPM',m.get('nominal_rpm'),'{:.3f}')
     elif key == 'Likely audio source':
-        if m.get('source_rank')!='Unknown':add_metric('Leading evidence confidence', item.get('guess_percent'), '{}% (estimate)')
+        if m.get('source_rank')!='Unknown':add_metric('Leading evidence strength', m.get('leading_score'), '{} points')
         freq=(item.get('frequency_clue') or {}).get('metrics') or {}
         add_metric('Filter edge / spectral reach',freq.get('estimated_cutoff_khz'),'{:.2f} kHz')
         add_metric('Raw spectral reach',freq.get('raw_reach_khz'),'{:.2f} kHz')
@@ -965,14 +965,14 @@ def card(label, item, key=None, evidence_plots=None):
             origin_summary=('<div class="ac-origin-summary"><strong>Combined origin assessment:</strong> '
                 'Recording and broadcast signatures may coexist; their sequence is unknown.</div>')
         elif supports:
-            origin_summary=('<div class="ac-origin-summary"><strong>Why this ranks first:</strong> '
-                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl'))+' has the highest weighted score. See the measurements and totals below.</div>')
+            origin_summary=('<div class="ac-origin-summary"><strong>Leading supported finding:</strong> '
+                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl'))+' is the strongest eligible finding. See independent categories and measurements below.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
     if key=='Likely audio source' and item.get('evidence_buckets'):
         scores=m.get('clue_scores') or {}
         origin_summary+='<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name.replace("Vinyl / Record","Vinyl").replace("Cassette / Tape","Tape")} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>'
-    if key=='Likely audio source' and item.get('supported_stages'):
+    if key=='Likely audio source' and (item.get('stage_assessments') or item.get('supported_stages')):
         from evidence_ui import stage_html
         origin_summary += stage_html(item)
     if key=='Likely audio source' and any(v.get('test')=='phase' and v.get('points',0)<0 for v in (item.get('score_contributions') or {}).get('AM radio',[])):
@@ -1365,7 +1365,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.3 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.4 BETA deployment completes.')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)

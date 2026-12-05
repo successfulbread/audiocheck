@@ -212,10 +212,10 @@ def _window_score(section,kind,target):
                     3*power.get(b,{}).get('weak',0)+
                     power.get(b,{}).get('snr',0)/20 for b in freqs),default=0)
     if kind in ('tv','fm'):
-        keys={'tv':['525-line TV','625-line TV'],'fm':['FM stereo pilot']}[kind]
+        keys={'tv':['525-line TV','625-line TV'],'fm':['FM stereo pilot','FM residual screen']}[kind]
         b=section.get('broadcast',{})
         return max(((100 if b[k].get('pass') else 20 if b[k].get('tentative') else 0)
-                     + b[k].get('snr',0) for k in keys if b.get(k)),default=0)
+                     + (10 if b[k].get('residual_qualified') else 0) + b[k].get('snr',0) for k in keys if b.get(k)),default=0)
     if kind=='ndr':
         ndr=section.get('ndr') or {}
         return (30 if ndr.get('supported') else 10 if ndr.get('possible') else 0)+ndr.get('depth_db',0)
@@ -322,9 +322,9 @@ def render_peak_evidence(audio, kind, start_seconds=0.0, original_rate=44100,
                     tolerance=35.0
                     width=28.0
                 else:
-                    desired=19000.0
-                    tolerance=180.0
-                    width=46.0
+                    desired=float(selected)
+                    tolerance=3.0 if target is not None else 180.0
+                    width=12.0 if target is not None else 46.0
                 near=np.where(np.abs(ff-desired)<=tolerance)[0]
                 if len(near):
                     i=int(near[np.argmax(vv[near])])
@@ -588,6 +588,14 @@ def make_evidence_charts(sections, findings, original_rate):
             if kind=='ndr' and ('no ' in outcome.lower() or 'not ' in outcome.lower()):
                 supported=False
             target=(50 if '50 Hz' in outcome else 60) if kind=='mains' else (15625 if kind=='tv' and any(w in outcome for w in ('PAL','SECAM')) and 'NTSC' not in outcome else None)
+            if kind=='fm':
+                pm=report.get('metrics') or {}; target=pm.get('measured_hz')
+                if pm.get('pilot_tier')=='unqualified_trace':supported=False
+                if target is not None:
+                    def matching_section(sec):
+                        candidates=[v for k,v in (sec.get('broadcast') or {}).items() if k in ('FM stereo pilot','FM residual screen') and v and abs(v.get('freq',0)-target)<=3]
+                        return max((100+v.get('snr',0) for v in candidates),default=0)
+                    if any(matching_section(sec)>0 for sec in sections):section=max(sections,key=matching_section)
             peak=_render_section(section,render_peak_evidence,kind,section['start'],original_rate,
                                  target=target,mark_peak=supported,
                                  notch_info=section.get('ndr') if kind=='ndr' else None)

@@ -141,6 +141,8 @@ def rotation_assessment(item):
     mech=item.get('mechanical_interpretation') or {}
     if not near and not conflict and not competing and mech.get('roller_candidate') and abs(rpm/mech['measured_rpm']-1)<=.02:
         headline=f'Possible cassette roller mechanism ({rpm:.1f} RPM)'
+    if (item.get('rotation_validation') or {}).get('status')=='tentative' and method=='Matched clicks':
+        headline=f'Tentative timing candidate: {rpm:.1f} RPM';certainty='Tentative'
     if best and not clean and method=='Matched clicks':
         headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
     return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
@@ -163,6 +165,7 @@ def cassette_mechanism_html(item):
     same_rate=bool(mech.get('measured_rpm') and abs(rpm/mech['measured_rpm']-1)<=.02)
     drift=(mech.get('drift') or {}) if same_rate else {}
     notes=[]
+    if candidates and candidates[0].get('harmonic_alternative'):notes.append(f"Measured alternative is harmonically related to {candidates[0]['related_to_rpm']:.2f} RPM; not independent proof.")
     if (item.get('rotation_agreement') or {}).get('conflicting_pairs') or mech.get('tape_noise_conflict'):notes.append('Competing RPM fits; component is illustrative only.')
     kind='generic'; title='Possible cassette mechanism'
     if 18<=rpm<=45:
@@ -317,6 +320,9 @@ def rotation_html(item, compact=False, show_graph=True):
     if agreement.get('measurements'):
         measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())
         output+=heading('Evidence summary',measured+'. '+('Some timing methods disagree. ' if agreement.get('conflicting_pairs') else 'The available timing methods agree within 2%. ' if agreement.get('agreeing_pairs') else 'Only one timing method supports this result. ')+'Evidence priority: sharp clicks, then similar noise bursts, then continuous noise texture. Noise-only repetition remains tentative; musical rhythm can mimic all three.')
+    validation=item.get('rotation_validation') or {}
+    if validation.get('status')=='tentative':output+=heading('Rotation reliability',validation.get('detail') or 'Candidate only; no speed-correction reference.')
+    if agreement.get('harmonic_pairs'):output+=heading('Harmonic alternatives','Related rates are not independent agreement; more than one defect per turn or multiple copying stages may explain them.')
     screened=[v for v in (item.get('speed_trials') or [])+(item.get('click_matches') or []) if (v.get('musical_screen') or {}).get('checked_events')]
     rejected=item.get('rhythm_rejected') or []
     if screened or rejected:
@@ -402,7 +408,7 @@ def analog_html(item,include_scores=True, origin=None, tests=None, sections_out=
     readings=[r for v in hs for r in v.get('quiet_readings',[])]
     out+=section('hiss','Hiss and noise-floor variation',
         'Persistent broadband floor groups in quiet passages are compatible with tape, but also with records and electronics.',
-        table(('Excerpt start','Seconds tested','Quiet frames','Floor frames','Floor level (dBFS)','Flatness (0–1)','Floor IQR (dB)','All quiet IQR (dB)'),[(timestamp(v.get('start')),v.get('frames'),v.get('quiet_frames'),v.get('floor_frames',0),f(v.get('noise_dbfs'),1),f(v.get('flatness'),3),f(v.get('spread_db'),1),f(v.get('quiet_spread_db'),1)) for v in hs])+
+        table(('Excerpt start','Seconds tested','Measured band (kHz)','Quiet frames','Floor frames','Floor level (dBFS)','Flatness (0–1)','Floor IQR (dB)','All quiet IQR (dB)'),[(timestamp(v.get('start')),v.get('frames'),'–'.join(f'{x/1000:.2f}' for x in (v.get('band_hz') or [4800,7400])),v.get('quiet_frames'),v.get('floor_frames',0),f(v.get('noise_dbfs'),1),f(v.get('flatness'),3),f(v.get('spread_db'),1),f(v.get('quiet_spread_db'),1)) for v in hs])+
         table(('Quiet-frame midpoint','Level (dBFS)','Flatness','Sub-band spread (dB)','Matched floor'),[(timestamp(v.get('time')),f(v.get('noise_dbfs'),1),f(v.get('flatness'),3),f(v.get('band_spread_db'),1),'Yes' if v.get('in_floor_group') else 'No') for v in readings]),
         components.get('hiss') or 'No usable quiet passages')
     wow=(d.get('wow') or {}).get('sections',[])
@@ -427,14 +433,19 @@ def echo_diagnostics_html(item):
 
 
 def stage_html(item):
-    stages=item.get('supported_stages') or []
-    if not stages:return ''
+    groups=item.get('stage_assessments') or []
+    if not groups:
+        stages=item.get('supported_stages') or []
+        if not stages:return ''
+        groups=[{'category':'Supported recording stages','findings':stages,'summary':'Recording sequence unknown.'}]
     sections=[]
-    for stage in stages:
-        label=esc(stage.get('stage')); source=esc(str(stage.get('source')).replace('Vinyl / Record','Vinyl'))
-        confidence=esc(stage.get('confidence')); points=esc(f(stage.get('score'),2))
-        sections.append('<div class="ac-origin-stage"><div class="ac-stage-label">'+label+'</div><div class="ac-stage-title">'+source+' <strong>'+confidence+'%</strong></div><div class="ac-stage-reason">'+points+' weighted points. '+esc(stage.get('certainty') or 'Evidence estimate')+'.'+'</div></div>')
-    return heading('Supported recording stages','Separate medium and transmission estimates; stages may coexist, sequence unknown. Tentative stages are not confirmed.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
+    for group in groups:
+        findings=[]
+        for stage in group.get('findings',[]):
+            source='TV-related scan signal' if stage.get('source')=='TV / Video signal' else str(stage.get('source')).replace('Vinyl / Record','Vinyl')
+            findings.append('<div class="ac-stage-title">'+esc(source)+'</div><div class="ac-stage-reason">'+esc(f(stage.get('score'),2))+' weighted points. '+esc(stage.get('certainty') or 'Evidence estimate')+'.</div>')
+        sections.append('<div class="ac-origin-stage"><div class="ac-stage-label">'+esc(group.get('category'))+'</div>'+''.join(findings)+'<div class="ac-stage-reason">'+esc(group.get('summary') or '')+'</div></div>')
+    return heading('Recording path assessment','Compatible findings may coexist; recording sequence unknown. Weighted points are not probabilities.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
 
 
 def frequency_conclusion(m,gates,result=None):
@@ -555,7 +566,7 @@ TESTS={
  'am_whistle':('AM whistle / suppression notch','Persistent 9 or 10 kHz tones or two-sided notches weakly corroborate an AM-compatible path.'),
  'pilot_notch':('FM pilot suppression notch','A two-sided dip near 19 kHz can support an FM receiver filter when bandwidth is independently compatible.'),
  'digital_highs':('Programme-like upper frequencies','Up to 4 digital points for substantial varying 18–20 kHz content correlated with programme audio in multiple excerpts; noise alone is insufficient.'),
- 'digital_floor':('Low measured quiet-band level','Up to 4 digital points for consistently low 4.8–7.4 kHz energy in actual non-silent quiet passages, not for missing hiss measurements.'),
+ 'digital_floor':('Low measured quiet-band level','Up to 4 digital points for consistently low fixed 4.8–7.4 kHz energy in non-silent quiet passages. Adaptive-band readings and missing measurements earn no digital cleanliness points.'),
  'digital_stability':('Stable measured reference pitch','Up to 2 digital points for exceptionally stable tracked technical references in multiple excerpts; missing wow measurements do not qualify.'),
  'digital_stereo':('Distinct stereo mix','Up to 2 digital points for low measured cross-channel correlation across multiple bands and balanced channels; this is not a direct crosstalk test.'),
  'digital_filter':('Sharp upper-band filtering','Up to 2 digital points for repeatable steep upper-band filtering in lossless audio; a codec setting or sample-rate limit alone does not qualify. Combined spectral points are capped at 4.'),
@@ -702,7 +713,7 @@ def origin_totals(item):
     rows.append(('TOTAL',*[f'{totals.get(name,0):.2f}' for name in SOURCES]))
     rank=sorted(totals,key=lambda name:-totals[name]); winning=(item.get('metrics') or {}).get('source_rank') or (rank[0] if rank else 'Unresolved')
     stages=item.get('supported_stages') or []
-    result='; '.join(f"{v['source']} {v['confidence']}% ({v['score']:.2f} points; {v.get('certainty','estimate').lower()})" for v in stages) or ('Origin undetermined' if winning=='Unknown' else winning)
+    result='; '.join(f"{v['source']} ({v['score']:.2f} points; {v.get('certainty','estimate').lower()})" for v in stages) or ('Origin undetermined' if winning=='Unknown' else winning)
     # Explicitly surface score adjustments and fallback when active.
     adjustments=[]
     for name,entries in contrib.items():

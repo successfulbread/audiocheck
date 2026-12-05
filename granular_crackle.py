@@ -1,6 +1,7 @@
 """Local broadband impulse texture independent of isolated sharp clicks."""
 import numpy as np
 from scipy import signal, ndimage
+from signal_primitives import rolling_median_1d
 
 
 def measure_crackle(audio, original_rate, profile=None, fs=44100):
@@ -23,7 +24,7 @@ def measure_crackle(audio, original_rate, profile=None, fs=44100):
         if hi<=lo:return {}
         y=signal.sosfilt(signal.butter(3,[lo,hi],fs=sr,btype='bandpass',output='sos'),x,axis=0)
         p=np.mean(y.reshape(n,hop,-1)**2,axis=1); powers.append(p)
-        base=ndimage.median_filter(p,size=(101,1)); curves.append(p/np.maximum(base,1e-11))
+        base=np.column_stack([rolling_median_1d(p[:,ch],101) for ch in range(p.shape[1])]); curves.append(p/np.maximum(base,1e-11))
     p,q,_=powers; r,s,h=curves; strength=np.minimum(r,s); reports=[]
     for ch in range(x.shape[1]):
         peaks=signal.find_peaks(strength[:,ch],height=4,distance=8)[0]
