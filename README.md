@@ -1,3 +1,15 @@
+# v3.2.0 — musical characteristics and lightweight signal measurements
+
+- New Musical characteristics group: estimated BPM, local tempo stability and measured beat-grid timing scatter; tentative interpretation of steady timing, not a drum-machine identification.
+- BPM is compared with measured RPM candidates at common beat ratios. No timing relationship alone changes origin points.
+- Musical key estimated from tonal pitch classes, with alternative key and cross-excerpt support. Tuning uses the existing semitone-grid estimate and displays the equivalent A reference in Hz.
+- Additional signal checks show near-full-scale sample percentage, exact decoded silence in 20 ms frames, and bass side/mid ratio (40–150 Hz) when stereo is available.
+- All additions are descriptive, appear in new shared reports, use existing sampled audio, and add no package dependencies. Sparse attacks or unclear tonal content can remain unmeasurable. Update from v3.1.9 by replacing the four runtime files, including the new musical_features.py module.
+
+# v3.1.9 — sensitive FM pilot detection
+
+Matching strong and weaker 19 kHz detections now corroborate one another. Persistent near-standard lines no longer face an extra -90 dB relative-level cutoff for high certainty. Isolated low-level residuals can earn limited points, including a sufficiently persistent single excerpt; ultra-faint traces remain visible but unscored. The pilot plot selects a matching excerpt and targets the measured frequency, and the main card shows residual level and stable-frame counts when available. Existing saved reports are snapshots; reanalyze and republish.
+
 # v3.1.1 — tentative cassette mechanism graphic
 
 This update adds a small **fun, clearly tentative cassette graphic** to the Mechanical repetition section when a non-standard RPM result is treated as possible cassette transport noise.

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.1.8 - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.2.0 - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.1.8"
-REQUIRED_ENGINE_VERSION = "3.1.8"
-st.set_page_config(page_title="AudioCheQ v3.1.8 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.2.0"
+REQUIRED_ENGINE_VERSION = "3.2.0"
+st.set_page_config(page_title="AudioCheQ v3.2.0 | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.1.8 | Audio provenance analysis", pa
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.1.8 is missing its audio engine file.")
+    st.error("AudioCheQ v3.2.0 is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.1.8 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.2.0 update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.1.8 audio engine.")
+    st.error("AudioCheQ could not load its v3.2.0 audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.1.8 package if your v3.1.8 engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.2.0 package if your v3.2.0 engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -400,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.1.8</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.0</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -449,6 +449,9 @@ LABELS = {
     'Radio / TV signals': ('TV scanning signals', '&#9737;'),
     'FM stereo pilot': ('FM stereo pilot (19 kHz)', '&#9687;'),
     'Pitch / musical tuning': ('Musical pitch / tuning', '&#9839;'),
+    'Musical tempo': ('Tempo & rhythmic stability', '&#9835;'),
+    'Musical key': ('Estimated musical key', '&#9839;'),
+    'Signal quality checks': ('Additional signal checks', '&#8766;'),
     'Playback speed': ('Playback speed — best estimate', '&#8635;'),
     'Digital file history': ('Digital file age', '&#128197;'),
     'Embedded metadata': ('Embedded track metadata', '&#128209;'),
@@ -808,7 +811,10 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Radio / TV signals':
         choice = 'NTSC' if 'ntsc' in raw else 'PAL/SECAM' if 'pal' in raw or 'secam' in raw else 'Unclear' if 'unavailable' in raw else 'No signal'
     elif key in ('FM stereo pilot', 'NDR-style 10 kHz dip'):
-        choice = 'Detected' if positive else 'Unavailable' if item.get('certainty') == 'Not measurable' else 'Not detected'
+        if key=='FM stereo pilot' and item.get('certainty') in ('Possible','Tentative') and positive:
+            available[key]=['Detected','Tentative trace' if (item.get('metrics') or {}).get('pilot_tier')=='unqualified_trace' else 'Possible','Not detected','Unavailable']
+            choice=available[key][1]
+        else:choice = 'Detected' if positive else 'Unavailable' if item.get('certainty') == 'Not measurable' else 'Not detected'
     elif key == 'Stereo / phase':
         choice = 'Dual mono' if 'dual mono' in raw else 'Mono' if raw == 'mono' else 'Stereo' if raw == 'stereo' else 'Unclear'
     elif key == 'Wow and flutter':
@@ -882,6 +888,8 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'FM stereo pilot':
         add_metric('Measured peak',m.get('measured_hz'),'{:,.1f} Hz')
         add_metric('Peak above nearby sound',m.get('prominence_db'),'{:.1f} dB')
+        add_metric('Residual level',m.get('residual_level_dbfs'),'{:.1f} dBFS')
+        if m.get('residual_tested_frames'):add_metric('Stable frames',f"{m.get('residual_matching_frames',0)}/{m['residual_tested_frames']}")
     elif key == 'Possible tape dropouts':
         if positive:
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
@@ -895,6 +903,22 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Pitch / musical tuning':
         add_metric('Relative to A440',m.get('deviation_cents'),'{:+.1f} cents')
         add_metric('Peak votes',m.get('votes'))
+        if isinstance(m.get('deviation_cents'),(int,float)):
+            add_metric('Estimated tuning reference',440*2**(m['deviation_cents']/1200),'{:.2f} Hz (A)')
+    elif key == 'Musical tempo':
+        add_metric('Estimated BPM',m.get('bpm'),'{:.1f}')
+        add_metric('Local tempo range',m.get('tempo_range'))
+        add_metric('Tempo stability',m.get('tempo_stability'))
+        add_metric('Local tempo spread',m.get('tempo_spread_percent'),'{:.2f}%')
+        add_metric('Beat-grid timing scatter',m.get('grid_jitter_ms'),'{:.1f} ms RMS')
+    elif key == 'Musical key':
+        add_metric('Alternative key',m.get('alternative_key'))
+        add_metric('Tonal profile match',m.get('profile_match'),'{:.2f} / 1')
+        if m.get('tested_excerpts'):add_metric('Matching excerpts',f"{m.get('matching_excerpts',0)}/{m['tested_excerpts']}")
+    elif key == 'Signal quality checks':
+        add_metric('Near-full-scale samples',m.get('near_full_scale_percent'),'{:.4f}%')
+        add_metric('Exact digital silence',m.get('exact_silence_seconds'),'{:.2f} s')
+        add_metric('Bass side / mid (40–150 Hz)',m.get('bass_side_mid_db'),'{:+.1f} dB')
     elif key == 'Playback speed':
         add_metric('Estimate basis',m.get('reference_kind'))
         add_metric('Apparent speed deviation',m.get('speed_error_percent'),'{:+.2f}%')
@@ -1050,6 +1074,9 @@ def card(label, item, key=None, evidence_plots=None):
                 detail_html+='<p><strong>Applied weight:</strong> 0 points.</p>'
     if key=='Playback speed' and item.get('agreement_summary'):
         rpm_graph='<p class="ac-speed-summary"><strong>Agreement check:</strong> '+html.escape(item['agreement_summary'])+'</p>'
+    if key=='Musical tempo' and item.get('main_note'):
+        rpm_graph='<p>'+html.escape(item['main_note'])+'</p>'
+        if m.get('rpm_tempo_relation'):rpm_graph+='<p>'+html.escape(m['rpm_tempo_relation'])+'; check for rhythmic interference.</p>'
     disclosure='Evidence and measured audio characteristics' if key=='Likely audio source' else 'Why?'
     origin_class=' ac-origin' if key=='Likely audio source' else ''
     return (f'<section class="ac-card {cls}{origin_class}">'
@@ -1140,7 +1167,7 @@ def sorted_findings(rows):
 
 # A frozen report uses the same measured cards as the live view, without
 # embedded file tags, history tags, station text or raw audio.
-RESULT_GROUPS = [('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Pitch / musical tuning','Wow and flutter']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
+RESULT_GROUPS = [('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Wow and flutter']),('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),('Additional signal checks',['Signal quality checks']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
 
 
 def result_sections(report, *, public=False):
@@ -1332,7 +1359,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.1.8 deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.0 deployment completes.')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)

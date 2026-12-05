@@ -19,6 +19,7 @@ from bisect import bisect_left, insort
 import numpy as np
 from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
+from musical_features import tempo_window, tempo_summary, key_window, key_summary, signal_window, signal_summary
 from file_history import inspect_file
 from metadata_inspector import inspect_metadata
 from rds_inspector import inspect_rds
@@ -30,7 +31,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.1.8"
+ANALYZER_VERSION = "3.2.0"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -305,7 +306,7 @@ def _residual_pilot_channel(ch, original_rate):
         rivals=peaks[(abs(f[peaks]-freq)>3)&(abs(f[peaks]-freq)<=55)]
         isolation=10*np.log10(max(float(median[j]),1e-30)/max(float(np.max(median[rivals])) if len(rivals) else 0,1e-30))
         relative=dbfs-10*np.log10(rms)
-        qualified=bool(dbfs>=(-124 if abs(freq-19000)<=4 else -118) and relative>=-120 and isolation>=6 and prominence>=(16 if abs(freq-19000)<=4 else 20))
+        qualified=bool(dbfs>=(-128 if abs(freq-19000)<=4 else -120) and relative>=-126 and isolation>=6 and prominence>=(16 if abs(freq-19000)<=4 else 20))
         options.append({'freq':freq,'snr':prominence,'relative':relative,'level_dbfs':dbfs,
                         'isolation_db':float(isolation),'frames':frames,'matching_frames':int(good.sum()),
                         'spread_hz':spread,'persistent':True,'pass':False,'tentative':False,
@@ -1574,67 +1575,62 @@ def _consolidate_broadcast(windows):
 
 
 def _consolidate_fm_pilot(windows, original_rate):
-    """Independent FM-pilot report (formerly bundled with the TV card)."""
-    eligible=original_rate >= 38470  # Nyquist must include the full ±180-Hz search band.
+    """Combine consistent standard detections; retain low-level traces separately."""
+    if original_rate < 38470:
+        return verdict('19 kHz unavailable','Not measurable',
+            f'Original sample rate {original_rate:,} Hz gives a Nyquist limit of {original_rate/2:,.0f} Hz; the full 19 kHz search is unavailable.')
     reports=[w.get('broadcast',{}).get('FM stereo pilot') for w in windows]
     strong_all=[r for r in reports if r and r.get('pass')]
-    weak_all=[r for r in reports if r and r.get('tentative') and not r.get('pass')]
-    strong=matching_cluster(strong_all,3.)
-    weak=matching_cluster(weak_all,3.)
-    measured=strong or weak
-    if len(strong_all)>1 and len(strong)==1 and len(weak)<2:
-        return {**verdict('Conflicting pilot-like frequencies','Not detected','Separate excerpts contain different narrow lines; they are not averaged into a 19 kHz pilot.'),'metrics':{'candidate_frequencies_hz': [round(r['freq'],3) for r in strong_all], 'sampled_sections':len(windows)}}
-    if not eligible:
-        return verdict('19 kHz unavailable','Not measurable',
-            f'Original sample rate {original_rate:,} Hz gives a Nyquist limit of {original_rate/2:,.0f} Hz; the 19 kHz pilot search needs preserved high-frequency content.')
-    if not measured or (not strong and len(weak)<2):
-        residuals=[w.get('broadcast',{}).get('FM residual screen') for w in windows]
-        traces=[r for r in residuals if r]
+    usable=[r for r in reports if r and (r.get('pass') or r.get('tentative')) and r.get('persistent',True)]
+    measured=matching_cluster(usable,3.)
+    strong=[r for r in measured if r.get('pass')]
+    weak=[r for r in measured if not r.get('pass')]
+    if len(strong_all)>1 and len(strong)<2:
+        return {**verdict('Conflicting pilot-like frequencies','Not detected','Separate excerpts contain different narrow lines; they are not averaged into a pilot.'),'metrics':{'candidate_frequencies_hz':[round(r['freq'],3) for r in strong_all],'sampled_sections':len(windows)}}
+    if not strong and len(measured)<2:
+        traces=[w.get('broadcast',{}).get('FM residual screen') for w in windows]
+        traces=[r for r in traces if r]
         qualified=[r for r in traces if r.get('residual_qualified')]
-        # Match the same frequency across excerpts, rather than averaging unrelated peaks.
         cluster=matching_cluster(qualified,3.)
-        accepted=bool(cluster and (len(cluster)>=2 or (len(windows)==1 and cluster[0]['matching_frames']>=3)))
-        best=max(cluster if accepted else traces,key=lambda r:r['level_dbfs'],default=None)
+        # A single well-measured excerpt may support a tentative residual,
+        # but conflicting frequencies cannot establish one persistent signal.
+        single_ok=bool(len(cluster)==1 and len(qualified)==1 and
+            abs(cluster[0]['freq']-19000)<=4 and cluster[0]['matching_frames']>=max(6,math.ceil(.75*cluster[0]['frames'])))
+        accepted=bool(cluster and (len(cluster)>=2 or single_ok or
+            (len(windows)==1 and cluster[0]['matching_frames']>=3)))
+        best=max(cluster if accepted else traces,key=lambda r:(r['residual_qualified'],r['level_dbfs'],r['snr']),default=None)
         if best and (accepted or not measured):
             freq=float(np.median([r['freq'] for r in cluster])) if accepted else best['freq']
+            trace=bool(not accepted and abs(freq-19000)<=4 and best['level_dbfs']>=-145 and best['snr']>=18 and
+                best['matching_frames']>=max(6,math.ceil(.75*best['frames'])))
+            tier='residual' if accepted else 'unqualified_trace'
+            confidence=('Possible' if len(cluster)>=2 and abs(freq-19000)<=4 and best['level_dbfs']>=-120 and best['snr']>=18 else 'Tentative') if accepted else 'Tentative' if trace else 'Not detected'
             metrics={'measured_hz':round(freq,2),'nominal_hz':19000,'deviation_hz':round(freq-19000,2),
-                     'prominence_db':round(best['snr'],1),'residual_level_dbfs':round(best['level_dbfs'],1),
-                     'residual_isolation_db':round(best['isolation_db'],1),'residual_matching_frames':best['matching_frames'],
-                     'residual_tested_frames':best['frames'],'residual_matching_excerpts':len(cluster),
-                     'sampled_sections':len(windows),'residual_channel':best['channel'],
-                     'pilot_tier':'residual' if accepted else 'unqualified_trace'}
-            detail=(f'A faint line near {freq:,.2f} Hz measures {best["level_dbfs"]:.1f} dBFS, '
-                    f'{best["snr"]:.1f} dB above nearby noise, with {best["matching_frames"]}/{best["frames"]} stable frames '
-                    f'in the measured excerpt. ')
-            detail+=('Repeated isolated residual; weak FM support only, not a playback-speed reference.' if accepted else
-                     'Below the reliable level/isolation or cross-excerpt threshold; may be codec or numerical residue. No pilot points.')
-            return {'result':'Possible residual FM pilot' if accepted else 'No pilot found (unqualified trace)',
-                    'certainty':'Tentative' if accepted else 'Not detected','detail':detail,'metrics':metrics}
-        if not measured:return verdict('No pilot found','Not detected',
-            'Neither the standard nor the sensitive residual screen found a stable isolated 19 kHz line. A receiver or encoder can remove the pilot.')
-    best=max(measured,key=lambda m:(m.get('pass',False),m['snr']))
-    obs=float(np.median([r['freq'] for r in measured]))
-    deviation=obs-19000
-    mean_snr=float(np.median([r['snr'] for r in measured]))
-    relative=float(np.median([r['relative'] for r in measured]))
-    reliable=bool((len(strong)>=2 or (len(windows)==1 and strong)) and mean_snr>=18)
-    confidence='High' if reliable else 'Possible' if strong and (len(strong)>=2 or len(windows)==1) else 'Tentative'
-    if abs(deviation)>4. or relative < -90 or len(strong)<max(1,math.ceil(len(windows)/2)):confidence='Tentative'
-    label='FM pilot likely' if confidence=='High' else 'Possible FM pilot'
-    detail=(f'Observed a narrow line at {obs:.2f} Hz (standard 19,000.00 Hz; offset {deviation:+.2f} Hz). '
-            f'Median local peak prominence {mean_snr:.1f} dB, level {relative:.1f} dB '
-            f'relative to channel RMS²; {len(strong)} strong and {len(weak)} tentative '
-            f'excerpts among {len(windows)} sampled sections. Strong FM evidence means at least 18 dB '
-            'above the ±7–55 Hz local sidebands, sufficient relative level, persistence '
-            'in both half-sections, and a frequency within 4 Hz of nominal. The transmitter reference tolerance is roughly ±2 Hz; '
-            'a shifted line might reflect copying speed, clock error or a different tone. '
-            'A receiver usually filters out its 19 kHz pilot, so absence does not rule '
-            'out FM. 38 kHz suppressed subcarrier is NOT measured in this 44.1 kHz analysis path.')
-    return {'result':label,'certainty':confidence,'detail':detail,
-            'metrics':{'measured_hz':round(obs,3),'nominal_hz':19000,
-                       'deviation_hz':round(deviation,3),'prominence_db':round(mean_snr,1),
-                       'relative_db':round(relative,1),'strong_sections':len(strong),
-                       'possible_sections':len(weak),'sampled_sections':len(windows)}}
+                'prominence_db':round(best['snr'],1),'residual_level_dbfs':round(best['level_dbfs'],1),
+                'residual_isolation_db':round(best['isolation_db'],1),'residual_matching_frames':best['matching_frames'],
+                'residual_tested_frames':best['frames'],'residual_matching_excerpts':len(cluster),
+                'sampled_sections':len(windows),'residual_channel':best.get('channel',1),'pilot_tier':tier}
+            detail=(f'{freq:,.2f} Hz at {best["level_dbfs"]:.1f} dBFS, {best["snr"]:.1f} dB prominence, '
+                f'{best["matching_frames"]}/{best["frames"]} stable frames. ')
+            detail+=('Isolated residual pilot candidate; not a speed reference.' if accepted else
+                'Extremely faint or insufficiently isolated; codec or numerical residue remains plausible. No FM points.')
+            return {'result':'Possible residual FM pilot' if accepted else 'Tentative pilot-like trace' if trace else 'No pilot found (unqualified trace)',
+                'certainty':confidence,'detail':detail,'metrics':metrics}
+        if not measured:
+            return verdict('No pilot found','Not detected','Neither screen found a stable isolated 19 kHz line; receivers and encoders can remove the pilot.')
+    obs=float(np.median([r['freq'] for r in measured])); deviation=obs-19000
+    mean_snr=float(np.median([r['snr'] for r in measured])); relative=float(np.median([r['relative'] for r in measured]))
+    repeated=len(measured)>=2 or (len(windows)==1 and bool(strong))
+    near=abs(deviation)<=4
+    # Strong and weak observations at the same frequency corroborate each
+    # other. Absolute level is screened upstream; do not impose -90 dB again.
+    reliable=bool(near and repeated and strong and mean_snr>=18)
+    confidence='High' if reliable else 'Possible' if near and (repeated or strong) and mean_snr>=12 else 'Tentative'
+    return {'result':'FM pilot likely' if reliable else 'Possible FM pilot','certainty':confidence,
+        'detail':f'{obs:,.2f} Hz ({deviation:+.2f} Hz offset), {mean_snr:.1f} dB prominence, {relative:.1f} dB relative level. {len(strong)} strong and {len(weak)} weaker matching excerpts of {len(windows)}; '+('persistent near-standard line supports FM.' if near else 'shifted line requires independent speed corroboration.'),
+        'metrics':{'measured_hz':round(obs,3),'nominal_hz':19000,'deviation_hz':round(deviation,3),
+            'prominence_db':round(mean_snr,1),'relative_db':round(relative,1),'strong_sections':len(strong),
+            'possible_sections':len(weak),'sampled_sections':len(windows)}}
 
 
 def _consolidate_phase(windows, channels):
@@ -2253,6 +2249,9 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         rotation_diagnostics={}; click_cache=[]; noise_events={}
         music_profile=guarded("musical onset screening",lambda:onset_profile(audio),{})
         analyzed.append({
+            "music_tempo":guarded("tempo estimate",lambda:tempo_window(music_profile),{}),
+            "music_key":guarded("musical key",lambda:key_window(audio,SAMPLE_RATE,(tuning.get("metrics") or {}).get("deviation_cents",0)),{}),
+            "music_signal":guarded("additional signal measurements",lambda:signal_window(audio,metadata["channels"],SAMPLE_RATE),{}),
             "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
             "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile),[]),
             "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"],music_profile),{}),
@@ -2386,7 +2385,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
     for feature in fingerprints.get('known',[]):
         if feature.get('type')!='tone' or feature.get('frames',0)<3 or feature.get('prominence_db',0)<24 or feature.get('level_dbfs',-200)<-100:continue
         hz=feature['frequency_hz']; nom=feature.get('nominal_hz')
-        if nom==19000 and abs(hz-19000)<=4 and pilot.get('certainty')=='Not detected':
+        if nom==19000 and abs(hz-19000)<=4 and (pilot.get('certainty')=='Not detected' or (pilot.get('metrics') or {}).get('pilot_tier')=='unqualified_trace'):
             if pilot.get('result')=='Conflicting pilot-like frequencies':continue
             pilot={**verdict('Possible persistent FM pilot','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line in {feature['frames']}/{feature['tested_frames']} frames."),'metrics':{'measured_hz':hz,'nominal_hz':19000,'prominence_db':feature['prominence_db'],'pilot_tier':'full_scan','strong_sections':feature['frames']}}
         if nom in (15625,15734.26) and abs(hz-nom)<=4 and broadcast.get('certainty') not in ('High','Possible'):
@@ -2452,6 +2451,9 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
         ('Possible tape dropouts',dropout),
         ('Playback speed',speed),
         ('Pitch / musical tuning',tuning_summary),
+        ('Musical tempo',guarded('tempo summary',lambda:tempo_summary(analyzed,rotation),{})),
+        ('Musical key',guarded('key summary',lambda:key_summary(analyzed),{})),
+        ('Signal quality checks',guarded('signal summary',lambda:signal_summary(analyzed),{})),
         ('Wow and flutter',wow_summary),
         ('Stereo phase / delay',phase_summary),
         ('Audio bandwidth',bandwidth),
