@@ -1,3 +1,10 @@
+# v3.2.5 BETA - tentative findings and standard record speeds
+
+- Retain measured weak leads as Tentative when the stricter origin gate is not met. Each recording-path category can present its best such lead independently. Existing evidence scores, family budgets, contradiction deductions and stronger classification gates are unchanged, except for suppressing near-78 harmonic-only cassette alternatives. Codec-compatible cutoff alone, file format alone and music-related rotation alone do not establish a stage.
+- Primary near-78 RPM findings use a standard-speed label (for example, Tentative 78 RPM (76.2 measured)) and suppress cassette diagrams. Other standard speeds with agreeing click and noise measurements also suppress the diagram. A measured half-rate alternative to 78 RPM stays in the raw trials, not as cassette support. Nonstandard and appropriate CIA-type harmonic alternatives remain eligible for illustrations.
+- The strict speed-reference quality gate is unchanged. A tentative record RPM does not automatically correct playback speed. New public reports use the same rendering; older snapshots need reanalysis.
+- Update by replacing matching files in the repository root. No new runtime files or dependencies. Reboot Streamlit after uploading.
+
 # v3.2.4 BETA - recording-path and scoring review
 
 - The recording-path assessment separates recording medium, broadcast history, electrical/equipment interference, and subsequent processing. Compatible findings can coexist without a single winner suppressing them; their chronological order is unknown. A TV scan line is evidence of equipment, not proof of a TV recording. Storage codec alone cannot establish a digital original.

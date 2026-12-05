@@ -142,7 +142,7 @@ def rotation_assessment(item):
     if not near and not conflict and not competing and mech.get('roller_candidate') and abs(rpm/mech['measured_rpm']-1)<=.02:
         headline=f'Possible cassette roller mechanism ({rpm:.1f} RPM)'
     if (item.get('rotation_validation') or {}).get('status')=='tentative' and method=='Matched clicks':
-        headline=f'Tentative timing candidate: {rpm:.1f} RPM';certainty='Tentative'
+        headline=f'Tentative {label} RPM ({rpm:.1f} measured)' if near else f'Tentative timing candidate: {rpm:.1f} RPM';certainty='Tentative'
     if best and not clean and method=='Matched clicks':
         headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
     return {'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
@@ -153,8 +153,19 @@ def rotation_display(item):
     return result['headline'],result['choice']
 
 
+def prefer_record_diagram(item):
+    """Do not illustrate cassette hardware for a preferred standard disc rate."""
+    view=rotation_assessment(item)
+    if view.get('nominal')==78.:return True
+    standard=view.get('nominal')
+    if standard is None:return False
+    click=view.get('click_rpm'); noise=view.get('noise_rpm'); event=view.get('event_rpm')
+    return bool(click and any(r and record_speed_nominal(r)==standard and abs(r/click-1)<=.02 for r in (noise,event)))
+
+
 def cassette_mechanism_html(item):
     """Illustrate a possible component, never an identification or extra score."""
+    if prefer_record_diagram(item):return ''
     mech=item.get('mechanical_interpretation') or {}
     candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item)
     rpm=candidates[0]['rpm'] if candidates else mech.get('measured_rpm')
@@ -341,9 +352,9 @@ def rotation_html(item, compact=False, show_graph=True):
     mech=item.get('mechanical_interpretation') or {}
     if mech:
         explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No confirmed record rotation; weaker timing evidence may still contribute.')
-        if mech.get('roller_candidate'):
+        if mech.get('roller_candidate') and not prefer_record_diagram(item):
             explanation+=f" Possible cassette roller mechanism: at normal compact-cassette tape speed this interval corresponds to an effective roller diameter of {mech['roller_diameter_mm']:.1f} mm, assuming one disturbance per revolution. This does not identify the component or tape position."
-        elif mech.get('cassette_candidate'):explanation+=' A cassette mechanism is possible, not proven.'
+        elif mech.get('cassette_candidate') and not prefer_record_diagram(item):explanation+=' A cassette mechanism is possible, not proven.'
         if mech.get('median_envelope_burst_width_ms') is not None:explanation+=f" Median matched noise-envelope width: {mech['median_envelope_burst_width_ms']:.1f} ms (not a measured click duration)."
         if mech.get('periodic_treble_losses'):explanation+=f" {mech['periodic_treble_losses']} treble-loss events match the interval."
         if mech.get('pitch_match'):explanation+=' Tracked pitch modulation agrees with this rate.'

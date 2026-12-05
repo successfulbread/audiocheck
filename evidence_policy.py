@@ -117,6 +117,6 @@ def stage_groups(selected, scores, confidence, certainty, evidence, metadata, po
     if facts.get('encoder'):parts.append('Encoder: '+str(facts['encoder']))
     if response.get('encoder_lowpass_khz') is not None:parts.append('Declared encoder low-pass: '+str(response['encoder_lowpass_khz'])+' kHz')
     fp=response.get('codec_fingerprint') or {}
-    if fp.get('sfb21_aligned') or fp.get('adaptive_codec_candidate'):parts.append('Measured cutoff is codec-compatible; earlier filtering remains possible.')
+    if fp.get('sfb21_aligned') or fp.get('adaptive_codec_candidate'):parts.append('Measured cutoff is codec-compatible; earlier filtering remains possible')
     groups.append({'category':'Subsequent processing / stored file','findings':[],'summary':'. '.join(parts)+('. ' if parts else '')+'Storage encoding is not evidence of a digital original.'})
     return stages,groups

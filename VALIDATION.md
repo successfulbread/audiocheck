@@ -1,3 +1,13 @@
+# v3.2.5 BETA validation
+
+- 37 selected tests passed, including four new tests and revised assertions reflecting the intended tentative-lead policy. Both engine files compile and are byte-identical.
+- Reconstructed supplied 76.20 RPM report (76.36 RPM surface pattern, measured 38.18 RPM harmonic, seven observed click times): headline Tentative 78 RPM (76.2 measured); cassette diagram suppressed even if a stale candidate is present; no playback-speed reference from the unvalidated fit. The audio for this report was not attached, so this is a measurement-level regression test, not a fresh audio analysis.
+- Nonstandard 71.81 RPM and the measured CIA-type 33.88/67.3 RPM alternative still produce a tentative cassette illustration. Codec-only FM and rhythm-only cassette controls remain unselected.
+- Fresh file runs: Nancy Sinatra (known vinyl) now Tentative Cassette / Tape, 0.80 tape points and 0.25 FM points; formerly undetermined. The tape lead is incorrect for the known source and shows the intended sensitivity/specificity trade-off. CIA remains Tentative Cassette / Tape (1.15 points), no FM evidence. Both runs had no nonfatal issues.
+- The entire historical test suite was not rerun for this release; v3.2.4 had 97 documented historical failures. Live Streamlit deployment was not verified.
+
+## Previous release validation (historical)
+
 # v3.2.4 BETA validation
 
 ## End-to-end comparison

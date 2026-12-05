@@ -63,6 +63,9 @@ def cassette_noise_candidates(rotation):
         candidates.append({'rpm':rpm,'kind':kind,'matched':n,'tested':total,'repeated':repeated,
                            'qualified':bool(repeated and far and not fit.get('ambiguous'))})
     for candidate in measured_harmonic_candidates(rotation):
+        # A half/double-rate alternative to near-78 record timing is not a
+        # separate cassette signature. Keep raw trials available for inspection.
+        if record_speed_nominal(candidate.get('related_to_rpm'))==78.:continue
         if not any(abs(v['rpm']/candidate['rpm']-1)<=.018 and v['kind']==candidate['kind'] for v in candidates):
             candidates.append(candidate)
     return sorted(candidates,key=lambda v:(v['qualified'],v['repeated'],v['matched'],v['kind']=='bursts'),reverse=True)
@@ -1029,10 +1032,30 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow'),.8) and pts<1.5:return False
             return pts>=.65 and (has(stage,('mechanical_rotation','alignment'),1.) or (has(stage,('mechanical_rotation','alignment','wow','treble','dropouts'),.5) and sum(v['positive']>0 for v in buckets[stage].values())>=2))
         return False
+    def tentative_eligible(stage):
+        # A lower presentation threshold is not a new scoring or speed rule.
+        # Preserve low-weight measured leads, without promoting contradictions,
+        # format-only evidence, or a codec-compatible cutoff alone.
+        pts=scores[stage]
+        if stage=='Vinyl / Record':
+            return pts>=.30 and has(stage,('rotation','crackle','rumble','wow'),.25)
+        if stage=='Cassette / Tape':
+            if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
+            return pts>=.30 and (has(stage,('mechanical_rotation','alignment','wow','treble'),.3) or has(stage,('dropouts','hiss'),.8))
+        if stage=='FM radio':
+            return pts>=.75 and (has(stage,('pilot','rds'),.5) or has(stage,('notch','pilot_notch','fm_reception'),.35) or (fm_gate and fm_codec_category not in ('encoder_match','codec_band_match','codec_adaptive') and has(stage,('bandwidth',),1.)))
+        if stage=='AM radio':return pts>=.65 and am_gate
+        if stage=='Digital source':return pts>=.65 and has(stage,('digital_highs','digital_floor','digital_stability'),.65)
+        return False
     selected=[]
+    tentative_only=set()
     for category in (MEDIUM,BROADCAST,(TV,)):
         supported=sorted((x for x in category if eligible(x)),key=lambda x:scores[x],reverse=True)
-        if not supported:continue
+        if not supported:
+            leads=sorted((x for x in category if tentative_eligible(x)),key=lambda x:scores[x],reverse=True)
+            if leads:
+                selected.append(leads[0]);tentative_only.add(leads[0])
+            continue
         selected.append(supported[0])
         # A second medium/transmission needs independent, meaningful support;
         # a lone shared hiss floor or generic cutoff is not a second stage.
@@ -1045,6 +1068,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 if not (tape_specific and disc_specific):continue
             selected.append(x)
     def stage_certainty(stage):
+        if stage in tentative_only:return 'Tentative'
         if stage==TV:return 'Strong equipment evidence' if tv_strong else 'Tentative'
         return 'Stronger evidence' if confidence(stage)>=70 else 'Possible' if confidence(stage)>=48 else 'Tentative'
     ranked_stages,groups=stage_groups(selected,scores,confidence,stage_certainty,evidence,metadata,power,response,broadcast)
@@ -1061,8 +1085,10 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             result='TV-related interference; recording origin undetermined';certainty='Possible' if tv_strong else 'Tentative'
         else:
             certainty='High' if percent>=70 and (specific or independent>=2) else 'Possible' if percent>=48 else 'Tentative'
+            if winner in tentative_only:certainty='Tentative'
             if winner=='Digital source' and certainty=='High':certainty='Possible'
             result=('Likely ' if certainty=='High' else 'Possible ' if certainty=='Possible' else 'Tentative ')+winner
+    if tentative_only:context.insert(0,'Tentative leads retain weak measured evidence for review; they are not confirmed recording stages.')
     if len(selected)>1:context.insert(0,'Independent recording, broadcast and equipment findings may coexist. Their sequence and whether they represent separate stages are unknown.')
     if TV in selected:context.insert(0,'A TV scan line may originate from nearby equipment; TV-related interference is not proof of a television broadcast.')
     if not selected:detail='Evidence remains insufficient to identify a recording medium or broadcast source. See individual measurements and weighted scores.'
