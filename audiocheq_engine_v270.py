@@ -30,7 +30,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.1.6"
+ANALYZER_VERSION = "3.1.7"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1736,6 +1736,9 @@ def _consolidate_ndr(windows):
                 'metrics': {'notch_candidate_hz': best['freq'],
                             'notch_depth_db': best['depth_db'],
                             'notch_sections': 0,
+                            'notch_bilateral_db': best.get('bilateral_db'),
+                            'notch_occurrence_percent': round(100*best.get('occurrence',0),1),
+                            'notch_control_advantage_db': round(best['depth_db']-best.get('control95',best['depth_db']),2),
                             'notch_tested_sections': len(entries)},
             }
         return verdict('10 kHz region unavailable', 'Not measurable',
@@ -2388,7 +2391,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir):
             pilot={**verdict('Possible persistent FM pilot','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line in {feature['frames']}/{feature['tested_frames']} frames."),'metrics':{'measured_hz':hz,'nominal_hz':19000,'prominence_db':feature['prominence_db'],'pilot_tier':'full_scan','strong_sections':feature['frames']}}
         if nom in (15625,15734.26) and abs(hz-nom)<=4 and broadcast.get('certainty') not in ('High','Possible'):
             name='NTSC-type' if nom==15734.26 else 'PAL/SECAM-type'
-            broadcast={**verdict('Possible '+name+' TV interference','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db']}}
+            broadcast={**verdict('Possible '+name+' TV interference','Tentative',f"Full-recording screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db'],'persistent_frames':feature['frames']}}
     base_refs=reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"])
     wide_refs=wide_reference_candidates(fingerprints,base_refs,rotation)
     if wide_refs:

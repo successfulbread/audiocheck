@@ -1,6 +1,7 @@
 """Safe HTML for the measured-data areas of the existing Streamlit cards."""
 import html
 import math
+import re
 from origin_fusion import record_speed_nominal, cassette_noise_candidates
 
 
@@ -24,7 +25,7 @@ def table(head, rows):
 
 
 def heading(title,body,contents=''):
-    return '<div class="ac-data-section"><div class="ac-measure-head">'+esc(title)+'</div><p>'+esc(body)+'</p>'+contents+'</div>'
+    return '<div class="ac-data-section"><div class="ac-measure-head">'+esc(title)+'</div>'+contents+('<p>'+esc(concise_text(body,2,330))+'</p>' if body else '')+'</div>'
 
 
 def score_table(contributions,only=None):
@@ -333,7 +334,7 @@ def rotation_html(item, compact=False, show_graph=True):
         output+=heading('Musical rhythm interference',' '.join(notes))
     mech=item.get('mechanical_interpretation') or {}
     if mech:
-        explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No vinyl rotation points: the timing or disc evidence is insufficient.')
+        explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No confirmed record rotation; weaker timing evidence may still contribute.')
         if mech.get('roller_candidate'):
             explanation+=f" Possible cassette roller mechanism: at normal compact-cassette tape speed this interval corresponds to an effective roller diameter of {mech['roller_diameter_mm']:.1f} mm, assuming one disturbance per revolution. This does not identify the component or tape position."
         elif mech.get('cassette_candidate'):explanation+=' A cassette mechanism is possible, not proven.'
@@ -405,7 +406,7 @@ def analog_html(item,include_scores=True, origin=None, tests=None, sections_out=
     out+=section('wow','Wow and flutter (speed instability)',f'{components.get("wow") or "Unavailable"}. Slow wow = 0.3–6 Hz modulation; faster flutter = 6–25 Hz in a sufficiently strong high-frequency reference. One cent is 1/100 of a semitone; RMS is typical variation. Regular wobble near 0.556, 0.750 or 1.300 Hz may match 33⅓, 45 or 78 RPM. Faster or irregular wobble supports tape transport more than an off-centre disc; motors and later electrical interference can also cause it.' if wow else 'Not measurable: no sufficiently stable technical reference tone to track. Ordinary musical vibrato is not a reliable substitute. No conclusion about the absence of wow or flutter.',table(('Excerpt start','Reference (Hz)','Overall RMS (cents)','Peak rate (Hz)','Peak prominence (dB)','Slow RMS (cents)','Slow peak (Hz)','Fast RMS (cents)','Fast peak (Hz)','Fast prominence (dB)'),[(timestamp(v.get('start')),f(v.get('tone_hz'),3),f(v.get('rms_cents')),f(v.get('rate_hz'),3),f(v.get('prominence_db'),1),f(v.get('slow_rms_cents'),3),f(v.get('slow_peak_hz'),3),f(v.get('fast_rms_cents'),3),f(v.get('fast_peak_hz'),3),f(v.get('fast_prominence_db'),1)) for v in wow]),components.get('wow') if wow else 'Not measurable: no sufficiently stable reference tone')
     dp=d.get('dropouts') or {}; tr=d.get('treble') or {}
     out+=section('dropouts','Whole-sound interruptions',f'{len(dp.get("events",[]))} candidate(s) in {dp.get("tested_frames",0)} 50 ms frames. Brief losses of the whole signal may reflect a defect in tape, editing, intentional silence or digital glitches.',table(('Start','End','Duration (ms)','Level loss (dB)'),[(timestamp(v.get('start')),timestamp(v.get('end')),f((v['end']-v['start'])*1000,0),f(v.get('loss_db'),1)) for v in dp.get('events',[])]),f"{len(dp.get('events',[]))} candidates in {dp.get('tested_frames',0)} tested 50 ms frames")
-    out+=section('treble','Frequency-specific treble dropouts',f'{len(tr.get("events",[]))} candidate(s) in {tr.get("tested_frames",0)} eligible 50 ms frames across {tr.get("sections",0)} excerpt(s) with candidates. Treble loss is relative to 250–2,200 Hz sound, which must remain approximately steady. This pattern may indicate worn tape or poor tape-to-head contact. Zero eligible frames means not measurable; an instrument change can still mimic the pattern.',table(('Start','End','Duration (ms)','4–7 kHz relative loss (dB)','Mid-band change (dB)'),[(timestamp(v.get('start')),timestamp(v.get('end')),f((v['end']-v['start'])*1000,0),f(v.get('loss_db'),1),f(v.get('mid_change_db'),1)) for v in tr.get('events',[])]),f"{len(tr.get('events',[]))} candidates in {tr.get('tested_frames',0)} eligible 50 ms frames across {tr.get('sections',0)} affected excerpts")
+    out+=section('treble','Frequency-specific treble dropouts',f'{len(tr.get("events",[]))} candidate(s) in {tr.get("tested_frames",0)} eligible 50 ms frames across {tr.get("sections",0)} excerpt(s) with candidates. Treble loss is relative to 250–2,200 Hz sound, which must remain approximately steady. This pattern may indicate worn tape or poor tape-to-head contact. Zero eligible frames means not measurable; an instrument change can still mimic the pattern.',table(('Start','End','Duration (ms)','4–7 kHz relative loss (dB)','Mid-band change (dB)'),[(timestamp(v.get('start')),timestamp(v.get('end')),f((v['end']-v['start'])*1000,0),f(v.get('loss_db'),1),f(v.get('mid_change_db'),1)) for v in tr.get('events',[])] )+table(('Weak candidate start','End','Duration (ms)','Relative loss (dB)','Mid-band change (dB)'),[(timestamp(v.get('start')),timestamp(v.get('end')),f((v['end']-v['start'])*1000,0),f(v.get('loss_db'),1),f(v.get('mid_change_db'),1)) for v in tr.get('weak_events',[])]),f"{len(tr.get('events',[]))} candidates in {tr.get('tested_frames',0)} eligible 50 ms frames across {tr.get('sections',0)} affected excerpts")
     al=d.get('alignment') or {}; aframes=al.get('frames',[])
     out+=section('alignment','Tape-head alignment / azimuth candidates',f'{len(aframes)} shared-signal frames accepted out of {al.get("tested_frames",0)} tested. {al.get("variable_sections",0)} varying-delay excerpt(s), {al.get("fixed_sections",0)} fixed-delay excerpt(s). The test compares two frequency bands (350–1,800 Hz and 2.2–6 kHz); a consistent timing shift that restores high-band correlation is compatible with head alignment. Changing delay is more discriminating. A physical tape head cannot be inspected from sound alone; microphones, mixing and stereo processing can create delay. No accepted frames means no reliable measurement.',table(('Excerpt start','Frames tested','Accepted','Median L/R delay (ms)','10th–90th percentile span (ms)','Shifted frames','Pattern'),[(timestamp(v.get('start')),v.get('tested'),v.get('accepted'),f(v.get('median_ms'),4),f(v.get('span_ms'),4),v.get('shifted') if v.get('shifted') is not None else 'Unavailable','Varying' if v.get('variable') else 'Fixed' if v.get('fixed') else 'Not confirmed') for v in al.get('sections',[])])+table(('Frame midpoint','L/R delay (ms)','Mid correlation after alignment','High correlation after alignment','High correlation before alignment'),[(timestamp(v.get('time')),f(v.get('delay_ms'),4),f(v.get('mid_corr'),3),f(v.get('high_corr'),3),f(v.get('high_zero_corr'),3)) for v in aframes]),f"{len(aframes)} accepted of {al.get('tested_frames',0)} frames; {al.get('variable_sections',0)} varying, {al.get('fixed_sections',0)} fixed-delay excerpts")
     ru=(d.get('rumble') or {}).get('sections',[])
@@ -460,7 +461,8 @@ def frequency_conclusion(m,gates,result=None):
         if gates.get('fm_origin_verified') is False:
             points=gates.get('fm_unverified_bandwidth_points',0)
             if points: parts.append(f'+{points:g} FM points: steep, repeatable bandwidth limit; tentative evidence only, because filtering or encoding may imitate it')
-            else: parts.append('No FM bandwidth points: the standalone cutoff does not meet the stricter frequency, steepness and persistence requirements')
+            else: parts.append('No FM bandwidth points from the measured edge')
+    elif gates.get('fm_unverified_bandwidth_points',0)>0: parts.append(f"+{gates['fm_unverified_bandwidth_points']:g} FM points: weak measured edge")
     elif n and broad is not None and broad>=math.ceil(n*.5) and not gates.get('rds_validated'): parts.append(f'Broad energy above 18 kHz in {int(broad)}/{int(n)} excerpts weighs against ordinary FM')
     else: parts.append('No qualifying FM bandwidth pattern')
     if n and broad==0 and gates.get('fm_cutoff_qualifies'): parts.append('No conflicting broad energy above 18 kHz')
@@ -499,18 +501,6 @@ def bandwidth_html(item,source=None,compact=False):
     if m.get('speed_reference_ratio'):
         data+=table(('Speed-adjusted interpretation','Value'),[('Corroborated speed ratio',f(m.get('speed_reference_ratio'),5)),('FM edge corrected (kHz)',f(m.get('speed_adjusted_fm_edge_khz'),3)),('AM edge corrected (kHz)',f(m.get('speed_adjusted_am_edge_khz'),3))])
     if compact:
-        guide=table(('Effective upper range','Typical interpretation'),[
-            ('Below 3 kHz','Very narrow AM, telephone or poor recording; weakly diagnostic'),
-            ('3–5 kHz','Common consumer AM bandwidth; stronger with mono and a sharp edge'),
-            ('5–8 kHz','AM, restricted tape or older recording'),
-            ('8–10.5 kHz','Wideband AM or limited analog equipment'),
-            ('10.5–13 kHz','Restricted recording or filtering; not typical AM'),
-            ('13–14.5 kHz','Possible FM or tape'),
-            ('14.5–17 kHz','Especially compatible with FM if the cutoff is steep and repeatable'),
-            ('17–18 kHz','Substantial broad content weighs against ordinary FM'),
-            ('18–20 kHz','Substantial broad energy weighs against ordinary FM; vinyl, tape and digital overlap'),
-            ('Above 20 kHz','Can occur in analog or high-resolution digital; beyond this bandwidth scan')])
-        data='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>The cutoff is the filter edge, not the last detectable noise. Bandwidths overlap between media.</p>'+data
         conclusion=frequency_conclusion(m,gates,item.get('result'))
         return origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)
     return heading('Measured frequency response and broadcast assessment',text,data)
@@ -552,29 +542,37 @@ SHORT=('Vinyl','Tape','FM','AM','TV','Digital')
 def test_points(item,test):
     return {name:round(sum(e.get('points',0) for e in entries if e.get('test')==test),2) for name,entries in (item.get('score_contributions') or {}).items()}
 
+def concise_text(value, max_sentences=2, limit=360):
+    """Keep complete short sentences; avoid splitting decimal measurements."""
+    text=' '.join(str(value or '').split())
+    parts=re.split(r'(?<=[.!?])\s+(?=[A-Z])',text)
+    text=' '.join(parts[:max_sentences])
+    if len(text)>limit:
+        text=text[:limit-1].rsplit(' ',1)[0].rstrip(' ,;:')+'…'
+    return text
+
+
 def origin_section(item,test,title,data,conclusion):
     points=test_points(item,test)
     applied='; '.join(f'{name} {v:+.2f}' for name,v in points.items() if v) or '0 points'
-    limits=[]
-    for name,entries in (item.get('score_contributions') or {}).items():
-        raw=sum(e.get('raw_points',e['points']) for e in entries if e.get('test')==test)
-        if abs(raw-points.get(name,0))>.005:limits.append(f'{name}: {raw:+.2f} raw → {points.get(name,0):+.2f} after family weighting')
-    if limits:data+= '<p>'+esc('; '.join(limits))+'.</p>'
-    supported=[name for name,v in sorted(points.items(),key=lambda x:-x[1]) if v>0]
+    entries=[(name,e) for name,es in (item.get('score_contributions') or {}).items() for e in es if e.get('test')==test and e.get('points')]
+    supported=[name for name,v in points.items() if v>0]
     opposed=[name for name,v in points.items() if v<0]
+    weak=bool(entries and all(e.get('strength')=='weak' for _,e in entries if e['points']>0) and supported)
     if supported or opposed:
-        conclusion=str(conclusion or 'Measured candidate')
-        if supported: conclusion+='. Supports '+', '.join(supported)
-        if opposed: conclusion+='. Weighs against '+', '.join(opposed)
-    elif test in ('pilot','notch','pilot_notch') and not (item.get('metrics') or {}).get('fm_cutoff_qualifies') and not (item.get('metrics') or {}).get('rds_validated'):
-        conclusion=str(conclusion or 'Not established')+'. No qualifying independent or corroborated FM evidence from this test'
-    elif test=='pilot' and (item.get('metrics') or {}).get('rds_validated'):
-        conclusion=str(conclusion or 'Not measurable')+'. No additional pilot points; validated RDS already supports FM'
-    elif test=='phase':
-        conclusion=str(conclusion or 'Not measurable')+'. Channel evidence is included in the bandwidth score'
+        # Prefer actual applied scoring reasons to generic detector instructions.
+        # Show one short reason for the main positive and one for a conflict.
+        pos=sorted((e for _,e in entries if e['points']>0),key=lambda e:-e['points'])
+        neg=sorted((e for _,e in entries if e['points']<0),key=lambda e:e['points'])
+        chosen=pos[:1]+neg[:1] if neg else pos[:2]
+        interpretation=' '.join(dict.fromkeys(concise_text(e.get('reason'),1,220).rstrip('.')+'.' for e in chosen))
+        finding=('Tentative support' if weak else 'Supports')+' '+', '.join(supported) if supported else ''
+        if opposed:finding+=('; ' if finding else '')+'Weighs against '+', '.join(opposed)
     else:
-        conclusion=str(conclusion or 'Not measurable')+'. No qualifying support from this test'
-    return ('<div class="ac-data-section ac-origin-'+('positive' if supported else 'negative' if opposed else 'nil')+'" data-origin-test="'+esc(test)+'"><div class="ac-measure-head">'+esc(title)+'</div><div class="ac-origin-score">'+esc(applied if supported or opposed else 'NIL — 0 points')+'</div><p>'+esc(TESTS[test][1])+'</p>'+data+'<p><strong>Conclusion:</strong> '+esc(conclusion.rstrip('.'))+'.</p><p class="ac-applied-weight"><strong>Applied weight: '+esc(applied)+'.</strong></p></div>')
+        interpretation=concise_text(conclusion,2,300) or 'No qualifying measurement.'
+        finding='No additional points' if test=='pilot' and (item.get('metrics') or {}).get('rds_validated') else 'Neutral / insufficient evidence'
+    return ('<div class="ac-data-section ac-origin-'+('positive' if supported else 'negative' if opposed else 'nil')+'" data-origin-test="'+esc(test)+'"><div class="ac-measure-head">'+esc(title)+'</div>'+data+'<p><strong>Interpretation:</strong> '+esc(interpretation)+'</p><div class="ac-origin-score">'+esc(finding)+'</div><p class="ac-applied-weight"><strong>Applied weight: '+esc(applied)+'.</strong></p></div>')
+
 
 def finding_data(item):
     notes=item.get('observations') or []
@@ -618,10 +616,10 @@ def origin_details(item, frequency_graphs=""):
     add('am_whistle','Tests supporting AM radio',related('am_whistle',[v for v in features if v.get('nominal_hz') in (9000,10000)]))
     add('tv','Tests supporting TV / video',measured_section('tv','Radio / TV signals'))
     wear=item.get('analog_wear') or {}; rot=item.get('rotation_evidence') or {}
-    if rot:add('rotation','Tests supporting vinyl',origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rotation_display(rot)[0] or 'No pattern')+(' — tentative fit, not scored' if rot.get('display_only_guess') else '')))
+    if rot:add('rotation','Tests supporting vinyl',origin_section(item,'rotation','Record rotation',rotation_html(rot,compact=True),str(rotation_display(rot)[0] or 'No pattern')+(' — tentative fit' if rot.get('display_only_guess') else '')))
     mech=rot.get('mechanical_interpretation') or {}
     mechanical_entries=[v for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='mechanical_rotation']
-    mech_data=table(('Applied points','Reason'),[(f"{v['points']:+.2f}",v['reason']) for v in mechanical_entries])
+    mech_data=table(('Candidate RPM','Matched excerpts'),[(f(v.get('rpm'))+' RPM',f"{int(v.get('matched',0))}/{int(v.get('tested',0))}") for v in mech.get('cassette_visual_candidates',[])])
     if mech.get('measured_rpm') is not None:
         mech_data=table(('Measurement','Value'),[('Measured repetition',f(mech['measured_rpm'])+' RPM'),('Close standard record speed','Yes' if mech.get('standard_rpm') else 'No'),('Qualified repeated noise','Yes' if mech.get('qualified_noise_repetition') else 'No'),('Matching treble losses',mech.get('periodic_treble_losses',0)),('Matching pitch modulation','Yes' if mech.get('pitch_match') else 'No')])+mech_data
     add('mechanical_rotation','Tests supporting cassette / tape',origin_section(item,'mechanical_rotation',TESTS['mechanical_rotation'][0],mech_data,'Possible tape-mechanism evidence' if mechanical_entries else 'No qualifying tape-mechanism support'))
@@ -634,7 +632,7 @@ def origin_details(item, frequency_graphs=""):
         add('tape_corroboration','Corroborating tape characteristics',origin_section(item,'tape_corroboration',TESTS['tape_corroboration'][0],table(('Evidence',),[(v['reason'],) for v in (item.get('score_contributions') or {}).get('Cassette / Tape',[]) if v.get('test')=='tape_corroboration']),'Independent mechanical effects agree'))
     digital=item.get('digital_evidence') or {}
     for v in digital.get('checks',[]):
-        test=v['test'];add(test,'Tests supporting digital',origin_section(item,test,TESTS[test][0],table(('Measured evidence','Finding'),[(v['measurement'],'Qualifies' if v['qualified'] else 'Insufficient evidence')]),digital.get('conclusion') or 'Digital-compatible evidence'))
+        test=v['test'];add(test,'Tests supporting digital',origin_section(item,test,TESTS[test][0],table(('Measured evidence','Finding'),[(v['measurement'],'Qualifies' if v['qualified'] else 'Weak candidate' if v.get('applied_points',0)>0 else 'Insufficient evidence')]),'Measured digital-compatible property' if v['qualified'] else 'Below full-strength threshold' if v.get('applied_points',0)>0 else 'Insufficient qualifying digital evidence'))
     # Never omit a scored test because its optional measurement payload is absent.
     shown={t for t,_,_ in sections}
     for test in dict.fromkeys(v.get('test') for entries in (item.get('score_contributions') or {}).values() for v in entries if v.get('points')):
@@ -693,8 +691,8 @@ def origin_totals(item):
                 if neg:cell+=f' ({neg:+g})'
                 cells.append(cell)
             rows_b.append((family,*cells))
-        bucket_html=heading('Evidence-family balance','Applied positive points / fixed family budget; deductions shown separately. Each source has a 12-point ordinary evidence ceiling, divided by diagnostic relevance; individual tests may use less. Strong FM technical signatures can exceed it. Unused capacity is not reassigned to other tests. No points for missing evidence.',table(('Evidence family',*SHORT),rows_b))
-    return heading('Final weightings and conclusion','The table below shows applied weights after family weighting. Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl')+'.')+'</p>')
+        bucket_html=heading('Evidence-family balance','Applied positive points / family budget; deductions in parentheses. Strong FM fingerprints may exceed the ordinary 12-point total.',table(('Evidence family',*SHORT),rows_b))
+    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl')+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

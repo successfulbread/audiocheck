@@ -29,20 +29,24 @@ def treble_losses(x, rate):
     baseline=ndimage.median_filter(ratio,size=25,mode='nearest')
     midbase=ndimage.median_filter(low,size=25,mode='nearest')
     valid=(low>-48)&(midbase>-45)&(baseline>-35)
-    mask=valid & (baseline-ratio>=12) & (abs(low-midbase)<=5)
-    events=[]
-    for a,b in _runs(mask):
+    mask=valid & (abs(low-midbase)<=5)
+    events=[]; weak_events=[]
+    for a,b in list(_runs(mask & (baseline-ratio>=12)))+list(_runs(mask & (baseline-ratio>=8))):
         if not 2<=b-a<=12 or a<5 or b+5>n: continue
         before=ratio[a-5:a]; after=ratio[b:b+5]
         flank=min(float(np.median(before)),float(np.median(after)))
         depth=flank-float(np.median(ratio[a:b]))
         # Both flanks must have sustained treble and comparable tone balance.
-        if depth<12 or abs(np.median(before)-np.median(after))>6: continue
+        if depth<8 or abs(np.median(before)-np.median(after))>6: continue
         if max(np.ptp(before),np.ptp(after))>9: continue
         lower_delta=float(np.median(low[a:b])-np.median(np.r_[low[a-5:a],low[b:b+5]]))
         if abs(lower_delta)>5 or np.median(np.r_[high[a-5:a],high[b:b+5]])<-58: continue
-        events.append({'start':round(a*.05,3),'end':round(b*.05,3),'loss_db':round(depth,1),'mid_change_db':round(lower_delta,1)})
-    return {'tested':int(valid.sum()),'events':events,'frame_s':.05}
+        # Preserve the original strong test: only an original 12 dB run is strong.
+        target=events if depth>=12 and np.all(baseline[a:b]-ratio[a:b]>=12) else weak_events
+        reading={'start':round(a*.05,3),'end':round(b*.05,3),'loss_db':round(depth,1),'mid_change_db':round(lower_delta,1)}
+        if target is weak_events and any(q['start']<reading['end'] and q['end']>reading['start'] for q in events):continue
+        if reading not in target:target.append(reading)
+    return {'tested':int(valid.sum()),'events':events,'weak_events':weak_events,'frame_s':.05}
 
 
 def alignment(x, channels, rate):
@@ -153,7 +157,7 @@ def measure_window(audio, input_rate, channels):
 
 def consolidate(windows, intervals):
     """Compact actual event data, not raw audio arrays; all times absolute."""
-    out={'treble':{'tested_frames':0,'events':[],'sections':0},'alignment':{'tested_frames':0,'frames':[],'variable_sections':0,'fixed_sections':0,'sections':[]},
+    out={'treble':{'tested_frames':0,'events':[],'weak_events':[],'sections':0},'alignment':{'tested_frames':0,'frames':[],'variable_sections':0,'fixed_sections':0,'sections':[]},
          'rumble':{'sections':[]},'echo':{'tested_templates':0,'events':[]},'hiss':{'sections':[]},'surface':{'sections':[]},'wow':{'sections':[]},'dropouts':{'events':[],'tested_frames':0},'excerpts':len(windows)}
     for w,(start,duration) in zip(windows,intervals):
         a=w.get('analog') or {}; start=float(start)
@@ -161,6 +165,7 @@ def consolidate(windows, intervals):
         t=a.get('treble') or {}; al=a.get('alignment') or {}; r=a.get('rumble') or {}; e=a.get('echo') or {}
         out['treble']['tested_frames']+=t.get('tested',0); out['treble']['sections']+=bool(t.get('events'))
         out['treble']['events'] += [{**v,'start':at(v['start']),'end':at(v['end'])} for v in t.get('events',[])]
+        out['treble']['weak_events'] += [{**v,'start':at(v['start']),'end':at(v['end'])} for v in t.get('weak_events',[])]
         out['alignment']['tested_frames']+=al.get('tested',0)
         out['alignment']['frames'] += [{**v,'time':at(v['time'])} for v in al.get('frames',[])]
         out['alignment']['variable_sections']+=bool(al.get('variable')); out['alignment']['fixed_sections']+=bool(al.get('fixed'))
