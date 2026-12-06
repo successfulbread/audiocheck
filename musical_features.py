@@ -47,7 +47,7 @@ def _tempo_grid(onsets, duration):
     # Alternating sparse attacks can leave tempo octave ambiguous.
     return {'bpm':round(b,2),'matched_attacks':int(len(obs)),
             'attack_fraction':round(float(fraction[best]),3),'beat_coverage':round(float(min(coverage[best],1)),3),
-            'jitter_ms':round(float(np.sqrt(np.mean(residual**2))*1000),1)}
+            'jitter_ms':round(float(np.sqrt(np.mean(residual**2))*1000),1),'offset_s':round(float(offset),6)}
 
 
 def tempo_window(profile):

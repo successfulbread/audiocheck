@@ -1,3 +1,10 @@
+# v3.2.9 BETA — digital precision and rhythmic crackle screening
+
+- Measure sustained spectral-line stability with sub-bin interpolation, rejecting obvious mains harmonics. Multiple independent-looking lines across excerpts support digital-compatible production, not proof of an exclusively digital path.
+- Give bounded credit to precise musical beat grids; a single strong excerpt earns tentative credit. Screen suspected clicks against musical onset-derived grids at a locally measured or cross-excerpt tempo, and suppress only weak crackle evidence dominated by musical timing without quiet-passage corroboration.
+- Keep the 12-point digital budget, allocating 3 spectral, 3 quiet-noise, 3 pitch stability, 1 stereo and 2 rhythmic precision points.
+- Upload new `digital_precision.py` alongside the other updated runtime files; no new dependencies.
+
 # v3.2.8 BETA — fast sampling and historical discs
 
 - Default Standard mode uses a cheap 2 kHz stereo loudness preview, selects disjoint continuous excerpts (up to 25, 30 or 42 seconds according to file duration), prioritizes non-silent quiet passages in alternate zones and representative musical sections in the others. Native-rate fingerprint screening covers up to eight seconds per selected excerpt; no redundant full-file click scan. Deep uses the existing 25-second distributed windows plus the whole-file native-rate fingerprint and click scan. Absolute event times remain tied to their source excerpts, never stitched together.

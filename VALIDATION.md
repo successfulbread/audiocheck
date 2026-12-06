@@ -1,3 +1,9 @@
+# v3.2.9 BETA validation
+
+15 selected tests passed (new digital precision checks, musical features, harmonic RPM, fast shellac). Synthetic stable tones passed, modulated tones and a single mains harmonic did not qualify. Random clicks and quiet-passage evidence are protected from the beat exclusion.
+
+Local Standard, graphs disabled: Your Eyes 5.73 s, no optional errors; digital +1.20, vinyl 0, FM +1.50 (tentative combined Digital + FM); 23/24 clicks on the half-beat grid, 140.3 BPM with 6.7 ms jitter in one excerpt. The stable-line test did not qualify on this recording; its digital points came from rhythm. Ninon Vallin Pathé 1928 4.73 s, no optional errors; Possible Vinyl / Record +3.60, digital 0. These times exclude graph generation and upload. Live deployment, full historical suite and broad accuracy calibration not tested. Weak FM false positive remains unresolved.
+
 # v3.2.8 BETA validation
 
 Four local Standard runs with evidence graphs enabled, one BLAS thread, one run per recording. Timings include plotting but not uploading or browser rendering. The initial benchmark preceded the final narrow historical-band correction preserving the existing 85 RPM tape gate; later changes were UI labels and documentation. These are indicative local results, not Streamlit guarantees.

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.8 BETA: measured recording-path evidence.
+"""AudioCheQ v3.2.9 BETA: measured recording-path evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -19,6 +19,7 @@ import numpy as np
 from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
 from granular_crackle import measure_crackle
+from digital_precision import tonal_precision, summarize as summarize_precision
 from evidence_policy import validate_click_rotation, harmonic_ratio
 from musical_features import tempo_window, tempo_summary, key_window, key_summary, signal_window, signal_summary
 from file_history import inspect_file
@@ -33,7 +34,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.2.8 BETA"
+ANALYZER_VERSION = "3.2.9 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2307,6 +2308,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         music_profile=guarded("musical onset screening",lambda:onset_profile(audio),{})
         bandwidth_feature=guarded("audio bandwidth",lambda:_bandwidth_window(audio,metadata["input_rate"]),None)
         analyzed.append({
+            "digital_lines":guarded("spectral line precision",lambda:tonal_precision(audio,SAMPLE_RATE),{}),
             "music_tempo":guarded("tempo estimate",lambda:tempo_window(music_profile),{}),
             "music_key":guarded("musical key",lambda:key_window(audio,SAMPLE_RATE,(tuning.get("metrics") or {}).get("deviation_cents",0)),{}),
             "music_signal":guarded("additional signal measurements",lambda:signal_window(audio,metadata["channels"],SAMPLE_RATE),{}),
@@ -2445,6 +2447,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     for block in rotation['full_file_screen']:block.pop('music_block',None)
     _combine_rotation_evidence(rotation)
     rotation['musical_tempo']=guarded('tempo summary',lambda:tempo_summary(analyzed,rotation),{})
+    analog_data['digital_precision']=guarded('digital precision summary',lambda:summarize_precision(analyzed,rotation['musical_tempo']),{})
     rotation['rotation_validation']=validate_click_rotation(rotation)
     if rotation['rotation_validation']['status']=='tentative':
         rotation.update(certainty='Tentative',display_only_guess=True)

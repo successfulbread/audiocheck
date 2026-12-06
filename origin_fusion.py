@@ -311,6 +311,13 @@ def digital_origin_evidence(response, metadata, stereo, phase, wow, hiss, analog
     check('digital_filter',1.,'A repeatable steep upper-band filter in a lossless file is compatible with digital filtering or earlier processing; the original recording medium remains uncertain.',
           lossless and not response.get('sample_rate_limited') and not response.get('encoder_lowpass_khz') and _number(response.get('nyquist_khz'),0)>=21 and len(edges)>=2 and len(edges)>=math.ceil(len(features)/2) and max(centers,default=0)-min(centers,default=0)<=.25,
           f'{len(edges)} qualifying sharp 18–19.5 kHz edges in {len(features)} excerpts; stored codec {codec or "unknown"}.')
+    precision=analog.get('digital_precision') or {}
+    line_count=precision.get('qualifying_line_excerpts',0)
+    check('digital_lines',1.5,'Multiple sustained musical spectral lines show exceptionally small pitch variation; stable synthesizers and digital production are compatible, but clean analogue transfers may preserve them.',line_count>=2,
+          f"{line_count}/{precision.get('tested_excerpts',0)} excerpts have multiple distinct precise lines; threshold 0.45 cents RMS and 1.6 cents peak-to-peak. " + '; '.join(f"{v['hz']} Hz: {v['rms_cents']} cents RMS" for row in precision.get('lines',[]) for v in row.get('examples',[])[:2]))
+    tm=precision.get('tempo_metrics') or {}
+    check('digital_rhythm',1.5,'Exceptionally consistent musical timing supports sequenced or clocked production; a later analogue transfer remains possible.',precision.get('precise_rhythm'),
+          f"Tempo spread {tm.get('tempo_spread_percent','unavailable')}%; grid jitter {tm.get('grid_jitter_ms','unavailable')} ms; {tm.get('matched_attacks',0)} matched attacks.")
     return checks
 
 
@@ -319,11 +326,12 @@ def digital_origin_evidence(response, metadata, stereo, phase, wow, hiss, analog
 # decoded/technical signatures retain a larger ceiling for their specificity.
 FAMILIES = {
     'Mechanical rotation': ('rotation','mechanical_rotation'),
-    'Tape transport / pitch stability': ('wow','dropouts','treble','tape_corroboration','digital_stability'),
+    'Tape transport / pitch stability': ('wow','dropouts','treble','tape_corroboration','digital_stability','digital_lines'),
     'Surface / quiet noise': ('crackle','hiss','rumble','digital_floor'),
     'Frequency response': ('bandwidth','digital_highs','digital_filter'),
     'Broadcast fingerprints': ('pilot','rds','notch','pilot_notch','tv','am_whistle','am_stereo'),
     'Stereo / channel behaviour': ('alignment','phase','digital_stereo','fm_reception'),
+    'Rhythm / timing precision': ('digital_rhythm',),
     'Consistency adjustments': ('conflict','digital_conflict'),
 }
 TEST_FAMILY={test:family for family,tests in FAMILIES.items() for test in tests}
@@ -335,7 +343,7 @@ FAMILY_BUDGETS={
     'FM radio': {'Frequency response':4,'Broadcast fingerprints':7,'Stereo / channel behaviour':1},
     'AM radio': {'Frequency response':8,'Broadcast fingerprints':4},
     'TV / Video signal': {'Broadcast fingerprints':12},
-    'Digital source': {'Frequency response':4,'Surface / quiet noise':4,'Tape transport / pitch stability':2,'Stereo / channel behaviour':2},
+    'Digital source': {'Frequency response':3,'Surface / quiet noise':3,'Tape transport / pitch stability':3,'Stereo / channel behaviour':1,'Rhythm / timing precision':2},
 }
 
 # Rescale detector ranges where a single raw test could saturate its family
@@ -431,6 +439,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # A record's random surface crackle AND recurring RPM-related clicks are
     # strong, complementary clues; do not count percussion as conclusive.
     analog = analog or {}
+    precision=analog.get('digital_precision') or {}
     s = str(surface.get('result', '')).lower()
     if surface.get('certainty') in USABLE and 'crackle' in s and not s.startswith('no '):
         w = 7.0 if surface['certainty'] in CONFIRMED else 4.0 if surface['certainty']=='Possible' else 1.2
@@ -442,6 +451,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         corroborated=quiet>=3 and crackly>=14 and (quiet_sections>=2 or quiet_clicks>=2)
         if surface['certainty']=='Tentative' and corroborated: w=3.5 if quiet>=5 and quiet_sections>=2 else 2.5
         why=(' Repeated crackly quiet frames give limited additional support, even without an established repeating click.' if surface['certainty']=='Tentative' and corroborated else '')
+        if surface.get('certainty')=='Tentative' and precision.get('music_dominated_clicks') and quiet_clicks==0 and quiet<3 and not valid_rotation:
+            w=0.;screens=precision.get('click_screens',[])
+            why+=f" {sum(v.get('matched',0) for v in screens)} of {sum(v.get('clicks',0) for v in screens)} screened clicks follow the musical beat grid; no independent quiet-passage click support."
         # Both detectors use short impulses; discount overlap, not the RPM fit.
         if valid_rotation and rotation.get('certainty') in CONFIRMED: w *= .75
         add('Vinyl / Record', w, 'Disc-like impulsive noise or granular crackle was measured; percussion and other noise can imitate it.'+why,
@@ -906,13 +918,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     spectral=[v for v in qualified if v['test'] in ('digital_highs','digital_filter')]
     distinct=[v for v in qualified if v['test'] not in ('digital_highs','digital_filter')]
     if spectral:distinct.append(max(spectral,key=lambda v:v['available_points']))
-    corroborated=len(distinct)>=2 and any(v['test'] in ('digital_highs','digital_floor') for v in distinct)
+    corroborated=len({TEST_FAMILY[v['test']] for v in distinct})>=2 and any(v['test'] in ('digital_highs','digital_floor','digital_lines','digital_rhythm') for v in distinct)
     applied={v['test'] for v in distinct}
     for v in digital_checks:
         # Full strength digital clues can use up to 12 points across four
         # families; an isolated/uncorroborated clue gets a quarter of that.
-        v['available_points']*=2
-        v['applied_points']=round(v['available_points']*(1 if corroborated else .25),2) if v['test'] in applied else 0.
+        v['available_points']=min(v['available_points']*2,FAMILY_BUDGETS['Digital source'][TEST_FAMILY[v['test']]])
+        v['applied_points']=round(v['available_points']*(1 if corroborated else .5 if v['test'] in ('digital_lines','digital_rhythm') else .25),2) if v['test'] in applied else 0.
         if v['applied_points']:
             add('Digital source',v['applied_points'],v['reason'],test=v['test'])
     digital_note=('Measured digital-compatible properties agree; they do not establish a digital original.' if corroborated else
@@ -1024,6 +1036,10 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     codec=str(metadata.get('codec','')).lower()
     if (codec.startswith('pcm_') or codec in ('flac','alac','wavpack','ape')) and not response.get('sample_rate_limited') and not response.get('encoder_lowpass_khz') and _number(response.get('nyquist_khz'),0)>=21 and not any(e['test']=='digital_highs' and e['points']>0 for e in contributions[D]) and any(18<=_number(v.get('extended_edge_khz'),0)<=19.5 and _number(v.get('extended_edge_drop_db'),0)>=22 for v in fs):
         weak(D,'digital_filter',.4,'Measured upper-band filter below the lossless file ceiling; weak digital-processing clue.')
+    if precision.get('local_precise_rhythm'):
+        weak(D,'digital_rhythm',1.2,'A well-populated musical beat grid in one excerpt has very low timing error; tentative sequenced-production clue.')
+    if precision.get('qualifying_line_excerpts',0)>=1:
+        weak(D,'digital_lines',.75,'Multiple stable musical spectral lines in one excerpt; tentative precision clue.')
     # A weak-only digital score must still respect strong contrary signatures.
     if not qualified and any(e['points']>0 for e in contributions[D]):
         if strong_disc or valid_rotation or variable:
@@ -1074,7 +1090,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             'FM radio':('bandwidth','pilot','rds','notch','fm_reception','pilot_notch'),
             'AM radio':('bandwidth','am_whistle','am_stereo'),
             'TV / Video signal':('tv',),
-            'Digital source':('digital_highs','digital_filter','digital_floor','digital_stability','digital_stereo'),
+            'Digital source':('digital_highs','digital_filter','digital_floor','digital_stability','digital_stereo','digital_lines','digital_rhythm'),
         }.get(stage,())
         # Tiny nonspecific cross-medium contributions (e.g. 0.5 wow) do
         # not establish a physical stage. FM/AM bandwidth gates still apply.
@@ -1085,7 +1101,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if stage=='Digital source':
             # A digital file or one isolated property is not a digital stage.
             return (sum(v['positive']>0 for v in buckets[stage].values())>=2
-                    and any(c['test'] in ('digital_highs','digital_floor','digital_stability') and c['points']>=.65 for c in qualifying)
+                    and any(c['test'] in ('digital_highs','digital_floor','digital_stability','digital_lines','digital_rhythm') and c['points']>=.65 for c in qualifying)
                     and sum(c['points'] for c in qualifying)>=2)
         return any(c['points']>=.75 for c in qualifying) or sum(c['points'] for c in qualifying)>=1.5
 
@@ -1117,7 +1133,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if stage=='FM radio':
             return pts>=.75 and (has(stage,('pilot','rds'),.5) or has(stage,('notch','pilot_notch','fm_reception'),.35) or (fm_gate and fm_codec_category not in ('encoder_match','codec_band_match','codec_adaptive') and has(stage,('bandwidth',),1.)))
         if stage=='AM radio':return pts>=.65 and am_gate
-        if stage=='Digital source':return pts>=.65 and has(stage,('digital_highs','digital_floor','digital_stability'),.65)
+        if stage=='Digital source':return pts>=.65 and has(stage,('digital_highs','digital_floor','digital_stability','digital_lines','digital_rhythm'),.65)
         return False
     selected=[]
     tentative_only=set()
