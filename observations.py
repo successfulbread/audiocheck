@@ -78,7 +78,11 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
     rotations = [w['vinyl'] for w in windows if w.get('vinyl')]
     nominal=(found.get('Vinyl rotation') or {}).get('nominal_rpm')
     if nominal is not None: rotations=[v for v in rotations if v.get('rpm')==nominal]
-    if rotations:
+    periodic=(found.get('Vinyl rotation') or {}).get('periodic_click_family') or {}
+    from periodic_clicks import blocks_physical_timing
+    if periodic and blocks_physical_timing(found.get('Vinyl rotation') or {}):
+        add('Vinyl rotation', f"{periodic['matched_clicks']} detected clicks follow precise local {periodic['period_s']:.6f} s timing; physical RPM and percussion origin remain unconfirmed. No timing-based media points.")
+    elif rotations:
         top = max(rotations, key=lambda x: x.get('score', 0))
         add('Vinyl rotation',
             f'Accepted click-period matches in {len(rotations)}/{count} excerpts; '

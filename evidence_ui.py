@@ -3,6 +3,7 @@ import html
 import math
 import re
 from origin_fusion import record_speed_nominal, cassette_noise_candidates, harmonic_rotation_preference
+from periodic_clicks import blocks_physical_timing
 
 
 def esc(value):
@@ -112,6 +113,9 @@ def preferred_harmonic(item):
 
 def rotation_assessment(item):
     """Presentation-only synthesis; never modify the underlying engine evidence."""
+    family=item.get("periodic_click_family") or {}
+    if blocks_physical_timing(item):
+        return {"rpm":family["measured_rpm"],"nominal":None,"choice":"Other RPM","certainty":"Tentative","headline":f"Clock-like click pattern at {family['measured_rpm']:.2f} RPM equivalent — source unconfirmed","method":"Observed periodic clicks","conflict":False,"clock_like":True,"click_rpm":family["measured_rpm"],"noise_rpm":None,"event_rpm":None,"difference":None}
     texture=item.get('surface_rotation') or {}
     nominal,fits=_selected_rotation_fits(item)
     clean=[v for v in fits if not v.get('rhythm_like')]
@@ -178,7 +182,7 @@ def prefer_record_diagram(item):
 
 def displayed_cassette_candidate(item):
     """Single source for the diagram and its prominently displayed measured rate."""
-    if prefer_record_diagram(item):return None
+    if blocks_physical_timing(item) or prefer_record_diagram(item):return None
     mech=item.get('mechanical_interpretation') or {}
     candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item)
     harmonic=preferred_harmonic(item)
@@ -337,6 +341,10 @@ def surface_rotation_html(texture, *, event_only=False):
 def rotation_graph_html(item):
     _,selected=_selected_rotation_fits(item)
     graph=''
+    family=item.get('periodic_click_family') or {}
+    if blocks_physical_timing(item):
+        for i,r in enumerate(family.get('runs',[]),1):
+            graph+=click_alignment_html({'period_s':r['period_s'],'click_times_s':r['click_times_s'],'phase_groups':[{'click_times_s':r['click_times_s'],'revolutions':r['cycles']}]},inner=True,label=f'Observed periodic clicks — run {i}')
     # Display one clear run per selected excerpt/fit using the shared layout.
     for fit in sorted(selected,key=lambda v:v.get('start_seconds') or 0):
         title='Matched click locations — musical rhythm suspected' if fit.get('rhythm_like') else 'Matched click locations'
@@ -371,6 +379,18 @@ def rotation_html(item, compact=False, show_graph=True):
     texture=item.get('surface_rotation') or {}
     nominal,selected=_selected_rotation_fits(item)
     output=''
+    family=item.get('periodic_click_family') or {}
+    if family:
+        rows=[(timestamp(r['start_seconds']),timestamp(r['end_seconds']),str(r['events']),f"{r['period_s']:.6f}",f"{r['rms_ms']:.2f}",str(r['missing_cycles']), f"{r['music_screen']['music_onset_fraction']*100:.0f}% ({r['music_screen']['checked_events']} checked)" if r['music_screen'].get('checked_events') else 'Not checked', f"{r['music_screen']['sharp_fraction']*100:.0f}%" if r['music_screen'].get('checked_events') else 'Not checked') for r in family['runs']]
+        note=f"{family['matched_clicks']} of {family['total_clicks']} detected clicks form {len(rows)} precise local timing run(s); {family['period_s']:.6f} s per cycle. The measured repeat rate is not a verified physical RPM. "
+        if family['phase_changes_ms']:note+='Phase shift(s) between runs: '+', '.join(f'{x:+.1f} ms' for x in family['phase_changes_ms'])+'. '
+        if family['music_checked']:note+=f"{family['music_onset_fraction']*100:.0f}% of {family['music_checked']} waveform-screened clicks coincide with musical attacks. "
+        else:note+='Musical-onset screening was unavailable for these clicks. '
+        note+=family['music_status']+'. A clock-like disturbance, drum machine, percussion or mechanical source can produce regular timing.'
+        output+=heading('Clock-like click timing',note,table(('Start','End','Clicks','Cycle (s)','RMS jitter (ms)','Missing cycles','Musical onset overlap','Sharp impulses'),rows))
+        output+=heading('Interpretation', 'Timing precision alone cannot exclude percussion, especially programmed drums. Compare waveform attacks, local musical onset alignment and continuity through rhythm changes. No roller diameter is inferred from this timing alone.')
+        if family['related_rates']:
+            output+=heading('Related measured rates','These may be subdivisions or multiples of the same timing pattern; no extra origin points.',table(('Method','Measured RPM equivalent','Rate ratio'),[(r['method']+(f" (excerpt {r['excerpt']})" if r.get('excerpt') else ''),f"{r['rpm']:.2f}",f"{r['ratio']:.3g}:1") for r in family['related_rates']]))
     agreement=item.get('rotation_agreement') or {}
     if agreement.get('measurements'):
         measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())
@@ -381,7 +401,8 @@ def rotation_html(item, compact=False, show_graph=True):
     if agreement.get('harmonic_pairs'):output+=heading('Harmonic alternatives','Related rates are not independent agreement; more than one defect per turn or multiple copying stages may explain them.')
     if item.get('standard_texture_check'):
         base=item['standard_texture_check']
-        output+=heading('Standard-excerpt noise cross-check',f"{base['measured_rpm']:.2f} RPM in {base['matched_sections']}/{base['tested_sections']} standard excerpts. "+('Additional excerpts suggest a competing interval; neither is confirmed.' if item.get('standard_texture_conflict') else 'The same excerpts are included in deep analysis, not counted again.'))
+        related=any(v['method']=='Standard noise cross-check' for v in family.get('related_rates',[]))
+        output+=heading('Standard-excerpt noise cross-check',f"{base['measured_rpm']:.2f} RPM in {base['matched_sections']}/{base['tested_sections']} standard excerpts. "+('Related to the observed click rate; not a separate physical speed.' if related else 'Additional excerpts suggest a competing interval; neither is confirmed.' if item.get('standard_texture_conflict') else 'The same excerpts are included in deep analysis, not counted again.'))
     screened=[v for v in (item.get('speed_trials') or [])+(item.get('click_matches') or [])+(item.get('rhythm_rejected_fits') or []) if (v.get('musical_screen') or {}).get('checked_events')]
     rejected=item.get('rhythm_rejected') or []
     if screened or rejected:
@@ -398,7 +419,7 @@ def rotation_html(item, compact=False, show_graph=True):
             notes.append('Noise patterns rejected for musical rhythm: '+', '.join(f'{method} at {rpm:g} RPM' for method,rpm in values[:8])+'.')
         output+=heading('Musical rhythm interference',' '.join(notes))
     mech=item.get('mechanical_interpretation') or {}
-    if mech:
+    if mech and not blocks_physical_timing(item):
         explanation=('Close standard record speed and qualifying disc evidence support vinyl.' if any(mech.get(k) for k in ('click_record','event_record','texture_record')) else 'No confirmed record rotation; weaker timing evidence may still contribute.')
         if mech.get('roller_candidate') and not prefer_record_diagram(item):
             explanation+=f" Possible cassette roller mechanism: at normal compact-cassette tape speed this interval corresponds to an effective roller diameter of {mech['roller_diameter_mm']:.1f} mm, assuming one disturbance per revolution. This does not identify the component or tape position."
@@ -435,7 +456,7 @@ def rotation_html(item, compact=False, show_graph=True):
     elif event:output+=heading('Continuous noise check','No corroborating autocorrelation pattern was established. The event-only result remains tentative.')
     if not selected and not texture and not event:
         output+='<p>No sufficiently consistent click spacing was selected for an RPM estimate.</p>'
-    elif not selected:
+    elif not selected and not family:
         output+='<p>No separate repeating click sequence was established.</p>'
     if not compact and show_graph:output+=rotation_graph_html(item)
     if compact:

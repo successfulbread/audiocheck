@@ -1,3 +1,7 @@
+# v3.4.4 BETA — periodic click families
+
+Recognize dense, millisecond-accurate local click trains, group measured related noise rates and report phase changes and waveform/onset screening. A clock-like pattern remains a tentative origin clue, not a verified physical RPM or cassette roller. Related ambiguous timing is withheld from origin and playback-speed scoring; unrelated validated RPM fits remain eligible. See CALIBRATION_V344.md. Install the matching update files, including the new periodic_clicks.py, and reboot Streamlit.
+
 # v3.4.3 BETA — dark theme and tentative pilot display
 
 Stable near-19 kHz pilot-like observations are shown as tentative when they pass the revised residual screen. Unverified residuals still earn no FM origin points. Dark navy surfaces, light text, amber tentative cards and neutral slate NIL cards are used throughout the app and mobile uploader. Install the hidden `.streamlit/config.toml` as well. Fourteen targeted tests passed; live Streamlit and real recording retests were not performed.

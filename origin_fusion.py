@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 from math import isfinite
+from periodic_clicks import timing_for_origin, blocks_physical_timing
 from evidence_policy import MEDIUM, BROADCAST, TV, stage_groups, harmonic_ratio, measured_harmonic_candidates
 
 LABELS = ('Vinyl / Record', 'Cassette / Tape', 'FM radio', 'AM radio',
@@ -42,6 +43,7 @@ def record_speed_nominal(rpm):
 def record_speed_reference(rotation):
     """Only a measured click fit near a standard can imply record speed."""
     r=rotation or {}; m=r.get('metrics') or {}
+    if blocks_physical_timing(r):return False
     nominal=_number(r.get('nominal_rpm'),_number(m.get('nominal_rpm')))
     measured=_number(m.get('measured_rpm'))
     standard=record_speed_nominal(measured)
@@ -53,6 +55,7 @@ def record_speed_reference(rotation):
 
 def cassette_noise_candidates(rotation):
     """Preserve each physically plausible nonstandard noise fit, even if another fit disagrees."""
+    if blocks_physical_timing(rotation):return []
     candidates=[]
     for kind,key in (('bursts','event_rotation'),('texture','surface_rotation')):
         fit=rotation.get(key) or {}; rpm=_number(fit.get('measured_rpm'))
@@ -126,7 +129,7 @@ def mechanical_rotation_evidence(rotation, surface=None, analog=None, wow=None):
 
     Noise repetition alone cannot identify a record or a cassette component.
     """
-    r=rotation or {}; surface=surface or {}; analog=analog or {}; wow=wow or {}
+    r=timing_for_origin(rotation or {}); surface=surface or {}; analog=analog or {}; wow=wow or {}
     event=r.get('event_rotation') or {}; texture=r.get('surface_rotation') or {}
     m=r.get('metrics') or {}; agreement=r.get('rotation_agreement') or {}
     nominal=record_speed_nominal(m.get('measured_rpm'))
@@ -455,7 +458,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         weight = round(float(weight), 2)
         contributions[which].append({"points":round(float(weight),2),"reason":reason,"strength":strength,"test":test})
 
-    rotation = rotation or {}
+    if blocks_physical_timing(rotation or {}):
+        context.append("Clock-like click timing is not attributed to a physical recording medium; related timing is excluded from origin and playback-speed scoring.")
+    rotation = timing_for_origin(rotation or {})
     surface = surface or {}
     broadcast = broadcast or {}
     pilot = pilot or {}

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.3 BETA: measured origin evidence.
+"""AudioCheQ v3.4.4 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -18,6 +18,7 @@ import time
 import numpy as np
 from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
+from periodic_clicks import apply as apply_periodic_clicks, blocks_physical_timing
 from granular_crackle import measure_crackle
 from calibration_evidence import under_music_floor, prior_filter_history, upper_band_character
 from digital_precision import measure_precision, repeated_waveforms, summarize as summarize_precision
@@ -35,7 +36,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.4.3 BETA"
+ANALYZER_VERSION = "3.4.4 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2548,7 +2549,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         texture['ambiguous']=True
         texture['certainty']='Tentative'
     guarded("full-file click fitting",lambda:_recover_click_rotation(rotation,metadata['duration']),None)
-    rotation.pop('full_file_music_blocks',None);rotation.pop('excerpt_music_blocks',None)
+    periodic_music_blocks=rotation.pop('full_file_music_blocks',None) or rotation.get('excerpt_music_blocks',[])
+    rotation.pop('excerpt_music_blocks',None)
     for block in rotation['full_file_screen']:block.pop('music_block',None)
     _combine_rotation_evidence(rotation)
     rotation['musical_tempo']=guarded('tempo summary',lambda:tempo_summary(analyzed,rotation),{})
@@ -2589,6 +2591,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         rotation['detail']+=' '+rotation['rotation_validation']['detail']
     from rhythm_screen import reject_tempo_noise_rotation
     reject_tempo_noise_rotation(rotation)
+    guarded("clock-like click family",lambda:apply_periodic_clicks(rotation,periodic_music_blocks),None)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Broaden shifted technical searches only when another qualified timing
     # family independently predicts the shifted frequency. Never alter RPM.
@@ -2648,7 +2651,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.
     had_click_fit=bool(rotation.get('click_matches'))
-    _finish_rpm_guess(rotation,source)
+    if not blocks_physical_timing(rotation):_finish_rpm_guess(rotation,source)
     if not had_click_fit and rotation.get('click_matches'):_combine_rotation_evidence(rotation)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Finalization adds display metrics only; the validated speed reference is unchanged.

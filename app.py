@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.3 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.4.4 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,8 +10,8 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.4.3 BETA"
-REQUIRED_ENGINE_VERSION = "3.4.3 BETA"
+APP_VERSION = "3.4.4 BETA"
+REQUIRED_ENGINE_VERSION = "3.4.4 BETA"
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spec
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.4.3 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.4.4 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.4.3 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.4.4 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.4.3 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.4.4 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.4.3 BETA package if your v3.4.3 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.4.4 BETA package if your v3.4.4 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -364,7 +364,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.3 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.4 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -866,12 +866,12 @@ def card(label, item, key=None, evidence_plots=None):
         if positive:
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
-        add_metric('Preferred measured RPM' if rpm_view.get('harmonic_preference') else 'Primary measured RPM',rpm_view['rpm'],'{:.2f} RPM')
+        add_metric('Repeat rate (RPM equivalent)' if rpm_view.get('clock_like') else 'Preferred measured RPM' if rpm_view.get('harmonic_preference') else 'Primary measured RPM',rpm_view['rpm'],'{:.2f} RPM')
         if rpm_view.get('harmonic_preference'):
             add_metric('Related measured RPM',rpm_view['harmonic_preference']['anchor']['rpm'],'{:.2f} RPM')
         if cassette_view and (not rpm_view['rpm'] or abs(cassette_view['rpm']/rpm_view['rpm']-1)>.02):
             add_metric('Cassette candidate (tentative)',cassette_view['rpm'],'{:.2f} RPM')
-        if rpm_view['rpm']:add_metric('Seconds per turn',60/rpm_view['rpm'],'{:.4f} s')
+        if rpm_view['rpm']:add_metric('Seconds per cycle' if rpm_view.get('clock_like') else 'Seconds per turn',60/rpm_view['rpm'],'{:.4f} s')
         if rpm_view.get('difference') is not None:add_metric('Difference from standard',rpm_view['difference'],'{:+.2f}%')
     elif key == 'Wow and flutter':
         add_metric('Wobble RMS',m.get('rms_cents'),'{:.2f} cents')
@@ -981,6 +981,7 @@ def card(label, item, key=None, evidence_plots=None):
         rpm_graph=rotation_graph_html(item)
         if rpm_view['rpm']:
             note='Measured using '+rpm_view['method'].lower()+'. '
+            if rpm_view.get('clock_like'):note+='Strong local timing; physical origin remains unconfirmed. Percussion cannot be excluded. '
             if rpm_view.get('harmonic_preference'):note+='Matching burst and texture rates favour this measured harmonic; the related rate remains a plausible alternative. '
             elif cassette_view and cassette_view.get('harmonic_alternative'):note+='The primary and cassette candidate rates are harmonically related; a disc is not established. '
             if rpm_view.get('nominal') is not None:note+='The standard speed is an interpretation, not a measured original speed. '
@@ -990,7 +991,7 @@ def card(label, item, key=None, evidence_plots=None):
             elif mech.get('cassette_candidate') and not prefer_record_diagram(item):note+='Possible cassette mechanism; repetition alone does not establish the source. '
             if mech and not any(mech.get(k) for k in ('click_record','event_record','texture_record')):note+='No confirmed record rotation. '
             if rpm_view['conflict']:note+='The timing fits disagree or have competing speeds; the result is tentative. '
-            elif rpm_view['certainty']=='Tentative':note+='The evidence is not strong enough for a clear finding. '
+            elif rpm_view['certainty']=='Tentative' and not rpm_view.get('clock_like'):note+='The evidence is not strong enough for a clear finding. '
             if rpm_view.get('click_rpm') and rpm_view.get('noise_rpm'):note+=f"Clicks: {rpm_view['click_rpm']:.2f} RPM; surface noise: {rpm_view['noise_rpm']:.2f} RPM. "
             if not rpm_view.get('click_rpm'):note+='No confirmed repeating click sequence. '
             if rpm_view.get('event_rpm'):note+=f"Event-first noise fit: {rpm_view['event_rpm']:.2f} RPM. "
@@ -1349,7 +1350,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.3 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.4 BETA deployment completes.')
     if meta.get("analysis_mode"):
         st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)
