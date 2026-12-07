@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.0 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.4.1 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.4.0 BETA"
-REQUIRED_ENGINE_VERSION = "3.4.0 BETA"
-st.set_page_config(page_title="AudioCheQ v3.4.0 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.4.1 BETA"
+REQUIRED_ENGINE_VERSION = "3.4.1 BETA"
+st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.4.0 BETA | Audio provenance analysis
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.4.0 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.4.1 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.4.0 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.4.1 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.4.0 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.4.1 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.4.0 BETA package if your v3.4.0 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.4.1 BETA package if your v3.4.1 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -229,19 +229,22 @@ html, body, .stApp{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-ser
 .ac-cassette-notes{display:grid;gap:5px;}
 .ac-cassette-note{font-size:.78rem;line-height:1.45;}
 
-:root {color-scheme:light; --ac-ink:#17212B; --ac-muted:#3C4C5A; --ac-page:#F4F6F8; --ac-surface:#FFFFFF; --ac-line:#B7C5CF; --ac-accent:#176B70; --ac-teal:#D7EEEC; --ac-blue:#E0EBF5; --ac-amber:#FFF0D4; --ac-gray:#EDF1F4;}
+:root {color-scheme:light; --ac-ink:#17212B; --ac-muted:#3C4C5A; --ac-page:#F7FAFF; --ac-surface:#FFFFFF; --ac-line:#AABFDB; --ac-accent:#1463C6; --ac-teal:#BDF4DE; --ac-blue:#CDE7FF; --ac-amber:#FFE6A0; --ac-gray:#EEF1FA;}
 html,body,.stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"] {background:var(--ac-page)!important;color:var(--ac-ink)!important;color-scheme:light;}
 .stApp :is(h1,h2,h3,h4,h5,h6,p,label,small,summary,caption,li,th,td,[data-testid="stMarkdownContainer"],[data-testid="stCaptionContainer"],[data-testid="stWidgetLabel"],[data-testid="stText"],[data-testid="stAlertContentText"]) {color:var(--ac-ink)!important;}
 .stApp :is(a,a *) {color:#164F65!important;}
-.ac-hero {background:var(--ac-surface);border:1px solid var(--ac-line);border-top:5px solid var(--ac-accent);box-shadow:0 3px 12px #17212B0B;}
+.ac-hero {background:linear-gradient(120deg,#D9F2FF 0%,#E9DEFF 63%,#FFF1B8 100%);border:1px solid #9DBDE6;border-top:5px solid #356AD8;box-shadow:0 4px 16px #284A8415;}
 .ac-brand,.ac-brand span,.ac-tagline,.ac-intro,.ac-build,.ac-heading,.ac-meta,.ac-step,.ac-analysis-build,.ac-foot,.ac-file-waiting {color:var(--ac-ink)!important;text-shadow:none;}
-.ac-hero-mark {opacity:.16!important;}
+.ac-hero-mark {opacity:.28!important;}
+.ac-hero .ac-brand span {color:#1656AD!important;}
+.ac-hero .ac-brand {margin:0 0 8px;font-size:clamp(2.3rem,6vw,3.4rem);}
+.ac-hero .ac-intro + .ac-intro {margin-top:8px;}
 .ac-card,.ac-card * {color:var(--ac-ink)!important;}
 .ac-card {background:var(--ac-surface);border:1px solid var(--ac-line);box-shadow:0 2px 8px #17212B0B;}
-.ac-card.strong {border-left:5px solid #26776E;}
-.ac-card.good {border-left:5px solid #4A779C;}
-.ac-card.maybe {border-left:5px solid #AE792C;}
-.ac-card.none {border-left:5px solid #8796A3;}
+.ac-card.strong {background:#D9FBEA;border:1px solid #64C7A1;border-left:6px solid #087F5B;}
+.ac-card.good {background:#E0F0FF;border:1px solid #82BAF2;border-left:6px solid #1463C6;}
+.ac-card.maybe {background:#FFF3D0;border:1px solid #E7BA57;border-left:6px solid #B56A00;}
+.ac-card.none {background:#F1EEFC;border:1px solid #C4B8E7;border-left:6px solid #7967B0;}
 .ac-pill,.ac-choice,.ac-source-alternatives span,.ac-cassette-badge {background:var(--ac-gray);border:1px solid var(--ac-line);}
 .ac-card.strong .ac-pill,.ac-choice.ac-chosen {background:var(--ac-teal);border-color:#6C9C98;}
 .ac-card.good .ac-pill,.ac-card.good .ac-choice.ac-chosen {background:var(--ac-blue);border-color:#84A1BC;}
@@ -257,14 +260,14 @@ html,body,.stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"] {ba
 .ac-data-table th,.ac-card.none .ac-data-table th {background:#E0E8EE!important;color:var(--ac-ink)!important;}
 .ac-data-table tr:nth-child(even),.ac-card.none .ac-data-table tr:nth-child(even) {background:#F1F5F8!important;}
 .ac-data-table td {border-color:#D5DFE6!important;}
-.stApp :is(button,a[role="button"],[role="button"]):not([data-baseweb="tab"]) {background:#E4EAF0!important;color:var(--ac-ink)!important;border-color:#92A4B2!important;border-radius:9px;min-height:40px;padding:8px 12px;}
+.stApp :is(button,a[role="button"],[role="button"]):not([data-baseweb="tab"]) {background:#DCEBFF!important;color:var(--ac-ink)!important;border-color:#8FB9E8!important;border-radius:9px;min-height:40px;padding:8px 12px;}
 .stApp :is(button,a[role="button"],[role="button"]) :is(p,span,div,small,strong,svg) {color:var(--ac-ink)!important;opacity:1!important;}
-.stApp :is([data-testid="stBaseButton-primary"],button[kind="primary"],[data-testid="stFormSubmitButton"] button):not(:disabled):not([aria-disabled="true"]) {background:var(--ac-teal)!important;border-color:#699C97!important;}
-.stApp :is(button,a[role="button"]):not([data-baseweb="tab"]):hover {background:#CFE1E7!important;color:var(--ac-ink)!important;}
-.stApp :is(button,a[role="button"]):not([data-baseweb="tab"]):active {background:#BFD9DD!important;}
+.stApp :is([data-testid="stBaseButton-primary"],button[kind="primary"],[data-testid="stFormSubmitButton"] button):not(:disabled):not([aria-disabled="true"]) {background:#9FE8C9!important;border-color:#2C9C77!important;}
+.stApp :is(button,a[role="button"]):not([data-baseweb="tab"]):hover {background:#BFDFFF!important;color:var(--ac-ink)!important;}
+.stApp :is(button,a[role="button"]):not([data-baseweb="tab"]):active {background:#A8CEF7!important;}
 .stApp :is(button:disabled,button[aria-disabled="true"],a[aria-disabled="true"]),.stApp :is(button:disabled,button[aria-disabled="true"],a[aria-disabled="true"]) * {color:#3C4C5A!important;opacity:1!important;}
 .stApp :is(button:disabled,button[aria-disabled="true"],a[aria-disabled="true"]):not([data-baseweb="tab"]) {background:#E5E9ED!important;border-color:#A7B5C1!important;}
-.stApp :is(button,a,input,textarea,summary):focus-visible {outline:3px solid #176B70!important;outline-offset:2px;}
+.stApp :is(button,a,input,textarea,summary):focus-visible {outline:3px solid #1463C6!important;outline-offset:2px;}
 .stTabs [data-baseweb="tab"],.stTabs [data-baseweb="tab"] * {color:var(--ac-ink)!important;background:transparent!important;}
 .stTabs [aria-selected="true"] {background:var(--ac-teal)!important;border-bottom:3px solid var(--ac-accent);}
 [data-testid="stFileUploader"],[data-testid="stFileUploader"] section {background:var(--ac-surface)!important;border-color:var(--ac-line)!important;}
@@ -280,6 +283,30 @@ html,body,.stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"] {ba
 .ac-origin-list {margin:8px 0 0;padding-left:22px;line-height:1.6;font-size:.88rem;}
 .ac-origin-list li {padding:3px 0;}
 .ac-data-section:has(> .ac-origin-stages){display:none;}
+
+/* Explicit status surfaces and framework controls: dark ink on light fills. */
+.ac-status {display:flex;align-items:flex-start;gap:10px;padding:13px 15px;margin:8px 0 12px;border-radius:12px;border:1px solid #62B88E;border-left:5px solid #087F5B;background:#D8FAE8;color:#123A29!important;font-size:.95rem;font-weight:650;line-height:1.45;}
+.ac-status * {color:#123A29!important;}
+.ac-status-icon {font-size:1.15rem;line-height:1.2;flex:none;}
+.ac-status--info {background:#DCEEFF;border-color:#8DBBF0;border-left-color:#1463C6;color:#173B68!important;}
+.ac-status--info * {color:#173B68!important;}
+.stApp [data-testid="stAlert"],.stApp [data-testid="stAlert"] [data-baseweb="notification"],.stApp [data-testid="stAlert"] [role="alert"],.stApp [data-baseweb="notification"] {background:#DCEEFF!important;color:#17212B!important;border-radius:10px;}
+.stApp [data-testid="stAlert"] :is(div,p,span,li,svg),.stApp [data-baseweb="notification"] :is(div,p,span,li,svg) {color:#17212B!important;}
+.stApp [data-testid="stAlert"] :is([data-testid="stAlertContentWarning"],[data-testid="stAlertContentError"],[data-testid="stAlertContentSuccess"]) {background:transparent!important;}
+.stApp [data-testid="stAlert"] [data-baseweb="notification"] > div {background:transparent!important;}
+.stApp [data-testid="stAlert"]:has([data-testid="stAlertContentError"]),.stApp [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) [data-baseweb="notification"] {background:#FFE1E7!important;}
+.stApp [data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]),.stApp [data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) [data-baseweb="notification"] {background:#FFF0BF!important;}
+.stApp [data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]),.stApp [data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) [data-baseweb="notification"] {background:#D8FAE8!important;}
+.stApp [data-testid="stWidgetLabel"] :is(button,svg),.stApp [data-testid="stHeader"] :is(button,svg),.stApp [data-testid="stToolbar"] :is(button,svg),.stApp [data-testid="stTooltipIcon"] {color:#213B58!important;opacity:1!important;}
+.stApp :is([data-testid="stWidgetLabel"],[data-testid="stHeader"],[data-testid="stToolbar"]) svg [fill="currentColor"] {fill:currentColor!important;}
+.stApp [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child {background:#FFFFFF!important;border-color:#4073B8!important;}
+.stApp [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child {background:#1463C6!important;border-color:#1463C6!important;}
+.stApp [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child > div {background:#FFFFFF!important;}
+.stApp [data-testid="stCaptionContainer"] p {color:#354B63!important;}
+.stApp [data-testid="stExpander"] summary {background:#E8F1FF!important;color:#17212B!important;}
+.stApp :is([data-testid="stCodeBlock"],pre) {background:#EEF4FF!important;color:#17212B!important;}
+.stApp :is([data-testid="stCodeBlock"],pre) :is(code,span) {color:#17212B!important;}
+@media(max-width:1020px){.ac-hero-mark{display:none;}.ac-hero .ac-intro{max-width:100%;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -330,9 +357,9 @@ st.markdown('''<div class="ac-hero">
   <circle cx="106" cy="20" r="5" fill="#F5D98F"/>
  </g>
 </svg>
-<div class="ac-brand">Audio<span>CheQ</span></div>
-<p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.4.0 BETA</div></div>''', unsafe_allow_html=True)
+<h1 class="ac-brand">Audio<span>CheQ</span></h1>
+<p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.1 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1237,7 +1264,7 @@ with file_tab:
     analysis_mode = st.radio("Analysis depth", ["Standard", "Deep"], horizontal=True, help="Standard selects informative continuous excerpts; Deep samples more audio and scans the whole file for fingerprints and clicks.")
     mobile_status = st.session_state.get("mobile_upload_status")
     if mobile_status:
-        st.info(mobile_status)
+        st.markdown('<div class="ac-status" role="status"><span class="ac-status-icon" aria-hidden="true">&#10003;</span><span>' + html.escape(str(mobile_status)) + '</span></div>', unsafe_allow_html=True)
     payload = None
     try:
         payload = mobile_picker(key=f"mobile_audio_{st.session_state.mobile_upload_nonce}")
@@ -1265,7 +1292,7 @@ with file_tab:
                     path, name = write_mobile_upload(payload, td, MAX_BYTES)
                     LOGGER.warning("Mobile transfer received and validated (%s, %s bytes)", path.suffix, path.stat().st_size)
                     payload = None
-                    st.info("File received by the server. Audio analysis has started.")
+                    st.markdown('<div class="ac-status ac-status--info" role="status">File received by the server. Audio analysis has started.</div>', unsafe_allow_html=True)
                     with st.spinner("Analyzing recording..."):
                         rows, meta = analyze_path(path, name, charts=True, mode=analysis_mode.lower())
                     store_report(rows, meta, name, "Mobile compatibility upload")
@@ -1314,7 +1341,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.0 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.1 BETA deployment completes.')
     if meta.get("analysis_mode"):
         st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)

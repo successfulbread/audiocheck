@@ -1,3 +1,7 @@
+# v3.4.1 BETA — brighter interface and discoverability
+
+Presentation-only update. Brighter accessible palette, explicit light completion status, consistent native light/dark theme configuration, and a descriptive page title and visible introduction. All v3.4.0 analysis and scoring algorithms are unchanged (engine version identifier updated). Deploy `.streamlit/config.toml` as well as the Python files and mobile uploader. Search-engine indexing is not guaranteed for a JavaScript-rendered Streamlit app.
+
 # AudioCheQ v3.4.0 BETA
 
 More sensitive tentative origins, bounded additional sampling, and unified high-contrast light theme. See [CALIBRATION_V340.md](CALIBRATION_V340.md) for current changes, results and limitations. Replace all matching files including the new low_fidelity.py, mobile uploader and .streamlit/config.toml; reboot Streamlit. The following sections document historical builds.
