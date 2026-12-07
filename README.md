@@ -1,3 +1,7 @@
+# v3.4.2 BETA — interface refinements
+
+Origins display Vinyl / Record consistently, analysis depth has no help popup, and unconfirmed / NIL findings use neutral light gray. Detection and scoring are unchanged.
+
 # v3.4.1 BETA — brighter interface and discoverability
 
 Presentation-only update. Brighter accessible palette, explicit light completion status, consistent native light/dark theme configuration, and a descriptive page title and visible introduction. All v3.4.0 analysis and scoring algorithms are unchanged (engine version identifier updated). Deploy `.streamlit/config.toml` as well as the Python files and mobile uploader. Search-engine indexing is not guaranteed for a JavaScript-rendered Streamlit app.

@@ -504,7 +504,7 @@ def origins_html(item):
     if not findings:return ''
     rows=[]
     for finding in findings:
-        source='TV-related interference (not proof of a TV broadcast)' if finding.get('source')=='TV / Video signal' else str(finding.get('source')).replace('Vinyl / Record','Vinyl / Shellac / Record')
+        source='TV-related interference (not proof of a TV broadcast)' if finding.get('source')=='TV / Video signal' else str(finding.get('source'))
         rows.append('<li><strong>'+esc(source)+'</strong> — '+esc(finding.get('certainty') or 'Evidence estimate')+'; '+esc(f(finding.get('score'),2))+' weighted points.</li>')
     return '<div class="ac-origin-summary"><ul class="ac-origin-list">'+''.join(rows)+'</ul><p>Weighted points are not probabilities.</p></div>'
 
@@ -821,7 +821,7 @@ def origin_totals(item):
                 cells.append(cell)
             rows_b.append((family,*cells))
         bucket_html=heading('Evidence-family balance','Applied positive points / family budget; deductions in parentheses. Strong FM fingerprints may exceed the ordinary 12-point total.',table(('Evidence family',*SHORT),rows_b))
-    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl / Shellac / Record'))+'. '+esc('Multiple origins may coexist; tentative findings are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl / Shellac / Record')+'.')+'</p>')
+    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Multiple origins may coexist; tentative findings are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []
