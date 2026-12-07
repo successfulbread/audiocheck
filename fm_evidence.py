@@ -61,7 +61,7 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
         bins=highs[:len(highs)//8*8].reshape(-1,8).mean(axis=1)
         flat=float(np.exp(np.log(bins+1e-20).mean())/(bins.mean()+1e-20))
         upperratio=10*np.log10((np.median(s[upperband])+1e-20)/(np.median(m[upperband])+1e-20)) if upperband.sum()>=100 else np.nan
-        stats.append((i*.25,10*np.log10(np.mean(mid**2)+1e-20),lowratio,ratio,flat,10*np.log10(np.mean(side**2)+1e-20),upperratio))
+        stats.append((i*.25,10*np.log10(np.mean(mid**2)+1e-20),lowratio,ratio,flat,10*np.log10(np.mean(side**2)+1e-20),upperratio,10*np.log10((highm.sum()+1e-20)/(midpower+1e-20))))
     a=np.asarray(stats); quiet=np.percentile(a[:,1],35)
     eligible=(a[:,1]<=quiet+3)&(a[:,1]>-75)&(a[:,2]<-12)
     candidate=eligible&(a[:,3]>6)&(a[:,4]>.60)&(a[:,5]>-95)
@@ -69,7 +69,13 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
     c=a[candidate]; q=a[eligible]
     supported=bool(len(c)>=4 and c[-1,0]-c[0,0]>=1 and len(c)>=.45*len(q))
     spread=float(np.percentile(q[:,3],90)-np.percentile(q[:,3],10)) if len(q)>=8 else None
-    return {'tested_frames':n,'eligible_frames':len(q),'candidate_frames':len(c),
+    # Receiver blend may narrow stereo while reducing treble. Reuse FFTs;
+    # changes in programme and mastering can produce the same pattern.
+    delta=np.diff(a,axis=0)
+    stable=(np.abs(delta[:,1])<=3)&(a[1:,1]>-65)&(a[:-1,1]>-65)
+    changes=stable&(np.abs(delta[:,2])>=5)&(np.abs(delta[:,7])>=4)&(np.sign(delta[:,2])==np.sign(delta[:,7]))
+    blend={'eligible_transitions':int(stable.sum()),'coincident_changes':int(changes.sum()),'candidate':bool(changes.sum()>=3 and stable.sum()>=8)}
+    return {'stereo_blend':blend,'tested_frames':n,'eligible_frames':len(q),'candidate_frames':len(c),
             'median_side_mid_high_db':round(float(np.median(q[:,3])),2) if len(q) else None,
             'median_side_mid_low_db':round(float(np.median(q[:,2])),2) if len(q) else None,
             'median_side_flatness':round(float(np.median(q[:,4])),3) if len(q) else None,

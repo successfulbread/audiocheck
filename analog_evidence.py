@@ -4,6 +4,7 @@ Times are absolute recording seconds; absence of measurable shared signal is not
 from __future__ import annotations
 import numpy as np
 from scipy import signal, ndimage
+from calibration_evidence import noise_modulation, low_frequency_lines
 
 FS=44100
 
@@ -14,49 +15,56 @@ def _runs(mask):
     edges=np.diff(np.r_[False,mask,False].astype(np.int8))
     return zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1))
 
-def treble_losses(x, rate):
+def _treble_bands(x):
+    y=signal.resample_poly(x,160,441,axis=0)
+    return [signal.sosfilt(signal.butter(3,[lo,hi],fs=16000,btype='bandpass',output='sos'),y,axis=0) for lo,hi in ((250,2200),(4000,7000))]
+
+
+def treble_losses(x, rate, short=False, *, filtered=None):
     """Detect short HF-specific losses with sustained LF/mid and HF on both sides."""
     if rate<18000: return {'tested':0,'events':[],'reason':'Original bandwidth too low for the 4–7 kHz comparison.'}
-    y=signal.resample_poly(x,160,441,axis=0)
-    fs=16000; hop=800; n=len(y)//hop
+    bands=_treble_bands(x) if filtered is None else filtered
+    fs=16000; hop=400 if short else 800; n=len(bands[0])//hop
+    dt=hop/fs; flank_n=8 if short else 5
     if n<40: return {'tested':0,'events':[],'reason':'Excerpt too short.'}
-    def band(lo,hi):
-        z=signal.sosfilt(signal.butter(3,[lo,hi],fs=fs,btype='bandpass',output='sos'),y,axis=0)
+    def band(z):
         return db(np.mean(z[:n*hop].reshape(n,hop,-1)**2,axis=(1,2)))
-    low=band(250,2200); high=band(4000,7000)
+    low,high=map(band,bands)
     # Relative treble, not absolute level; preserve lower-band content.
     ratio=high-low
-    baseline=ndimage.median_filter(ratio,size=25,mode='nearest')
-    midbase=ndimage.median_filter(low,size=25,mode='nearest')
+    baseline=ndimage.median_filter(ratio,size=49 if short else 25,mode='nearest')
+    midbase=ndimage.median_filter(low,size=49 if short else 25,mode='nearest')
     valid=(low>-48)&(midbase>-45)&(baseline>-35)
     mask=valid & (abs(low-midbase)<=5)
     events=[]; weak_events=[]
     for a,b in list(_runs(mask & (baseline-ratio>=12)))+list(_runs(mask & (baseline-ratio>=8))):
-        if not 2<=b-a<=12 or a<5 or b+5>n: continue
-        before=ratio[a-5:a]; after=ratio[b:b+5]
+        if not 2<=b-a<=(3 if short else 12) or a<flank_n or b+flank_n>n: continue
+        before=ratio[a-flank_n:a]; after=ratio[b:b+flank_n]
         flank=min(float(np.median(before)),float(np.median(after)))
         depth=flank-float(np.median(ratio[a:b]))
         # Both flanks must have sustained treble and comparable tone balance.
-        if depth<8 or abs(np.median(before)-np.median(after))>6: continue
+        if depth<(14 if short else 8) or abs(np.median(before)-np.median(after))>6: continue
         if max(np.ptp(before),np.ptp(after))>9: continue
-        lower_delta=float(np.median(low[a:b])-np.median(np.r_[low[a-5:a],low[b:b+5]]))
-        if abs(lower_delta)>5 or np.median(np.r_[high[a-5:a],high[b:b+5]])<-58: continue
+        lower_delta=float(np.median(low[a:b])-np.median(np.r_[low[a-flank_n:a],low[b:b+flank_n]]))
+        if abs(lower_delta)>5 or np.median(np.r_[high[a-flank_n:a],high[b:b+flank_n]])<-58: continue
         # Preserve the original strong test: only an original 12 dB run is strong.
         target=events if depth>=12 and np.all(baseline[a:b]-ratio[a:b]>=12) else weak_events
-        reading={'start':round(a*.05,3),'end':round(b*.05,3),'loss_db':round(depth,1),'mid_change_db':round(lower_delta,1)}
+        reading={'start':round(a*dt,3),'end':round(b*dt,3),'loss_db':round(depth,1),'mid_change_db':round(lower_delta,1)}
         if target is weak_events and any(q['start']<reading['end'] and q['end']>reading['start'] for q in events):continue
         if reading not in target:target.append(reading)
-    return {'tested':int(valid.sum()),'events':events,'weak_events':weak_events,'frame_s':.05}
+    return {'tested':int(valid.sum()),'events':events,'weak_events':weak_events,'frame_s':dt}
 
 
-def alignment(x, channels, rate):
+def _alignment_bands(x):
+    return [signal.sosfilt(signal.butter(3,[lo,hi],fs=FS,btype='bandpass',output='sos'),x,axis=0) for lo,hi in ((350,1800),(2200,6000))]
+
+
+def alignment(x, channels, rate, frame_s=.5, *, filtered=None):
     """Track delay in two independent shared bands. Not a physical head measurement."""
     if channels!=2 or rate<14000: return {'tested':0,'frames':[],'reason':'Requires two channels and usable treble.'}
     # Retain 44.1 kHz timing resolution (22.7 microseconds), use 0.5 s frames.
-    bands=[]
-    for lo,hi in [(350,1800),(2200,6000)]:
-        bands.append(signal.sosfilt(signal.butter(3,[lo,hi],fs=FS,btype='bandpass',output='sos'),x,axis=0))
-    hop=FS//2; n=len(x)//hop; maxlag=round(.0008*FS); frames=[]
+    bands=_alignment_bands(x) if filtered is None else filtered
+    hop=round(FS*frame_s); n=len(x)//hop; maxlag=round(.0008*FS); frames=[]
     for i in range(n):
         measured=[]
         for z in bands:
@@ -75,27 +83,66 @@ def alignment(x, channels, rate):
             measured.append(((lag+frac)*1000/FS,peak,float(corr[maxlag])))
         if len(measured)!=2 or abs(measured[0][0]-measured[1][0])>.055: continue
         delay=(measured[0][0]+measured[1][0])/2
-        frames.append({'time':round(i*.5+.25,3),'delay_ms':round(delay,4),'mid_corr':round(measured[0][1],3),'high_corr':round(measured[1][1],3),'high_zero_corr':round(measured[1][2],3)})
+        frames.append({'time':round((i+.5)*frame_s,3),'delay_ms':round(delay,4),'mid_corr':round(measured[0][1],3),'high_corr':round(measured[1][1],3),'high_zero_corr':round(measured[1][2],3),'mid_delay_ms':round(measured[0][0],4),'high_delay_ms':round(measured[1][0],4)})
     delays=np.array([a['delay_ms'] for a in frames]); qualified=len(frames)>=max(6,n*.30)
     span=float(np.percentile(delays,90)-np.percentile(delays,10)) if len(delays)>=3 else None
     # Require multiple locally stable non-zero-delay frames and an actual change in lag.
     shifted=[f for f in frames if abs(f['delay_ms'])>=.10 and f['high_corr']-f['high_zero_corr']>=.10]
     variable=bool(qualified and len(shifted)>=4 and span is not None and span>=.13)
     fixed=bool(qualified and len(shifted)>=max(4,len(frames)*.6) and span is not None and span<.10)
-    return {'tested':n,'frames':frames,'span_ms':round(span,4) if span is not None else None,
+    sparse_fixed=bool(len(shifted)>=3 and span is not None and span<.07 and len(shifted)>=.75*len(frames) and np.median([v['high_corr']-v['high_zero_corr'] for v in shifted])>=.15)
+    return {'sparse_fixed':sparse_fixed,'tested':n,'frames':frames,'span_ms':round(span,4) if span is not None else None,
             'median_ms':round(float(np.median(delays)),4) if len(delays) else None,
-            'shifted':len(shifted),'variable':variable,'fixed':fixed}
+            'shifted':len(shifted),'variable':variable,'fixed':fixed,'frame_s':frame_s}
 
 
-def rumble(x):
+def subsonic_rotation(y, fs=900):
+    """Measured envelope recurrence; reject matching mid/bass modulation.
+    Diagnostic only: musical dynamics and handling may imitate rotation.
+    """
+    if len(y)<8*fs or y.ndim!=2 or y.shape[1]!=2:return []
+    side=(y[:,0]-y[:,1])*.5; mid=y.mean(axis=1)
+    low=signal.sosfilt(signal.butter(3,[5,15],fs=fs,btype='bandpass',output='sos'),side)
+    bass=signal.sosfilt(signal.butter(3,[80,300],fs=fs,btype='bandpass',output='sos'),mid)
+    hop=45; n=len(low)//hop
+    if np.mean(low**2)<1e-8:return []
+    def env(z):
+        return np.log(np.mean(z[:n*hop].reshape(n,hop)**2,axis=1)+1e-12)
+    a,b=map(env,(low,bass))
+    a=signal.detrend(a); b=signal.detrend(b)
+    def corr(z,k):
+        if k>=len(z)-3 or min(np.std(z[k:]),np.std(z[:-k]))<1e-6:return 0.
+        return float(np.corrcoef(z[k:],z[:-k])[0,1])
+    out=[]
+    for rpm in (100/3,45,78):
+        k=round(60/rpm*fs/hop); c1,c2=corr(a,k),corr(a,2*k)
+        music=max(abs(corr(b,k)),abs(corr(b,2*k)))
+        if c1>=.45 and c2>=.30 and music<.30:
+            out.append({'nominal_rpm':round(rpm,3),'correlation':round(c1,3),'second_turn_correlation':round(c2,3),'bass_correlation':round(music,3)})
+    return out
+
+
+def rumble(x, channels=2):
     """Report low-band level and persistence; bass, handling and filters confound."""
     y=signal.resample_poly(x,1,49,axis=0); fs=900
     n=len(y)//(2*fs)
     if n<2:return {'tested':0}
-    values=[]; resonance=[]
+    values=[]; resonance=[]; vertical=[]
     for i in range(n):
         z=y[i*2*fs:(i+1)*2*fs]
         f,p=signal.welch(z,fs=fs,nperseg=900,axis=0)
+        if channels==2 and z.shape[1]==2 and not np.array_equal(z[:,0],z[:,1]):
+            # Stereo groove vertical displacement is encoded in L-R; a
+            # warp/tonearm resonance may therefore dominate this band.
+            mid=(z[:,0]+z[:,1])*.5; side=(z[:,0]-z[:,1])*.5
+            _,ms=signal.welch(np.column_stack((mid,side)),fs=fs,nperseg=900,axis=0)
+            low=(f>=5)&(f<=15); ref=(f>=80)&(f<=300)
+            mlow,slow=ms[low].sum(axis=0); mb,sb=ms[ref].sum(axis=0)
+            if mb+sb>1e-9:
+                ratio=float(db(slow/max(mlow,1e-18)))
+                relative=float(db(slow/max(mb+sb,1e-18)))
+                level=float(db(slow))
+                vertical.append((ratio,relative,level))
         p=p.mean(axis=1)
         sub=float(np.sum(p[(f>=10)&(f<=35)])); bass=float(np.sum(p[(f>=80)&(f<=300)]))
         # f bins 1 Hz; sum PSD = integrated power.
@@ -109,7 +156,9 @@ def rumble(x):
             resonance.append(hz)
     if not values:return {'tested':0}
     v=np.asarray(values); persistent=int(np.sum((v[:,0]>=-58)&(v[:,1]>=-12)))
-    return {'tested':len(v),'low_dbfs':round(float(np.median(v[:,0])),1),'relative_db':round(float(np.median(v[:,1])),1),'persistent':persistent,
+    vscore=[a for a in vertical if a[0]>=6 and a[1]>=-30 and a[2]>=-65]
+    vertical_report={'tested':len(vertical),'qualifying_frames':len(vscore),'side_mid_db':round(float(np.median([a[0] for a in vertical])),1) if vertical else None,'side_relative_db':round(float(np.median([a[1] for a in vertical])),1) if vertical else None,'side_dbfs':round(float(np.median([a[2] for a in vertical])),1) if vertical else None,'candidate':bool(len(vertical)>=3 and len(vscore)>=max(3,.75*len(vertical)))}
+    return {'vertical_motion':vertical_report,'subsonic_rotation':subsonic_rotation(y) if channels==2 else [],'tested':len(v),'low_dbfs':round(float(np.median(v[:,0])),1),'relative_db':round(float(np.median(v[:,1])),1),'persistent':persistent,
             'candidate':bool(len(v)>=3 and persistent>=len(v)*.75),
             'resonance_hz':float(np.median(resonance)) if resonance else None,
             'resonance_frames':len(resonance),
@@ -140,7 +189,7 @@ def echo_screen(x):
         if flat<.18:continue # avoid musical pure tones / periodic note coincidences
         offsets=np.arange(len(norms))-a
         ratios=norms/power
-        mask=(np.abs(offsets)>=.8*fs)&(np.abs(offsets)<=7*fs)&(ratios>=.006)&(ratios<=.16)
+        mask=(np.abs(offsets)>=.65*fs)&(np.abs(offsets)<=7*fs)&(ratios>=.006)&(ratios<=.16)
         if mask.sum()<fs*.2:continue
         tested+=1
         for reversed_copy in (False,True):
@@ -155,39 +204,58 @@ def echo_screen(x):
             sub=[abs(np.dot(u,v))/max(np.linalg.norm(u)*np.linalg.norm(v),1e-15) for u,v in ((q[:half],t[:half]),(q[half:],t[half:]))]
             if min(sub)<.60:continue
             events.append({'quiet_time':round(j/fs,3),'loud_time':round(a/fs,3),'offset_s':round((j-a)/fs,3),'level_db':round(float(20*np.log10(ratios[j])),1),'correlation':round(c,3),'reversed':reversed_copy})
+    for event in events:
+        if not event['reversed']:
+            near=[rpm for rpm in (100/3,45,78) if abs(abs(event['offset_s'])/(60/rpm)-1)<=.025]
+            if near:event['groove_rpm_candidate']=round(near[0],3)
     return {'tested':tested,'events':events}
 
 
 def measure_window(audio, input_rate, channels):
     x=np.asarray(audio,dtype=np.float32)
-    return {'treble':treble_losses(x,input_rate),'alignment':alignment(x,channels,input_rate),
-            'rumble':rumble(x),'echo':echo_screen(x) if input_rate>=4000 else {'tested':0,'events':[]}}
+    tb=_treble_bands(x) if input_rate>=18000 else None
+    t=treble_losses(x,input_rate,filtered=tb); short=treble_losses(x,input_rate,short=True,filtered=tb)
+    del tb
+    t['short_events']=[v for v in short.get('events',[]) if not any(q['start']<v['end'] and q['end']>v['start'] for q in (t.get('events',[])+t.get('weak_events',[])))]
+    t['short_tested']=short.get('tested',0)
+    ab=_alignment_bands(x) if channels==2 and input_rate>=14000 else None
+    a=alignment(x,channels,input_rate,filtered=ab)
+    if ab is not None and not a.get('variable') and not a.get('fixed'):
+        shorter=alignment(x,channels,input_rate,frame_s=.25,filtered=ab)
+        if (shorter.get('variable') and shorter.get('shifted',0)>=8) or shorter.get('fixed') or (shorter.get('sparse_fixed') and not a.get('sparse_fixed')):a=shorter
+    del ab
+    return {'treble':t,'alignment':a,'noise_modulation':noise_modulation(x,input_rate),'low_frequency_lines':low_frequency_lines(x),
+            'rumble':rumble(x,channels),'echo':echo_screen(x) if input_rate>=4000 else {'tested':0,'events':[]}}
 
 
 def consolidate(windows, intervals):
     """Compact actual event data, not raw audio arrays; all times absolute."""
-    out={'treble':{'tested_frames':0,'events':[],'weak_events':[],'sections':0},'alignment':{'tested_frames':0,'frames':[],'variable_sections':0,'fixed_sections':0,'sections':[]},
-         'rumble':{'sections':[]},'echo':{'tested_templates':0,'events':[]},'hiss':{'sections':[]},'surface':{'sections':[]},'wow':{'sections':[]},'dropouts':{'events':[],'tested_frames':0},'excerpts':len(windows)}
+    out={'treble':{'tested_frames':0,'events':[],'weak_events':[],'short_events':[],'short_tested':0,'sections':0},'alignment':{'tested_frames':0,'frames':[],'variable_sections':0,'fixed_sections':0,'sections':[]},
+         'rumble':{'sections':[]},'echo':{'tested_templates':0,'events':[]},'hiss':{'sections':[]},'surface':{'sections':[]},'wow':{'sections':[]},'dropouts':{'events':[],'tested_frames':0},'excerpts':len(windows),'noise_modulation':{'sections':[]},'low_frequency_lines':{'sections':[]}}
     for w,(start,duration) in zip(windows,intervals):
         a=w.get('analog') or {}; start=float(start)
         def at(v):return round(start+v,3)
         t=a.get('treble') or {}; al=a.get('alignment') or {}; r=a.get('rumble') or {}; e=a.get('echo') or {}
+        out['treble']['short_tested']+=t.get('short_tested',0)
+        out['treble']['short_events'] += [{**v,'start':at(v['start']),'end':at(v['end'])} for v in t.get('short_events',[])]
+        for key in ('noise_modulation','low_frequency_lines'):
+            if a.get(key):out[key]['sections'].append({'start':round(start,2),**a[key]})
         out['treble']['tested_frames']+=t.get('tested',0); out['treble']['sections']+=bool(t.get('events'))
         out['treble']['events'] += [{**v,'start':at(v['start']),'end':at(v['end'])} for v in t.get('events',[])]
         out['treble']['weak_events'] += [{**v,'start':at(v['start']),'end':at(v['end'])} for v in t.get('weak_events',[])]
         out['alignment']['tested_frames']+=al.get('tested',0)
         out['alignment']['frames'] += [{**v,'time':at(v['time'])} for v in al.get('frames',[])]
         out['alignment']['variable_sections']+=bool(al.get('variable')); out['alignment']['fixed_sections']+=bool(al.get('fixed'))
-        out['alignment']['sections'].append({'start':round(start,2), 'tested':al.get('tested',0),'accepted':len(al.get('frames',[])),**{k:al.get(k) for k in ('span_ms','median_ms','shifted','variable','fixed','reason')}})
+        out['alignment']['sections'].append({'start':round(start,2), 'tested':al.get('tested',0),'accepted':len(al.get('frames',[])),**{k:al.get(k) for k in ('span_ms','median_ms','shifted','variable','fixed','reason','frame_s','sparse_fixed')}})
         if r.get('tested'):out['rumble']['sections'].append({'start':round(start,2),**r})
         out['echo']['tested_templates']+=e.get('tested',0)
         out['echo']['events'] += [{**v,'quiet_time':at(v['quiet_time']),'loud_time':at(v['loud_time'])} for v in e.get('events',[])]
         h=w.get('hiss') or {}
-        if h:out['hiss']['sections'].append({'start':round(start,2),**{k:h.get(k) for k in ('frames','usable','quiet_frames','noise_dbfs','flatness','persistent','spread_db','quiet_spread_db','floor_frames','broadband_candidates','possible','supported','band_hz','adaptive_band')},'quiet_readings':[{**v,'time':at(v['time'])} for v in h.get('quiet_readings',[])]})
+        if h:out['hiss']['sections'].append({'start':round(start,2),**{k:h.get(k) for k in ('frames','usable','quiet_frames','noise_dbfs','flatness','persistent','spread_db','quiet_spread_db','floor_frames','broadband_candidates','possible','supported','band_hz','adaptive_band','under_music')},'quiet_readings':[{**v,'time':at(v['time'])} for v in h.get('quiet_readings',[])]})
         s=w.get('surface') or {}
         if s:out['surface']['sections'].append({'start':round(start,2),**{k:s.get(k) for k in ('quiet_frames','crackly_frames','frames','clicks','quiet_clicks','irregular','channel')},'click_times_s':[at(v) for v in s.get('click_times_s',[])], 'upper_band_quiet_frames':(w.get('upper_disc') or {}).get('quiet_impulsive_frames',0), **{k:v for k,v in (w.get('granular_disc') or {}).items() if k!='rotation'}})
         p=w.get('wow') or {}
-        if p:out['wow']['sections'].append({'start':round(start,2),**{k:p.get(k) for k in ('result','rms_cents','rate_hz','prominence_db','tone_hz','nominal_hz','modulation_amplitude_cents','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','fast_prominence_db','valid_fast_band_hz')}})
+        if p:out['wow']['sections'].append({'start':round(start,2),**{k:p.get(k) for k in ('result','rms_cents','rate_hz','prominence_db','tone_hz','nominal_hz','modulation_amplitude_cents','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','fast_prominence_db','valid_fast_band_hz','reference_type','musical_partials_hz','independent_pitch_pair','track_duration_s','track_start_s','pitch_pair_correlation')}})
         d=w.get('dropout_detail') or {};out['dropouts']['tested_frames']+=d.get('tested',0)
         out['dropouts']['events'] += [{**v,'start':at(v['start']),'end':at(v['end'])} for v in d.get('events',[])]
     return out

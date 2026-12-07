@@ -1,3 +1,61 @@
+# v3.3.4 BETA validation
+
+See CALIBRATION_V334.md for revised validation, policy changes, unresolved cases and next test priorities.
+
+# v3.3.2 BETA validation
+
+See CALIBRATION_V332.md for current test results, including known historical test failures and unresolved real-recording cases.
+
+# v3.3.1 BETA calibration
+
+27 targeted tests passed (five new calibration tests plus existing shellac, digital precision, balanced weighting, pilot sensitivity and harmonic RPM tests). Both engine files are byte-identical and changed Python modules compile. Nine supplied/reference recordings were reanalyzed in Standard mode, charts disabled, one BLAS thread; no nonfatal analyzer issues. CFNY is 302.4 seconds; the length limit was relaxed locally for that benchmark only. The application upload policy remains unchanged.
+
+| Reference | Result | FM | AM | Disc | Tape | TV | Seconds |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 2007 _TMS_Check_It_Out | Tentative FM radio | 3.75 | 0.00 | 0.00 | 1.00 | 0.00 | 5.49 |
+| CKLG-1970-08-Rick-Honey | Possible AM radio | 0.00 | 5.00 | 0.00 | 0.85 | 0.00 | 5.18 |
+| KFDI-1974 | Possible AM radio | 0.00 | 5.00 | 0.00 | 0.00 | 0.00 | 1.73 |
+| Ommie Wise by G B Grayson | Tentative combined origin: Vinyl / Record + FM radio | 1.75 | -6.00 | 2.65 | 0.00 | 0.00 | 5.58 |
+| Sugar Baby by Dock Boggs | Origin undetermined | -4.00 | -6.00 | 0.25 | 0.00 | 0.00 | 5.03 |
+| WGR get down | Possible AM radio | 0.00 | 5.00 | 0.00 | 0.00 | 0.25 | 4.25 |
+| cfny-marsden-80 | Tentative combined origin: Vinyl / Record + FM radio | 1.75 | 0.00 | 0.72 | 1.06 | 0.00 | 4.58 |
+| chfi-grimster-apr13-79 | Tentative combined origin: Vinyl / Record + FM radio | 1.75 | 0.00 | 0.72 | 0.00 | 0.00 | 4.31 |
+| ckfm-banas-aug7-79 | Tentative Cassette / Tape | 0.00 | 0.75 | 0.42 | 1.60 | 0.00 | 3.94 |
+
+All three known AM files show AM without extra media in the headline. Three of four known FM files show tentative FM; CFNY and CHFI retain unverified disc leads. CKFM remains a missed FM detection, but its 5.75 kHz archival-filter ambiguity prevents an AM headline. Ommie Wise now identifies disc-like granular noise, but also receives an ambiguous FM-compatible cutoff lead. Sugar Baby is undetermined rather than incorrectly digital. The extremely weak WGR scan line receives only 0.25 points. Neither historical disc has a confirmed rotation speed. Distinguishing codec-only filtering from FM in mono recordings remains unresolved; no independent mono reception-specific detector was established. These development samples are not a held-out validation set. Full historical regression suite, prior digital reference audio, live Streamlit and graph-enabled timings were not rerun. No reference audio is included in either ZIP.
+
+# v3.3.0 BETA validation
+
+Actual user-provided recordings, local Standard mode, charts disabled, one BLAS thread. Ten new uploads (one extracted track per ZIP) plus six previously provided controls. Both engine files match; app and engine compile. 35 targeted tests passed, including six new tests. Full historical suite, live Streamlit and graph-enabled timings were not rerun. Shorter sampling can miss source fingerprints; these are heuristic evidence weights, not probabilities. The controls were used for development, not a blind held-out validation set. No source audio is bundled.
+
+| Recording | v3.2.9 result | v3.3.0 result | Digital | Vinyl | Tape | TV | Seconds |
+|---|---|---|---:|---:|---:|---:|---:|
+| Digital piano MP3 | Tentative Digital source | Tentative Digital source | 1.65 | 0.00 | 0.00 | 0.00 | 3.18 |
+| Digital piano FLAC | Tentative combined origin: Digital source + TV-related interference | Tentative Digital source | 1.65 | 0.00 | 0.00 | 0.00 | 3.00 |
+| Digital chiptune | Tentative Vinyl / Record | Tentative Digital source | 2.40 | 0.25 | 0.32 | 0.00 | 5.38 |
+| TV MASH | Origin undetermined | Origin undetermined | 0.00 | 0.00 | 0.00 | 0.00 | 2.73 |
+| TV Star Trek | Tentative combined origin: Cassette / Tape + TV-related interference | Tentative combined origin: Cassette / Tape + TV-related interference | 0.00 | 0.00 | 0.77 | 9.00 | 2.86 |
+| Cassette concertina | Tentative Cassette / Tape | Tentative Cassette / Tape | 0.00 | 1.20 | 0.87 | 0.00 | 3.87 |
+| Shellac One Dime Blues | Tentative Vinyl / Record | Tentative Vinyl / Record | 0.00 | 0.72 | 0.00 | 0.00 | 4.80 |
+| Cassette NATO | Tentative Cassette / Tape | Tentative Cassette / Tape | 0.00 | 0.00 | 1.75 | 0.00 | 4.93 |
+| Vinyl Tin Man | Origin undetermined | Origin undetermined | 0.00 | 0.25 | 0.00 | 0.00 | 5.43 |
+| Cassette Aural Sect | Tentative combined origin: Vinyl / Record + FM radio | Tentative Vinyl / Record | 0.00 | 0.72 | 0.00 | 0.00 | 5.14 |
+
+Expected source present in 7/10 versus 6/10 previously, counting tentative/mixed findings. Two piano encodings are the same performance. Tin Man and MASH remain undetermined; Aural Sect still incorrectly identifies vinyl but no longer identifies FM. Star Trek retains +9 TV and tentative tape; reel-to-reel vs cassette is not distinguished by that weak tape clue. All ten completed without nonfatal issues.
+
+Additional real recordings:
+
+| Recording | Result | Digital | Vinyl | Tape | Seconds |
+|---|---|---:|---:|---:|---:|
+| 01 Oliver Geer - Air.mp3 | Possible Digital source | 6.00 | 0.72 | 0.17 | 5.49 |
+| 03 Oliver Geer - Canopy.mp3 | Possible Digital source | 5.65 | 0.25 | 0.64 | 6.61 |
+| 04 Oliver Geer - Descent.mp3 | Tentative Digital source | 2.40 | 0.97 | 0.35 | 5.45 |
+| 05 Oliver Geer - Waves.mp3 | Tentative Digital source | 1.00 | 0.00 | 0.52 | 7.27 |
+| 58 - Ninon Vallin - Batti, batti (Don Giovanni) Pathe 1928.mp3 | Possible Vinyl / Record | 0.00 | 3.60 | 0.87 | 4.66 |
+| CIA.mp3 | Tentative Cassette / Tape | 0.00 | 0.24 | 1.15 | 5.54 |
+
+All six completed without nonfatal issues. All four Oliver Geer digital tracks now identify digital; the 1928 Pathé and CIA retain record and tape findings respectively. CIA FM is still undetected. No recovery of exact vinyl speed is claimed. New waveform and pitch-motion detectors passed controlled tests; real-world source specificity is not calibrated. Changes to measurement descriptions after benchmark do not alter scoring.
+
 # v3.2.9 BETA validation
 
 15 selected tests passed (new digital precision checks, musical features, harmonic RPM, fast shellac). Synthetic stable tones passed, modulated tones and a single mains harmonic did not qualify. Random clicks and quiet-passage evidence are protected from the beat exclusion.
@@ -71,3 +129,44 @@ The v3.2.3 full-suite baseline was 387 passed, 97 failed and 6 skipped. The init
 Full-suite failures from the baseline have not been silently removed or all diagnosed. Earlier test versions assert different score thresholds, engine versions and UI text, but some may indicate genuine defects. The remaining historical failures are listed in `LEGACY_TEST_FAILURES.txt`.
 
 All runtime Python modules compile; the two engine files are byte-identical. No new dependencies. No live Streamlit or mobile-browser deployment verified. The results are small-corpus checks, not a measured accuracy rate or forensic validation.
+
+
+## v3.3.3 BETA
+# v3.3.3 BETA — tape calibration
+
+## Changes
+- Apply the same 0.6 scale to shared hiss evidence for tape and vinyl. Move one point of the tape mechanical budget to surface/quiet noise (3 and 2 respectively); retain the 12-point ordinary budget.
+- Screen lower spectral envelopes under changing programme audio in separate one-second blocks. Report percentile-envelope levels, not isolated hiss RMS. A candidate receives limited shared weight (0.65 tape / 0.5 vinyl before scaling) and does not identify tape by itself.
+- Keep sparse coherent two-band delayed frames; allow separate excerpts to corroborate a strong broadband delay. Broadband noise can reinforce weak alignment. Fixed delay is not unique to tape.
+- Track short 4-second musical passages with independent nonharmonically related partials, measuring 3.3 seconds after trimming. Require matching modulation rates, amplitude agreement and correlated pitch tracks. A musical candidate remains tentative, is not an absolute speed reference, and needs separate analog evidence for a small tape contribution. The long tracker remains a fallback.
+- Reduce stable musical-line weighting, retaining the independent digital evidence requirement. No source-specific labels or file names enter the detector.
+- Display lower-envelope measurements, sparse alignment status and musical partials in the detailed report.
+
+## Validation
+32 targeted tests passed (v3.3.3, v3.3.2, v3.3.1, v3.3.0, v3.2.9, v3.2.8 and the v2.9.0 musical modulation control). All runtime modules compile; both engine files are identical. The rendered origin/analog HTML was checked using Mother of Sue; live Streamlit/mobile deployment was not tested. The full historical suite was not rerun. The runtime duration limit is unchanged; local checks temporarily allowed 600 seconds. Why (608 seconds) exceeded even that temporary limit and was not included in the final comparison. The final report-only extension retains additional measured lines that agree with the selected musical pair; no score changes. The shorter tracker passed controlled mono wobble tests, but no qualifying musical wobble appeared on the four latest tape controls. The lower-envelope screen is not source separation. Further calibration is needed for clean mono and restored tapes. These are heuristics, not empirical likelihood ratios.
+
+## Standard-mode sample runs
+| File | Result | Seconds |
+|---|---|---:|
+| OriginalReadersATrack01(1).mp3 | Tentative Cassette / Tape | 5.02 |
+| sue-justnr.mp3 | Tentative Cassette / Tape | 6.09 |
+| Cassette-Tape-Before.mp3 | Tentative Cassette / Tape | 1.84 |
+| interview-hum.mp3 | Origin undetermined | 2.51 |
+| local-before.mp3 | Likely Vinyl / Record | 3.23 |
+| test-audio-mp3-128kbps(1).mp3 | Tentative Digital source | 3.94 |
+| JOPC - Freak City Rappin Part 1.mp3 | Tentative Cassette / Tape | 6.63 |
+| CrucifiedByLove.mp3 | Tentative FM radio | 8.81 |
+| 78-raw.mp3 | Tentative Vinyl / Record | 4.89 |
+| WGR get down.m4a | Possible AM radio | 4.95 |
+| 2007 _TMS_Check_It_Out.mp3 | Tentative FM radio | 6.14 |
+| day-raw.mp3 | Tentative Cassette / Tape | 6.49 |
+| OriginalReadersATrack02.mp3 | Origin undetermined | 6.28 |
+| Cassette-Tape-After.mp3 | Tentative Cassette / Tape | 1.66 |
+| Vinyl-Before.mp3 | Likely Vinyl / Record | 3.67 |
+| test-audio-flac-16bit-44khz(1).flac | Tentative Digital source | 4.30 |
+| trick-fake-flac-24bit-from-128kbps-mp3.flac | Tentative Digital source | 4.03 |
+| original-clip.mp3 | Origin undetermined | 1.96 |
+| KFDI-1974.mp3 | Possible AM radio | 1.82 |
+| CKLG-1970-08-Rick-Honey.m4a | Possible AM radio | 6.20 |
+
+Mother of Sue: 1.09 tape, 0.30 vinyl; lower-envelope readings −62.9, −62.8, −62.7 dBFS. Nonesuch and Wedding Music: 1.56 tape, 1.20 vinyl. Pavan: stable-line digital score 1.28, origin undetermined.

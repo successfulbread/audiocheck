@@ -195,7 +195,7 @@ def pitch_tuning(audio):
 
 
 def _best_channel(audio, center_hz):
-    if audio.ndim != 2: return np.asarray(audio, np.float64)
+    if audio.ndim != 2 or audio.shape[1] == 1: return np.asarray(audio, np.float64).reshape(-1)
     test = [audio[:,0],audio[:,1]]
     strengths=[]
     for s in test:
@@ -205,14 +205,14 @@ def _best_channel(audio, center_hz):
     return np.asarray(test[int(np.argmax(strengths))],np.float64)
 
 
-def track_reference_tone(audio, center_hz, nominal_hz, snr_db):
+def track_reference_tone(audio, center_hz, nominal_hz, snr_db, *, musical_short=False):
     """Demodulate a corroborated line and measure *variation*, not overall speed.
 
     Complex downconversion to 0 Hz, decimation to 300 Hz, and phase derivative
     provide sub-FFT-bin frequency tracking. Lock only to a tone already screened
     as present and persistent by the separate spectral detector.
     """
-    if len(audio)<FS*6 or snr_db<13 or center_hz>=FS/2-100:
+    if len(audio)<FS*(3 if musical_short else 6) or snr_db<13 or center_hz>=FS/2-100:
         return None
     x=_best_channel(audio[:FS*18],center_hz)
     n=np.arange(len(x))
@@ -228,8 +228,9 @@ def track_reference_tone(audio, center_hz, nominal_hz, snr_db):
     # The smoothed derivative resolves 0.5-30 Hz modulation.
     inst=signal.savgol_filter(inst,5,2)
     # Suppress filtering boundaries and any remaining transient frames.
-    inst=inst[fs:-fs]
-    if len(inst)<fs*4 or not np.all(np.isfinite(inst)):
+    trim=round(fs*.35) if musical_short else fs
+    inst=inst[trim:-trim]
+    if len(inst)<fs*(2.2 if musical_short else 4) or not np.all(np.isfinite(inst)):
         return None
     center=float(np.median(inst))
     cents=1200/np.log(2)*(inst-center)/center
@@ -284,7 +285,7 @@ def track_reference_tone(audio, center_hz, nominal_hz, snr_db):
                       'A clear peak near 0.556 / 0.750 / 1.300 Hz may be compatible with '
                       '33⅓ / 45 / 78 RPM eccentricity, but vibrato or electrical frequency '
                       'variation can mimic a wobble. This only describes the sampled segment.'),
-            'curve_seconds':(np.arange(0,len(cents),15)/fs+1).round(3).tolist(),
+            'curve_seconds':(np.arange(0,len(cents),15)/fs+trim/fs).round(3).tolist(),
             'curve_cents':cents[::15].round(3).tolist(),
             'mod_freq_hz':f[useful][::2].round(4).tolist(),
             'mod_power_db':(10*np.log10(np.maximum(p[useful][::2],1e-14))).round(3).tolist()}
@@ -345,7 +346,7 @@ def reference_candidates(windows, selected_hum="auto"):
     out=[]
     for name,nominal in [('FM stereo pilot',19000.0),('525-line TV',15734.26),('625-line TV',15625.0)]:
         good=[w['broadcast'][name] for w in windows if w.get('broadcast',{}).get(name) and
-              w['broadcast'][name].get('pass')]
+              w['broadcast'][name].get('pass') and (name=='FM stereo pilot' or w['broadcast'][name].get('relative',0)>=-85)]
         if good:
             original_count=len(good)
             good=matching_cluster(good,3.)
@@ -561,7 +562,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
             'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons),'agreement_summary':agreement_summary}
 
 
-def track_musical_wow(audio):
+def _track_long_musical_wow(audio):
     """Experimental shared pitch modulation of sustained musical partials.
     Multiple partials reduce false locks, but a single instrument's vibrato
     can affect all of its harmonics. Never use as absolute speed evidence.
@@ -600,3 +601,57 @@ def track_musical_wow(audio):
         if vals:out[k]=round(float(np.median(vals)),3)
     out.update(result='Tentative musical pitch wobble',certainty='Tentative',reference_type='musical_harmonics',musical_partials_hz=[round(r['tone_hz'],2) for r in best],musical_partial_count=len(best),detail=f"{len(best)} sustained musical partials share pitch variation near {out['rate_hz']:.2f} Hz, {out['rms_cents']:.2f} cents RMS. This may be transport wobble or musical vibrato; no absolute speed estimate is inferred.")
     return out
+
+
+def track_musical_wow(audio):
+    """Track short overlapping sustained musical partials, requiring two
+    unrelated lines with correlated fractional pitch motion. Candidate only;
+    musical vibrato and shared modulation can mimic a transport defect.
+    """
+    a=np.asarray(audio)
+    if a.ndim==1:a=a[:,None]
+    n=len(a); width=4*FS
+    if n<width:return None
+    # Scan distributed windows rather than requiring tones for eight seconds.
+    best=None; offsets=sorted(set(np.linspace(0,max(0,n-width),min(4,max(1,n//width)),dtype=int)))
+    for start in offsets:
+        segment=a[start:start+width]; x=segment[:,int(np.argmax(np.mean(segment[::8]**2,axis=0)))]; stereo=x[:,None]
+        f,p=signal.welch(x,fs=FS,nperseg=FS,noverlap=FS//2,scaling='spectrum')
+        peaks=signal.find_peaks(p,distance=55)[0]; peaks=peaks[(f[peaks]>=400)&(f[peaks]<=6000)]
+        peaks=peaks[np.argsort(p[peaks])[-9:]][::-1]; tracks=[]
+        for i in peaks:
+            hz=float(f[i]); side=(abs(f-hz)>8)&(abs(f-hz)<35)
+            snr=float(10*np.log10((p[i]+1e-24)/(np.median(p[side])+1e-24)))
+            if snr<20 or p[i]<1e-9:continue
+            r=track_reference_tone(stereo,hz,hz,snr,musical_short=True)
+            if not r or not .5<=r['rms_cents']<=12 or r['prominence_db']<10:continue
+            if r['rate_hz']<.60:continue  # need nearly two cycles in 3.3 s
+            tracks.append(r)
+        for i,u in enumerate(tracks):
+            for v in tracks[i+1:]:
+                ratio=max(u['tone_hz'],v['tone_hz'])/min(u['tone_hz'],v['tone_hz'])
+                if any(abs(ratio/(j/k)-1)<.008 for k in range(1,5) for j in range(k,17)):continue
+                if abs(u['rate_hz']-v['rate_hz'])>.35 or not .65<=u['rms_cents']/v['rms_cents']<=1.55:continue
+                corr=_safe_corr(u['curve_cents'],v['curve_cents'])
+                if corr is None or corr<.85:continue
+                # Average correlated pitch tracks, rather than selecting the larger wobble.
+                score=corr*min(u['prominence_db'],v['prominence_db'])
+                if best and score<=best[0]:continue
+                out=dict(u)
+                for key in ('rms_cents','rate_hz','modulation_amplitude_cents','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','slow_prominence_db','fast_prominence_db','prominence_db'):
+                    if u.get(key) is not None and v.get(key) is not None:out[key]=round((u[key]+v[key])/2,3)
+                out.update(result='Tentative musical pitch wobble',certainty='Tentative',reference_type='musical_harmonics',musical_partials_hz=[u['tone_hz'],v['tone_hz']],musical_partial_count=2,independent_pitch_pair=True,track_duration_s=3.3,track_start_s=round(start/FS,3),pitch_pair_correlation=round(corr,3),curve_cents=((np.asarray(u['curve_cents'])+np.asarray(v['curve_cents']))/2).round(3).tolist(),curve_seconds=[round(t+start/FS,3) for t in u['curve_seconds']],detail=f"Two unrelated musical partials share pitch motion at {out['rate_hz']:.2f} Hz ({out['rms_cents']:.2f} cents RMS, correlation {corr:.2f}). Possible transport modulation or shared musical pitch effects; not an absolute speed reference.")
+                # Keep any additional independently resolved lines that agree
+                # with both selected tracks, rather than hiding real evidence.
+                related=[u,v]
+                for q in tracks:
+                    if q is u or q is v:continue
+                    if abs(q['rate_hz']-out['rate_hz'])>.35 or not .65<=q['rms_cents']/out['rms_cents']<=1.55:continue
+                    if any(any(abs((max(q['tone_hz'],k['tone_hz'])/min(q['tone_hz'],k['tone_hz']))/(j/d)-1)<.008 for d in range(1,5) for j in range(d,17)) for k in related):continue
+                    if all((_safe_corr(q['curve_cents'],k['curve_cents']) or 0)>=.85 for k in related):related.append(q)
+                out['musical_partials_hz']=[q['tone_hz'] for q in related]
+                out['musical_partial_count']=len(related)
+                if len(related)>2:out['detail']+=f' {len(related)-2} additional unrelated partial(s) agree with the selected pair.'
+                best=(score,out)
+    if best:return best[1]
+    return _track_long_musical_wow(a)

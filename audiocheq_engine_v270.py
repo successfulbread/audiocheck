@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.9 BETA: measured recording-path evidence.
+"""AudioCheQ v3.3.7 BETA: measured recording-path evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -19,7 +19,8 @@ import numpy as np
 from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
 from granular_crackle import measure_crackle
-from digital_precision import tonal_precision, summarize as summarize_precision
+from calibration_evidence import under_music_floor, prior_filter_history, upper_band_character
+from digital_precision import measure_precision, repeated_waveforms, summarize as summarize_precision
 from evidence_policy import validate_click_rotation, harmonic_ratio
 from musical_features import tempo_window, tempo_summary, key_window, key_summary, signal_window, signal_summary
 from file_history import inspect_file
@@ -34,7 +35,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.2.9 BETA"
+ANALYZER_VERSION = "3.3.7 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -133,9 +134,33 @@ def _standard_windows(path, duration):
             q=float(np.mean(quiet[a:b])) if b>a else 0.
             m=float(np.mean(music[a:b])) if b>a else 0.
             live=float(np.mean(power[a:b]>1e-10)) if b>a else 0.
-            return (q+min(m,.45)*.65 if i%2==0 else m+.25*q)-.8*(1-live)
+            # Prefer genuine intro/outro audio when quietness and usable music are comparable.
+            endpoint = (.20 if (i==0 and start<=1.0) or (i==count-1 and start+width>=duration-1.0) else 0.) if live>=.7 else 0.
+            return (q+min(m,.45)*.65 if i%2==0 else m+.25*q)-.8*(1-live)+endpoint
         out.append((float(max(starts,key=merit)),float(width)))
     return out
+
+def _deep_windows(standard, duration):
+    """Keep standard excerpts exactly, then sample disjoint uncovered spans.
+
+    Never count overlapping intervals as independent evidence. The first
+    entries preserve the baseline, with at most 100 seconds of detailed audio.
+    """
+    out=list(standard)
+    gaps=[]; cursor=0.
+    for start,length in sorted(standard):
+        if start-cursor>=6: gaps.append((cursor,start-cursor))
+        cursor=max(cursor,start+length)
+    if duration-cursor>=6:gaps.append((cursor,duration-cursor))
+    budget=max(0.,100.-sum(b for _,b in out))
+    while gaps and budget>=6 and len(out)<7:
+        a,b=max(gaps,key=lambda x:x[1]);gaps.remove((a,b))
+        width=min(25.,b,budget); start=a+(b-width)/2
+        out.append((start,width));budget-=width
+        if start-a>=6:gaps.append((a,start-a))
+        if a+b-start-width>=6:gaps.append((start+width,a+b-start-width))
+    return out
+
 
 def _decode_window(path, start, seconds):
     p = _command([
@@ -213,6 +238,8 @@ def _mains_channel(x):
                 floor = float(np.median(p[near]))
                 snr = 10 * np.log10((peak+eps)/(floor+eps))
                 relative = 10 * np.log10((peak+eps)/(full_power+eps))
+                shoulders=(np.abs(f-f[peakidx])>=.65)&(np.abs(f-f[peakidx])<=1.5)
+                if shoulders.any() and peak < 5*np.median(p[shoulders]):continue
                 items[base][harmonic].append((snr,relative,float(f[peakidx])))
     results = {}
     for base in (50,60):
@@ -994,7 +1021,8 @@ def _hiss_window(audio, original_rate, bandwidth=None):
     if np.sum(quieter)<3 and np.percentile(x[:,0],25)<median_rms*.60:
         quieter|=x[:,0]<=np.percentile(x[:,0],25)
     checked=int(np.sum(quieter))
-    if checked<2:return {'usable':False,'quiet_frames':checked,'frames':blocks,'band_hz':[round(lo),round(hi)],'adaptive_band':adaptive}
+    under_music=under_music_floor(y,lo,hi,fs)
+    if checked<2:return {'usable':False,'quiet_frames':checked,'frames':blocks,'band_hz':[round(lo),round(hi)],'adaptive_band':adaptive,'under_music':under_music}
     # A sufficiently flat, broad floor with nonzero energy. Require repeated
     # similar levels; a single cymbal decay cannot establish the noise bed.
     candidate=quieter & (x[:,1]>=-86) & (x[:,1]<=-28) & (x[:,3]>=.60) & (x[:,2]>=-42) & (x[:,4]<=12)
@@ -1008,7 +1036,9 @@ def _hiss_window(audio, original_rate, bandwidth=None):
         for left,right in zip(ids,ids[1:]):
             run=run+1 if right==left+1 else 1
             longest=max(longest,run)
-        if longest<3 and len(ids)<4:
+        if longest==2 and len(ids)==2 and np.ptp(x[ids,1])<=1.5 and np.min(x[ids,3])>=.72:
+            pass # two adjacent, flat, similarly loud quiet seconds: weak support only
+        elif longest<3 and len(ids)<4:
             # Three separated quiet seconds can independently reproduce the
             # same floor. Require tighter level and flatness agreement.
             if len(ids)<3 or np.ptp(x[ids,1])>2.0 or np.min(x[ids,3])<.75:continue
@@ -1034,11 +1064,14 @@ def _hiss_window(audio, original_rate, bandwidth=None):
             'floor_frames':len(best),'broadband_candidates':len(eligible),
             'quiet_spread_db':round(float(np.percentile(x[quieter,1],75)-np.percentile(x[quieter,1],25)),1),
             'quiet_readings':[{'time':float(i)+.5,'noise_dbfs':round(float(x[i,1]),1),'flatness':round(float(x[i,3]),3),'band_spread_db':round(float(x[i,4]),1),'in_floor_group':int(i) in selected} for i in np.flatnonzero(quieter)],
-            'supported':supported,'possible':possible,'band_hz':[round(lo),round(hi)],'adaptive_band':adaptive}
+            'under_music':under_music,'supported':supported,'possible':possible,'band_hz':[round(lo),round(hi)],'adaptive_band':adaptive}
 
 
 def _consolidate_hiss(windows):
     measured=[w.get('hiss') for w in windows if w.get('hiss') and w['hiss'].get('usable')]
+    under=[w['hiss']['under_music'] for w in windows if ((w.get('hiss') or {}).get('under_music') or {}).get('candidate')]
+    if not measured and under:
+        return verdict('Possible hiss-like bed beneath music','Tentative',f'{len(under)} excerpt(s) contain a stable lower spectral envelope despite changing programme levels; not an isolated noise-floor measurement.')
     if not measured:
         return verdict('Hiss not measurable','Not measurable',
             'Too few sufficiently quiet passages or insufficient bandwidth to isolate a broadband noise floor.')
@@ -1058,6 +1091,8 @@ def _consolidate_hiss(windows):
         label='Steady background hiss detected'
     elif possible:
         cert='Possible'; label='Possible broadband hiss'
+    elif under:
+        return verdict('Possible hiss-like bed beneath music','Tentative',f'{len(under)} excerpt(s) contain a stable lower spectral envelope despite changing programme levels; not an isolated noise-floor measurement.')
     else:
         cert='Not detected'; label='No clear background hiss'
     detail=(f'{metric["floor_frames"]} of {metric["quiet_frames"]} checked quieter one-second passages form stable broadband floor groups; '
@@ -1414,7 +1449,7 @@ def _consolidate_surface(windows):
     gf=sum(v.get('granular_frames',0) for v in granular)
     # Broad short impulses in near-quiet lead-ins and fades are more useful
     # than dense musical attacks. Require independent excerpts for full credit.
-    loud_quiet=sum(v.get('granular_quiet_events',0)>=4 and (v.get('granular_quiet_median_dbfs') or -150)>=-55 for v in granular)
+    loud_quiet=sum(v.get('granular_quiet_events',0)>=4 and (v.get('granular_quiet_median_dbfs') or -150)>=-65 for v in granular)
     if gs>=2 and gq>=12 and loud_quiet>=2:
         return {**verdict('Disc-like granular crackle','Possible',f'{gq} short broadband impulses in quiet passages across {gs} excerpts, plus {gf} half-second frames of granular impulses. This supports a disc transfer; other impulsive noise can imitate it.'),'metrics':{'granular_quiet_events':gq,'granular_supported_sections':gs,'granular_frames':gf}}
     if q>=10 and supported>=2:
@@ -1437,7 +1472,7 @@ def _consolidate_surface(windows):
         return {**verdict('Some granular surface crackle','Tentative',f'{gq} short broadband impulses in quiet passages; possible disc noise, but not uniquely vinyl.'),'metrics':{'granular_quiet_events':gq,'granular_supported_sections':gs,'granular_frames':gf}}
     return verdict(
         "No distinctive disc crackle found", "Not detected",
-        "No sufficiently corroborated irregular high-frequency crackle appeared "
+        "No sufficiently corroborated irregular broadband crackle appeared "
         "in the sections analyzed. Clean records may produce none.",
     )
 
@@ -1618,14 +1653,15 @@ def _consolidate_broadcast(windows):
         hz=float(np.median([r['freq'] for r in group])); snr=float(np.median([r['snr'] for r in group]))
         certainty='High' if level==2 and snr>=18 else 'Possible' if level==2 else 'Tentative'
         nominal=15625. if name=='625-line TV' else 15734.26
-        if abs(hz-nominal)>4.:certainty='Tentative'
-        findings.append({'name':name,'label':label,'certainty':certainty,'frequency_hz':round(hz,3),'prominence_db':round(snr,1),'matching_sections':len(group),'tested_sections':len(windows),'frequency_span_hz':round(max(r['freq'] for r in group)-min(r['freq'] for r in group),3)})
+        relative=round(float(np.median([r['relative'] for r in group])),1) if all('relative' in r for r in group) else None
+        if abs(hz-nominal)>4. or (relative is not None and relative < -85):certainty='Tentative'
+        findings.append({'name':name,'label':label,'certainty':certainty,'frequency_hz':round(hz,3),'prominence_db':round(snr,1),'relative_db':relative,'matching_sections':len(group),'tested_sections':len(windows),'frequency_span_hz':round(max(r['freq'] for r in group)-min(r['freq'] for r in group),3)})
     if not findings:
         cutoff=max((w.get('cutoff') or 0) for w in windows)
         return verdict('No TV scan tone found' if cutoff>=15000 else 'TV frequencies unavailable','Not detected' if cutoff>=15000 else 'Not measurable','No consistent TV scan-frequency line was established.')
     findings.sort(key=lambda r:({'High':3,'Possible':2,'Tentative':1}[r['certainty']],r['prominence_db']),reverse=True)
     best=findings[0]
-    return {**verdict(('Likely ' if best['certainty']=='High' else 'Possible ')+best['label'],best['certainty'],f"A recurring narrow TV-related line at {best['frequency_hz']:.2f} Hz in {best['matching_sections']}/{len(windows)} excerpts. It may be from nearby TV equipment."),'tv_findings':findings,'metrics':{'measured_hz':best['frequency_hz'],'prominence_db':best['prominence_db'],'matching_sections':best['matching_sections'],'frequency_span_hz':best['frequency_span_hz']}}
+    return {**verdict(('Likely ' if best['certainty']=='High' else 'Possible ')+best['label'],best['certainty'],f"A recurring narrow TV-related line at {best['frequency_hz']:.2f} Hz in {best['matching_sections']}/{len(windows)} excerpts. It may be from nearby TV equipment."+(f" Relative spectral level: {best['relative_db']:.1f} dB/Hz; faint lines receive reduced origin weight." if best.get('relative_db') is not None else '')),'tv_findings':findings,'metrics':{'measured_hz':best['frequency_hz'],'prominence_db':best['prominence_db'],'relative_db':best.get('relative_db'),'matching_sections':best['matching_sections'],'frequency_span_hz':best['frequency_span_hz']}}
 
 
 def _consolidate_fm_pilot(windows, original_rate):
@@ -1758,7 +1794,7 @@ def _consolidate_wow(windows):
         best=max(measured,key=lambda w:w['rms_cents'])
     info={k:v for k,v in best.items() if k not in ('curve_seconds','curve_cents','mod_freq_hz','mod_power_db')}
     info['metrics']={k:best[k] for k in ('rms_cents','rate_hz','modulation_amplitude_cents',
-                                         'prominence_db','tone_hz','nominal_hz','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','slow_prominence_db','fast_prominence_db','valid_fast_band_hz','reference_type','musical_partials_hz','musical_partial_count') if k in best}
+                                         'prominence_db','tone_hz','nominal_hz','slow_rms_cents','fast_rms_cents','slow_peak_hz','fast_peak_hz','slow_prominence_db','fast_prominence_db','valid_fast_band_hz','reference_type','musical_partials_hz','musical_partial_count','independent_pitch_pair','track_duration_s','track_start_s','pitch_pair_correlation') if k in best}
     info['detail']=(f'{len(measured)} of {len(windows)} sampled excerpts provided usable reference-tone tracks. '+info['detail'])
     return info
 
@@ -1854,7 +1890,7 @@ def _dropout_details(audio):
         if rms[first-2:first].mean() > typical[first] * .55 and \
            rms[last+1:last+3].mean() > typical[last] * .55:
             depth=20*np.log10(max(float(np.median(typical[points])),1e-12)/max(float(np.median(rms[points])),1e-12))
-            found.append({'start':round(first*.05,3),'end':round((last+1)*.05,3),'loss_db':round(float(depth),1)})
+            found.append({'start':round(first*.05,3),'end':round((last+1)*.05,3),'loss_db':round(float(depth),1),'floor_dbfs':round(20*np.log10(max(float(np.median(rms[points])),1e-12)),1)})
     return {'tested':n,'events':found}
 
 
@@ -1958,6 +1994,16 @@ def _bandwidth_window(audio, original_rate):
         for step in steps:
             if not any(abs(step[1]-v[1])<1000 for v in unique_steps):unique_steps.append(step)
         filter_steps=[{"edge_khz":round(v[1]/1000,2),"drop_db":round(v[2],1)} for v in unique_steps[:5]]
+        # Inspect a possible inner shoulder using bins wholly below the
+        # outer edge, so the outer stopband cannot manufacture a second step.
+        # Diagnostic only: programme spectra and codecs can mimic it.
+        inner=[]
+        if fm and 15500<=fm[1]<=17500:
+            for e in np.arange(14000,min(15500,fm[1]-1000)+1,250.):
+                lo=median(e-500,e); hi=median(e,e+500)
+                if lo is not None and hi is not None and lo>=-55 and lo-hi>=6:
+                    inner.append({'edge_khz':round(e/1000,2),'local_drop_db':round(lo-hi,1),'residual_relative_db':round(hi,1)})
+        inner_shoulder=max(inner,key=lambda v:v['local_drop_db'],default=None)
         am=edge_candidates(2000,10500,15)
         # Require adequate data above the candidate; AM may be screened even
         # with a low sample rate, but a Nyquist-imposed edge never qualifies.
@@ -1976,23 +2022,30 @@ def _bandwidth_window(audio, original_rate):
         # Use one spectrogram for both noise-bed checks; do not count a weak,
         # flat, uncorrelated residual noise shelf as programme content.
         upper_noise=False; upper_flat=None; upper_spread=None; upper_corr=None
+        upper_stationary=False; guard_stationary=False
         guard_noise=False
         if (high_broad and ceiling>=19500) or guard_broad:
             ff,tt,pp=signal.spectrogram(data,fs=SAMPLE_RATE,nperseg=4096,noverlap=0,scaling='density')
             mb=pp[(ff>=500)&(ff<3000)]
             def noise_metrics(low,high,level):
                 hb=pp[(ff>=low)&(ff<min(high,ceiling))]
-                if not hb.size or not mb.size:return False,None,None,None
+                if not hb.size or not mb.size:return False,None,None,None,False
                 flat=float(np.median(np.exp(np.mean(np.log(hb+1e-30),axis=0))/(np.mean(hb,axis=0)+1e-30)))
                 hv=10*np.log10(np.mean(hb,axis=0)+1e-30); mv=10*np.log10(np.mean(mb,axis=0)+1e-30)
                 spread=float(np.percentile(hv,75)-np.percentile(hv,25))
                 corr=float(np.corrcoef(hv,mv)[0,1]) if np.std(hv)>1e-6 and np.std(mv)>1e-6 else 0.
-                return bool(level<=-15 and flat>=.42 and spread<=3.0 and abs(corr)<=.25),flat,spread,corr
+                # A steady structured interference shelf may have low spectral
+                # flatness (e.g. a pilot or receiver leakage). Do not call it
+                # programme audio solely because it is non-flat. Require a
+                # changing mid-band and a much more stable upper band.
+                mid_spread=float(np.percentile(mv,75)-np.percentile(mv,25))
+                stationary=bool(level<=-18 and spread<=1.0 and abs(corr)<=.25 and mid_spread>=3.)
+                return bool(level<=-15 and flat>=.42 and spread<=3.0 and abs(corr)<=.25),flat,spread,corr,stationary
             if high_broad and ceiling>=19500:
-                upper_noise,upper_flat,upper_spread,upper_corr=noise_metrics(18000,20000,hi)
+                upper_noise,upper_flat,upper_spread,upper_corr,upper_stationary=noise_metrics(18000,20000,hi)
                 if upper_noise:high_broad=False
             if guard_broad:
-                guard_noise,*_=noise_metrics(16500,18000,guard_hi)
+                guard_noise,_,_,_,guard_stationary=noise_metrics(16500,18000,guard_hi)
                 if guard_noise:guard_broad=False
         # A broad upper-band shelf, not a single spectral line, can exclude
         # ordinary AM. Compare with midrange and require a substantial level.
@@ -2020,8 +2073,8 @@ def _bandwidth_window(audio, original_rate):
                          'fm_edge_khz':round(float(fm[1])/1000,2) if fm else None,'am_edge_khz':round(float(am[1])/1000,2) if am else None,
                          'fm_edge_drop_db':round(fm[2],1) if fm else None,'am_edge_drop_db':round(am[2],1) if am else None,
                          'upper_band_db_relative':round(hi,1) if hi is not None else None,'broad_high_content':high_broad,
-                         'broad_above_fm':guard_broad,'above_fm_db_relative':round(guard_hi,1) if guard_hi is not None else None,'above_fm_noise_like':guard_noise,
-                         'filter_steps':filter_steps,'extended_edge_khz':round(extended[1]/1000,2) if extended else None,'extended_edge_drop_db':round(extended[2],1) if extended else None,'upper_noise_like':upper_noise,'upper_flatness':round(upper_flat,3) if upper_flat is not None else None,'upper_variation_db':round(upper_spread,2) if upper_spread is not None else None,'upper_mid_correlation':round(upper_corr,3) if upper_corr is not None else None,
+                         'broad_above_fm':guard_broad,'above_fm_db_relative':round(guard_hi,1) if guard_hi is not None else None,'above_fm_noise_like':guard_noise,'above_fm_stationary':guard_stationary,
+                         'filter_steps':filter_steps,'inner_fm_shoulder':inner_shoulder,'extended_edge_khz':round(extended[1]/1000,2) if extended else None,'extended_edge_drop_db':round(extended[2],1) if extended else None,'upper_noise_like':upper_noise,'upper_stationary':upper_stationary,'upper_flatness':round(upper_flat,3) if upper_flat is not None else None,'upper_variation_db':round(upper_spread,2) if upper_spread is not None else None,'upper_mid_correlation':round(upper_corr,3) if upper_corr is not None else None,
                          'drop_db':round(fixed_drop,1) if fixed_drop is not None else None,
                          'broad_above_12':above_12,'above_12_db_relative':round(am_hi,1) if am_hi is not None else None,
                          'gradual_rolloff':gradual,'rolloff_slope_db_per_khz':round(float(slope),2) if slope is not None else None,
@@ -2033,7 +2086,8 @@ def _bandwidth_window(audio, original_rate):
     if not best['broad_above_fm']:
         guard=max((v for v in measures if v['broad_above_fm']),key=lambda v:v['above_fm_db_relative'],default=None)
         if guard:
-            best.update({k:guard[k] for k in ('broad_above_fm','above_fm_db_relative','above_fm_noise_like')})
+            best.update({k:guard[k] for k in ('broad_above_fm','above_fm_db_relative','above_fm_noise_like','above_fm_stationary')})
+    best['upper_band_character']=upper_band_character(audio,original_rate)
     if best.get('fm_edge_khz') is not None:
         best.update(spectral_edge_stability(audio,original_rate,best['fm_edge_khz']))
     return best
@@ -2071,6 +2125,8 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'above_fm_db_relative':med('above_fm_db_relative'),
              'above_fm_noise_like_sections':sum(bool(w.get('above_fm_noise_like')) for w in features),
              'upper_noise_like_sections':sum(bool(w.get('upper_noise_like')) for w in features),
+             'upper_stationary_sections':sum(bool(w.get('upper_stationary') and w.get('broad_high_content')) for w in features),
+             'above_fm_stationary_sections':sum(bool(w.get('above_fm_stationary') and w.get('broad_above_fm')) for w in features),
              'upper_flatness':med('upper_flatness'),'upper_variation_db':med('upper_variation_db'),'upper_mid_correlation':med('upper_mid_correlation'),
              'broad_above_12_sections':sum(bool(w.get('broad_above_12')) for w in features),
              'above_12_db_relative':med('above_12_db_relative'),
@@ -2080,6 +2136,13 @@ def _bandwidth_verdict(windows, metadata, broadcast):
              'response_kind':'FM-band steep edge' if sharp else 'AM-band steep edge' if am_sharp else 'Spectral reach only',
              'frequency_scan_ceiling_khz':round(min(20000.,metadata['input_rate']/2)/1000,2),
              'sample_rate_limited':bool(limit<18 and cutoff>=limit-1.2),'stored_codec':metadata.get('codec')}
+    shoulders=[v['inner_fm_shoulder'] for v in features if v.get('inner_fm_shoulder')]
+    cluster=matching_cluster([{'freq':v['edge_khz'],**v} for v in shoulders],.5)
+    if len(cluster)>=max(2,math.ceil(n*2/3)):
+        metrics['inner_fm_shoulder']={'edge_khz':round(float(np.median([v['edge_khz'] for v in cluster])),2),
+            'local_drop_db':round(float(np.median([v['local_drop_db'] for v in cluster])),1),
+            'residual_relative_db':round(float(np.median([v['residual_relative_db'] for v in cluster])),1),
+            'matching_sections':len(cluster),'tested_sections':n}
     metrics.update(metadata.get("encoder_filter") or {})
     metrics["codec_fingerprint"]=compare_codec(metrics, metadata)
     def result(label,certainty,detail):
@@ -2274,7 +2337,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     analyzed_seconds = 0.0
     analyzed_intervals = []
     if mode not in ("standard", "deep"):raise ValueError("Unknown analysis mode")
-    intervals = _windows(metadata["duration"]) if mode=="deep" else guarded("Excerpt selection",lambda:_standard_windows(path,metadata["duration"]),_windows(metadata["duration"]))
+    standard_intervals = guarded("Excerpt selection",lambda:_standard_windows(path,metadata["duration"]),_windows(metadata["duration"]))
+    intervals = _deep_windows(standard_intervals, metadata["duration"]) if mode=="deep" else standard_intervals
     metadata["analysis_mode"]=mode
     for start, seconds in intervals:
         tick=time.perf_counter()
@@ -2308,7 +2372,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         music_profile=guarded("musical onset screening",lambda:onset_profile(audio),{})
         bandwidth_feature=guarded("audio bandwidth",lambda:_bandwidth_window(audio,metadata["input_rate"]),None)
         analyzed.append({
-            "digital_lines":guarded("spectral line precision",lambda:tonal_precision(audio,SAMPLE_RATE),{}),
+            "digital_lines":guarded("spectral line precision",lambda:measure_precision(audio,SAMPLE_RATE),{}),
+            "digital_repeats":guarded("repeated musical waveforms",lambda:repeated_waveforms(audio,music_profile.get("precise_onsets") or music_profile.get("onsets"),SAMPLE_RATE),{}),
             "music_tempo":guarded("tempo estimate",lambda:tempo_window(music_profile),{}),
             "music_key":guarded("musical key",lambda:key_window(audio,SAMPLE_RATE,(tuning.get("metrics") or {}).get("deviation_cents",0)),{}),
             "music_signal":guarded("additional signal measurements",lambda:signal_window(audio,metadata["channels"],SAMPLE_RATE),{}),
@@ -2355,7 +2420,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     scan_label="Full-recording" if mode=="deep" else "Selected-excerpt"
     fingerprints=guarded(scan_label.lower()+" fingerprints",lambda:scan_file(path,metadata,_command,_click_candidates,_rotation_channel, intervals=None if mode=="deep" else [(a,min(b,8.)) for a,b in analyzed_intervals], scan_clicks=mode=="deep"),
         {**verdict(scan_label+' screening unavailable','Not measurable','The optional scan could not finish.'),'metrics':{},'known':[],'unidentified':[],'click_blocks':[]})
+    standard_analyzed=[w for w,(a,b) in zip(analyzed,analyzed_intervals) if any(abs(a-x)<.01 and abs(b-y)<.1 for x,y in standard_intervals)]
     rotation = _consolidate_vinyl(analyzed)
+    if mode=="deep" and standard_analyzed:
+        base_rotation=_consolidate_vinyl(standard_analyzed)
+        if base_rotation.get("certainty")=="High" and rotation.get("certainty") not in ("High", "Possible"):
+            rotation=base_rotation
+            rotation["detail"]+=" Strong standard-excerpt fit retained in deep analysis."
     surface = _consolidate_surface(analyzed)
     electrical = _consolidate_electrical(analyzed)
     broadcast = _consolidate_broadcast(analyzed)
@@ -2376,6 +2447,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         if w.get('bandwidth_feature'):
             w['bandwidth_feature'].update({'start_seconds':round(start,3),'duration_seconds':round(length,3)})
     bandwidth = _bandwidth_verdict(analyzed, metadata, pilot)
+    history=prior_filter_history(bandwidth.get('metrics') or {},metadata)
+    if history:
+        metadata['file_history']['prior_filter_history']=history
+        metadata['file_history']['detail']+=' '+history['detail']
     stereo = _stereo_format(analyzed, metadata['channels'])
     analog_data=consolidate_analog(analyzed,analyzed_intervals)
     # Save the actual fitted click positions, not hypothetical revolution ticks.
@@ -2418,14 +2493,22 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     rotation['excerpt_music_blocks']=[{'start_seconds':start,**w['rotation_diagnostics']['music_block']} for w,(start,_) in zip(analyzed,analyzed_intervals) if w['rotation_diagnostics'].get('music_block')]
     rotation['rhythm_rejected']=[{'excerpt':i+1,**v} for i,w in enumerate(analyzed) for v in (w.get('noise_events',{}).get('rhythm_rejected',[])+(w.get('upper_disc') or {}).get('rhythm_rejected',[]))]
     texture=_consolidate_rotational_noise(analyzed)
+    if mode=='deep' and standard_analyzed:
+        base_texture=_consolidate_rotational_noise(standard_analyzed)
+        if base_texture:
+            rotation['standard_texture_check']=base_texture
+            if not texture:
+                texture={**base_texture,'retained_standard':True}
+            elif abs(texture['measured_rpm']/base_texture['measured_rpm']-1)>.025:
+                rotation['standard_texture_conflict']=True
     side_texture=_consolidate_side_rotation(analyzed)
     if not texture and side_texture:texture=side_texture
     # Only promote granular repetition when independently supported disc noise
     # exists. Never force the known record speed or replace a stronger fit.
-    if not texture and surface.get('certainty') in ('High','Possible'):
+    if not texture and surface.get('certainty') in ('High','Possible','Tentative'):
         granular_texture=_consolidate_rotational_noise([{'rotational_noise':(w.get('granular_disc') or {}).get('rotation',[])} for w in analyzed])
         if granular_texture:
-            granular_texture.update(certainty='Possible',method='granular_crackle')
+            granular_texture.update(certainty='Possible' if surface.get('certainty') in ('High','Possible') else 'Tentative',method='granular_crackle')
             texture=granular_texture
     rotation['granular_rotation_trials']=[{'excerpt':i+1,'candidates':(w.get('granular_disc') or {}).get('rotation',[])} for i,w in enumerate(analyzed)]
     event_fit=_consolidate_noise_events(analyzed)
@@ -2442,14 +2525,44 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
     # Do not let a noise finding suppress the independent click search.
     if texture:rotation['surface_rotation']=texture
+    if rotation.get('standard_texture_conflict'):
+        texture['ambiguous']=True
+        texture['certainty']='Tentative'
     guarded("full-file click fitting",lambda:_recover_click_rotation(rotation,metadata['duration']),None)
     rotation.pop('full_file_music_blocks',None);rotation.pop('excerpt_music_blocks',None)
     for block in rotation['full_file_screen']:block.pop('music_block',None)
     _combine_rotation_evidence(rotation)
     rotation['musical_tempo']=guarded('tempo summary',lambda:tempo_summary(analyzed,rotation),{})
     analog_data['digital_precision']=guarded('digital precision summary',lambda:summarize_precision(analyzed,rotation['musical_tempo']),{})
+    # Reject a nominal fit that is demonstrably a subdivision of a strong
+    # musical rhythm, unless there is independent impulsive/quiet evidence.
     rotation['rotation_validation']=validate_click_rotation(rotation)
-    if rotation['rotation_validation']['status']=='tentative':
+    matched=[f for f in rotation.get('click_matches',[]) if f.get('rpm')==rotation.get('nominal_rpm')]
+    if matched and all(f.get('rhythm_like') for f in matched):
+        rotation.update(result='Musical timing pattern; no reliable record RPM',certainty='Not detected',nominal_rpm=None,display_only_guess=True)
+        rotation['detail']='Recurring transients align with the measured musical rhythm. No reliable record rotation or speed reference.'
+        rotation['rhythm_rejected_fits']=matched
+        rotation['click_matches']=[]
+        rotation['metrics']={}
+        rotation['rotation_validation']={'status':'tentative','detail':'Musical timing, not a validated record rotation.'}
+    elif rotation['rotation_validation']['status']=='tentative':
+        tempo=(rotation.get('musical_tempo') or {}).get('metrics') or {}
+        bpm=tempo.get('bpm') or 0
+        def musical_fit(f):
+            m=f.get('musical_screen') or {}; rpm=f.get('measured_rpm') or 0
+            return (bpm>0 and rpm>0 and (m.get('rhythm_score',0)>=.70 or ((analog_data.get('digital_precision') or {}).get('precise_rhythm') and m.get('rhythm_score',0)>=.45) or (tempo.get('tempo_stability')=='Very steady' and (tempo.get('grid_jitter_ms') or 999)<=10 and (tempo.get('tempo_spread_percent') if tempo.get('tempo_spread_percent') is not None else 999)<=.5 and m.get('rhythm_score',0)>=.35 and m.get('music_onset_fraction',0)>=.20)) and m.get('sharp_fraction',f.get('impulse_energy_fraction',1))<.30 and m.get('quiet_fraction',f.get('quiet_click_fraction',1))<.15 and any(abs(rpm/(bpm*q)-1)<.025 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2)))
+        if matched and all(musical_fit(f) for f in matched):
+            for f in matched:f['rhythm_like']=True
+            rotation.update(result='Musical timing pattern; no reliable record RPM',certainty='Not detected',nominal_rpm=None,display_only_guess=True,metrics={},click_matches=[],rhythm_rejected_fits=matched,detail='The timing fits a measured musical subdivision; matched transients are not isolated surface clicks.')
+    if rotation.get('rhythm_rejected_fits'):
+        rejected=rotation['rhythm_rejected_fits']
+        for trial in rotation.get('speed_trials',[]):
+            if any(trial.get('rpm')==v.get('rpm') and abs(trial.get('start_seconds',0)-v.get('start_seconds',0))<.01 for v in rejected):trial['rhythm_like']=True
+        # Rebuild timing agreement without rejected musical clicks.
+        old_result,old_detail=rotation['result'],rotation['detail']
+        _combine_rotation_evidence(rotation)
+        if not rotation.get('surface_rotation') and not rotation.get('event_rotation'):rotation.update(result=old_result,detail=old_detail,certainty='Not detected')
+    if rotation['rotation_validation']['status']=='tentative' and rotation.get('nominal_rpm') is not None:
         rotation.update(certainty='Tentative',display_only_guess=True)
         if rotation.get('nominal_rpm') is not None:
             nominal=rotation['nominal_rpm'];name='33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}'
@@ -2479,6 +2592,12 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
                 name='NTSC-type' if '525' in r['kind'] else 'PAL/SECAM-type'
                 broadcast={**verdict('Possible '+name+' TV interference','Possible',f"A shifted {r['observed']:.2f} Hz line agrees with {r['corroborated_by']} timing."),'metrics':{'measured_hz':r['observed'],'prominence_db':r['prominence_db']}}
     speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"],base_refs=base_refs)
+    low_sections=(analog_data.get('low_frequency_lines') or {}).get('sections',[])
+    fingerprints['low_frequency_lines']=low_sections
+    half=[h for sec in low_sections for h in sec.get('half_rate_families',[])]
+    if half:
+        speed['half_rate_candidates']=half
+        speed['detail']+=' Low-frequency odd-harmonic families near '+', '.join(str(x) for x in sorted({h['base_hz'] for h in half}))+' Hz could reflect a half-rate reference or other machinery; no independent nominal reference establishes a large speed change.'
     # Adjust cutoff interpretation only for a corroborated non-pitch offset.
     sm=speed.get('metrics') or {}; ratio=sm.get('speed_ratio') or 1.
     technical=[r for r in speed.get('speed_tests',[]) if r.get('used') and r.get('basis')=='technical_reference' and not r.get('conditional')]
@@ -2500,6 +2619,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
                          metadata=metadata, stereo=stereo, phase=phase_summary,
                          wow=wow_summary, power=electrical, speed=speed,
                          rds=metadata["rds"], hiss=hiss, analog=analog_data, fingerprints=fingerprints)
+    shifted_support=(source.get('metrics') or {}).get('shifted_pilot_support') or {}
+    if shifted_support:
+        pilot['metrics']['shifted_origin_support']=shifted_support
+        pilot['detail']+=' Origin assessment retains this as tentative FM evidence with measured tape-compatible or separate timing support; not a verified pilot.'
     timings['Origin fusion']=time.perf_counter()-score_started
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.

@@ -1,3 +1,24 @@
+# AudioCheQ v3.3.7 BETA
+
+Shifted FM pilot and nested filtering update: see [CALIBRATION_V337.md](CALIBRATION_V337.md) for changes, validation and installation. Replace the updated files together. Earlier calibration reports and notes document historical builds.
+
+# v3.3.1 BETA — AM/FM and historical-disc calibration
+
+- Reweight a very steep persistent FM-compatible cutoff to 1.5–2 points even at a plausible MP3 boundary; an independently declared wider low-pass permits up to 3.5 points for a likely earlier filtering stage. A matching declared encoder filter receives only 0.5 points. Without a reliable pilot/RDS, FM remains tentative.
+- Strong repeated mono edges at 3–5 kHz support AM (up to 5 points); wider edges receive less. Multiple distinct filtering stages and very steep wider mono edges reduce AM confidence. Mono alone does not distinguish AM and FM.
+- Very faint TV scan lines remain measured observations but receive at most 0.25–0.5 points, and are excluded as strong speed references. Robust technical signatures retain their weight.
+- Reduce isolated nonstandard rotation-noise scoring to 0.5–1 point without independent transport support. Suppress weak tape-only headline leads where a broadcast stage is supported; independent tape signatures remain eligible. Shared hiss and generic interruptions remain in the measurements.
+- Improve historical-disc noise screening with adaptive bandwidth, more sensitive quiet-passage impulse measurements, and endpoint-aware standard excerpt selection. Do not infer a digital original from wide bandwidth alone. A weak historical rotation/noise candidate plus independently measured rumble may support a tentative disc lead, never a confirmed speed.
+- No new dependencies or uploader changes. Replace the matching files at the repository root and reboot Streamlit. See VALIDATION.md for the supplied-recording tests and remaining ambiguities.
+
+# v3.3.0 BETA — balanced medium ranking and digital precision
+
+- Rank eligible and tentative medium candidates together by net evidence; stronger certainty gates remain separate. No storage-format-only points. Preserve independent broadcast/equipment findings and require distinct evidence for additional media.
+- Strengthen repeated precise spectral lines and add a shorter-note fallback. Compare observed broadband attacks for near-identical waveforms (at least four matching attacks, bounded lag search); share the existing 2-point rhythm family. Detect common pitch changes across overlapping, non-simple-harmonic ridges; give limited transport credit only with repeated shared motion and corroborating physical evidence. Neither musical precision nor shared modulation proves recording medium.
+- Discount nonspecific rumble, dropouts and mechanical repetition when musical precision offers a plausible explanation and physical corroboration is absent. Measure residual dropout level and allow a very stable two-second quiet hiss floor as a weak candidate, not a high-confidence tape signature.
+- Reduce shallow or codec-compatible 10 kHz dips without independent pilot/RDS evidence. Raise the weak TV-line gate; retain strong scan-line evidence. No changes to speed-reference validation or ordinary 12-point evidence budgets.
+- Replace matching update files at the repository root and reboot Streamlit. No new runtime files or dependencies. See VALIDATION.md for results and limitations.
+
 # v3.2.9 BETA — digital precision and rhythmic crackle screening
 
 - Measure sustained spectral-line stability with sub-bin interpolation, rejecting obvious mains harmonics. Multiple independent-looking lines across excerpts support digital-compatible production, not proof of an exclusively digital path.
@@ -126,3 +147,9 @@ Cassette diagrams now use embedded PNG images in live and shared reports, avoidi
 - Compatible secondary recording/broadcast stages can appear tentatively at 1.5 net points (previously 2.5), with meaningful supporting evidence. Digital-compatible and broadcast stages can coexist; digital storage alone does not qualify, and digital requires measured clues from at least two families.
 - Detected encoder/software is displayed in the main digital file history card; public reports retain the existing metadata privacy policy.
 - Evidence weights, family budgets, cassette images and report storage are unchanged.
+
+### v3.3.3 BETA
+Tape hiss family balancing, short musical wobble screening, continuous-programme noise-envelope measurements, sparse delay corroboration and reduced digital pitch weighting. See CALIBRATION_V333.md.
+
+### v3.3.4 BETA
+Separate bandwidth-only FM leads from headline broadcast findings; require corroboration for disc crackle and nonstandard tape timing; use short clocked rhythm and pitch evidence; retain standard excerpts in deep mode; report subsonic stereo difference as an experimental measurement. See CALIBRATION_V334.md.

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.2.9 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.3.7 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.2.9 BETA"
-REQUIRED_ENGINE_VERSION = "3.2.9 BETA"
-st.set_page_config(page_title="AudioCheQ v3.2.9 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.3.7 BETA"
+REQUIRED_ENGINE_VERSION = "3.3.7 BETA"
+st.set_page_config(page_title="AudioCheQ v3.3.7 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.2.9 BETA | Audio provenance analysis
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.2.9 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.3.7 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.2.9 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.3.7 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.2.9 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.3.7 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.2.9 BETA package if your v3.2.9 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.3.7 BETA package if your v3.3.7 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -400,7 +400,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.2.9 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.3.7 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -722,7 +722,7 @@ def why(key, item):
             parts.append(f'encoder {encoder}')
         if parts:
             return ('This file is stored as ' + ', '.join(parts) + '. The bitrate in kbps is the amount of digital data per second, not the original recording quality. '
-                    + (detail[:280] if detail else '') + ' Its encoding date is not the recording date; an old cassette could have been converted much later.')
+                    + (detail[:280] if detail else '') + (' '+item['prior_filter_history']['detail'] if item.get('prior_filter_history') else '') + ' Its encoding date is not the recording date; an old cassette could have been converted much later.')
         return detail or 'No reliable encoder or file age clue is present. A file timestamp rarely dates the original recording.'
 
     if key == 'Embedded metadata':
@@ -959,6 +959,8 @@ def card(label, item, key=None, evidence_plots=None):
         f = item.get('facts') if isinstance(item.get('facts'),dict) else {}
         add_metric('Encoder / software',f.get('encoder') or 'Not identified')
         add_metric('Bitrate',f.get('bitrate_kbps'),'{} kbps')
+        if item.get('prior_filter_history'):
+            add_metric('Earlier filter',item['prior_filter_history']['edge_khz'],'{} kHz (possible prior lossy processing)')
 
     quick_html = ('<div class="ac-quick">' + ''.join(
         '<div class="ac-quick-one"><span>'+html.escape(str(k))+'</span><strong>'+
@@ -974,6 +976,8 @@ def card(label, item, key=None, evidence_plots=None):
                 +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl / Shellac / Record'))+' has the strongest selected evidence. See independent categories and measurements below.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
+    if key=='Likely audio source' and m.get('fm_filter_unconfirmed'):
+        origin_summary+='<div class="ac-origin-summary"><strong>FM-compatible filtering — reception unconfirmed.</strong> Encoding or another low-pass filter can produce this pattern.</div>'
     if key=='Likely audio source' and item.get('evidence_buckets'):
         scores=m.get('clue_scores') or {}
         origin_summary+='<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name.replace("Vinyl / Record","Vinyl / Shellac").replace("Cassette / Tape","Tape")} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>'
@@ -1373,7 +1377,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.2.9 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.3.7 BETA deployment completes.')
     if meta.get("analysis_mode"):
         st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)
