@@ -498,20 +498,20 @@ def echo_diagnostics_html(item):
     return heading('Experimental echo / reverse-copy screening',f'{e.get("tested_templates",0)} suitable loud templates compared with substantially quieter passages within 0.65–7 seconds; {len(events)} similarity candidate(s). A faint forward copy before/after a loud passage can resemble tape print-through. A reversed copy can be consistent with bleed, but intentional echoes, repeated music and production effects can mimic either. Unknown audio from the opposite cassette side cannot be verified without a matching reference. Not used in origin scoring.',table(('Quiet passage','Loud passage','Offset (s)','Relative level (dB)','Similarity (0–1)','Direction','Groove RPM candidate'),[(timestamp(v.get('quiet_time')),timestamp(v.get('loud_time')),f(v.get('offset_s'),3),f(v.get('level_db'),1),f(v.get('correlation'),3),'Reversed' if v.get('reversed') else 'Forward',f(v.get('groove_rpm_candidate'),3)) for v in events]))
 
 
+def origins_html(item):
+    """Present selected origins together, without reconstructing a recording path."""
+    findings=item.get('supported_stages') or []
+    if not findings:return ''
+    rows=[]
+    for finding in findings:
+        source='TV-related interference (not proof of a TV broadcast)' if finding.get('source')=='TV / Video signal' else str(finding.get('source')).replace('Vinyl / Record','Vinyl / Shellac / Record')
+        rows.append('<li><strong>'+esc(source)+'</strong> — '+esc(finding.get('certainty') or 'Evidence estimate')+'; '+esc(f(finding.get('score'),2))+' weighted points.</li>')
+    return '<div class="ac-origin-summary"><ul class="ac-origin-list">'+''.join(rows)+'</ul><p>Weighted points are not probabilities.</p></div>'
+
+
 def stage_html(item):
-    groups=item.get('stage_assessments') or []
-    if not groups:
-        stages=item.get('supported_stages') or []
-        if not stages:return ''
-        groups=[{'category':'Supported recording stages','findings':stages,'summary':'Recording sequence unknown.'}]
-    sections=[]
-    for group in groups:
-        findings=[]
-        for stage in group.get('findings',[]):
-            source='TV-related scan signal' if stage.get('source')=='TV / Video signal' else str(stage.get('source')).replace('Vinyl / Record','Vinyl / Shellac / Record')
-            findings.append('<div class="ac-stage-title">'+esc(source)+'</div><div class="ac-stage-reason">'+esc(f(stage.get('score'),2))+' weighted points. '+esc(stage.get('certainty') or 'Evidence estimate')+'.</div>')
-        sections.append('<div class="ac-origin-stage"><div class="ac-stage-label">'+esc(group.get('category'))+'</div>'+''.join(findings)+'<div class="ac-stage-reason">'+esc(group.get('summary') or '')+'</div></div>')
-    return heading('Recording path assessment','Compatible findings may coexist; recording sequence unknown. Weighted points are not probabilities.','<div class="ac-origin-stages">'+''.join(sections)+'</div>')
+    # Compatibility for callers of older presentation helpers.
+    return origins_html(item)
 
 
 def frequency_conclusion(m,gates,result=None):
@@ -818,7 +818,7 @@ def origin_totals(item):
                 cells.append(cell)
             rows_b.append((family,*cells))
         bucket_html=heading('Evidence-family balance','Applied positive points / family budget; deductions in parentheses. Strong FM fingerprints may exceed the ordinary 12-point total.',table(('Evidence family',*SHORT),rows_b))
-    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl / Shellac / Record'))+'. '+esc('These stages may coexist; their order is unknown and tentative stages are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl / Shellac / Record')+'.')+'</p>')
+    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result.replace('Vinyl / Record','Vinyl / Shellac / Record'))+'. '+esc('Multiple origins may coexist; tentative findings are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest weighted interpretation: '+winning.replace('Vinyl / Record','Vinyl / Shellac / Record')+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

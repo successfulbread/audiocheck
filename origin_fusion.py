@@ -1,4 +1,4 @@
-"""Rank audible recording paths using independent, observable clues.
+"""Rank possible origins using independent, observable clues.
 
 These scores are explanatory heuristics, not calibrated probabilities of the
 original master. A cassette recording of FM can contain *both* signatures.
@@ -1439,8 +1439,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if winner in tentative_only:certainty='Tentative'
             if winner=='Digital source' and certainty=='High':certainty='Possible'
             result=('Likely ' if certainty=='High' else 'Possible ' if certainty=='Possible' else 'Tentative ')+winner
-    if tentative_only:context.insert(0,'Tentative leads retain weak measured evidence for review; they are not confirmed recording stages.')
-    if len(selected)>1:context.insert(0,'Independent recording, broadcast and equipment findings may coexist. Their sequence and whether they represent separate stages are unknown.')
+    if tentative_only:context.insert(0,'Tentative leads retain weak measured evidence for review; they are not confirmed origins.')
+    if len(selected)>1:context.insert(0,'Independent origin and equipment findings may coexist; tentative findings are not confirmed.')
     if TV in selected:context.insert(0,'A TV scan line may originate from nearby equipment; TV-related interference is not proof of a television broadcast.')
     if not selected:detail='Evidence remains insufficient to identify a recording medium or broadcast source. See individual measurements and weighted scores.'
     else:detail=' '.join([v for x in selected for v in evidence[x]]+context[:4])

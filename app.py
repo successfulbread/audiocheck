@@ -1,4 +1,4 @@
-"""AudioCheQ v3.3.7 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.3.8 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,9 +10,9 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.3.7 BETA"
-REQUIRED_ENGINE_VERSION = "3.3.7 BETA"
-st.set_page_config(page_title="AudioCheQ v3.3.7 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
+APP_VERSION = "3.3.8 BETA"
+REQUIRED_ENGINE_VERSION = "3.3.8 BETA"
+st.set_page_config(page_title="AudioCheQ v3.3.8 BETA | Audio provenance analysis", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
 # This avoids a stale analyzer.py left in GitHub or an unrelated `analyzer`
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ v3.3.7 BETA | Audio provenance analysis
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.3.7 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.3.8 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.3.7 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.3.8 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.3.7 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.3.8 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.3.7 BETA package if your v3.3.7 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.3.8 BETA package if your v3.3.8 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -348,6 +348,36 @@ header[data-testid="stHeader"] {background:transparent;}
 .ac-cassette-notes{display:grid;gap:5px;}
 .ac-cassette-note{font-size:.78rem;line-height:1.45;color:#223D59;}
 
+
+/* Final light palette: native controls, iframe-independent report markup and
+   all control states. Keep plot artwork intact. */
+.stApp,.stApp [data-testid="stAppViewContainer"],.stApp [data-testid="stHeader"]{color:#18263A!important;color-scheme:light;}
+.ac-hero{background:linear-gradient(138deg,#E1EBF7,#F4F7FC)!important;border-color:#A7BBD0;box-shadow:0 5px 18px #152b431a;}
+.ac-brand,.ac-brand span,.ac-tagline,.ac-intro,.ac-build{color:#18263A!important;text-shadow:none;}
+.ac-hero-mark{opacity:.28;}
+.stApp :is(h1,h2,h3,h4,h5,h6,p,label,small,summary,caption,[data-testid="stCaptionContainer"],[data-testid="stWidgetLabel"],[data-testid="stMarkdownContainer"],[data-testid="stText"],[data-testid="stAlertContentText"],[data-testid="stStatusWidget"]){color:#18263A!important;}
+.stApp :is(a, a *){color:#123B60!important;}
+.stApp :is(button,a[role="button"],[role="button"]):not([data-baseweb="tab"]){background:#E4EDF7!important;border-color:#8B9DB2!important;color:#18263A!important;}
+.stApp :is(button,a[role="button"],[role="button"]) :is(p,span,div,small,strong,svg){color:#18263A!important;opacity:1!important;}
+.stApp :is([data-testid="stBaseButton-primary"],[data-testid="stBaseButton-secondary"],[data-testid="baseButton-secondary"],[data-testid="stLinkButton"] a,[data-testid="stFormSubmitButton"] button,[data-testid="stButton"] button,[data-testid="stDownloadButton"] button){color:#18263A!important;opacity:1!important;background:#E4EDF7!important;border-color:#8B9DB2!important;}
+.stApp :is([data-testid="stBaseButton-primary"],[data-testid="stButton"] button[kind="primary"],[data-testid="stFormSubmitButton"] button){background:#BCEBD9!important;border-color:#729F90!important;}
+.stApp :is([data-testid="stBaseButton-primary"],[data-testid="stBaseButton-secondary"],[data-testid="baseButton-secondary"],[data-testid="stLinkButton"] a,[data-testid="stFormSubmitButton"] button,[data-testid="stButton"] button,[data-testid="stDownloadButton"] button) *{color:#18263A!important;opacity:1!important;}
+.stApp :is(button,a[role="button"]):not([data-baseweb="tab"]):hover{background:#D5E4F2!important;color:#18263A!important;}
+.stApp :is(button,a[role="button"]):not([data-baseweb="tab"]):active{background:#C5D9EB!important;}
+.stApp :is(button:disabled,button[aria-disabled="true"],a[aria-disabled="true"]),.stApp [data-testid="stButton"] button:disabled{background:#DCE4ED!important;border-color:#A5B3C4!important;color:#36465A!important;opacity:1!important;}
+.stApp :is(button:disabled,button[aria-disabled="true"],a[aria-disabled="true"]) *, .stApp [data-testid="stButton"] button:disabled *{color:#36465A!important;opacity:1!important;}
+.stApp :is(button,a,input,textarea,summary):focus-visible{outline:2px solid #17668F!important;outline-offset:2px;}
+.stApp :is(input,textarea,[data-baseweb="input"],[data-baseweb="textarea"],[data-baseweb="select"]){background:#F8FAFC!important;color:#18263A!important;}
+.stApp :is(input,textarea)::placeholder{color:#46586D!important;opacity:1;}
+.stApp :is([data-testid="stRadio"],[data-testid="stCheckbox"],[data-testid="stToggle"],[data-testid="stSelectbox"]) :is(label,span,p){color:#18263A!important;}
+.stApp :is([data-testid="stExpander"],[data-testid="stAlert"],[data-testid="stPopoverBody"],[data-testid="stTooltipContent"]){background:#F1F5F9!important;color:#18263A!important;}
+.stApp :is([data-testid="stPopoverBody"],[data-testid="stTooltipContent"]) *{color:#18263A!important;}
+.stApp .ac-card,.stApp .ac-card *{color:#18263A!important;}
+.ac-origin-list{margin:8px 0 0;padding-left:22px;line-height:1.6;font-size:.88rem;}
+.ac-origin-list li{padding:3px 0;}
+/* Old published snapshots are immutable; hide the obsolete path panel. */
+.ac-data-section:has(> .ac-origin-stages){display:none;}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -400,7 +430,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <div class="ac-brand">Audio<span>CheQ</span></div>
 <p class="ac-tagline">Audio provenance analysis</p>
-<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.3.7 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">Analysis of recording media, broadcast characteristics, frequency response, playback speed and digital audio properties.</p><div class="ac-build">v3.3.8 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -441,7 +471,7 @@ def badge_class(item):
 
 
 LABELS = {
-    'Likely audio source': ('Recording origins & audio characteristics', '&#9835;'),
+    'Likely audio source': ('Origins', '&#9835;'),
     'NDR-style 10 kHz dip': ('10 kHz broadcast-filter dip', '&#9836;'),
     'Stereo / phase': ('Channels & phase balance', '&#8646;'),
     'Vinyl rotation': ('Mechanical repetition', '&#9673;'),
@@ -576,7 +606,7 @@ def why(key, item):
 
     if key == 'Likely audio source':
         return ('The origin assessment combines separately measured physical and broadcast signatures. '
-                'A reliable FM pilot or decoded RDS supports a radio stage. A TV scan line identifies possible equipment interference, not necessarily a TV broadcast. Encoding and frequency edges are assessed separately. '
+                'A reliable FM pilot or decoded RDS supports an FM origin. A TV scan line identifies possible equipment interference, not necessarily a TV broadcast. Encoding and frequency edges are assessed separately. '
                 'See each measurement, its applied points and the final totals below.')
 
     if key == 'Analog wear / transport':
@@ -770,7 +800,7 @@ def card(label, item, key=None, evidence_plots=None):
     # Options are evidence labels, not interactive buttons. Highlight exactly
     # one conclusion, including an explicit neutral/no-measurement outcome.
     available = {
-        'Likely audio source': ['Vinyl / Shellac','Cassette','FM','AM','TV / video','Digital','Unclear'],
+        'Likely audio source': ['Vinyl / Shellac','Cassette / Tape','FM','AM','TV-related interference','Digital','Unclear'],
         'Analog wear / transport': ['Record-like','Tape-like','Mixed','No strong clue'],
         'Vinyl rotation': ['33⅓ RPM','45 RPM','78 RPM','80 RPM','Other RPM','No pattern'],
         'Disc surface noise': ['Crackle','No clear crackle'],
@@ -791,8 +821,8 @@ def card(label, item, key=None, evidence_plots=None):
     }
     choice = None
     if key == 'Likely audio source':
-        choice = next((v for v,w in [('Vinyl / Shellac','vinyl'),('Cassette','cassette'),('FM','fm radio'),
-                                   ('AM','am radio'),('TV / video','tv / video'),('Digital','digital')] if w in raw), 'Unclear')
+        choice = next((v for v,w in [('Vinyl / Shellac','vinyl'),('Cassette / Tape','cassette'),('FM','fm radio'),
+                                   ('AM','am radio'),('TV-related interference','tv-related'),('Digital','digital')] if w in raw), 'Unclear')
     elif key == 'Analog wear / transport':
         choice = 'Record-like' if 'record-like' in raw else 'Tape-like' if 'tape-like' in raw else 'Mixed' if 'mixed' in raw else 'No strong clue'
     elif key == 'Disc surface noise':
@@ -838,7 +868,7 @@ def card(label, item, key=None, evidence_plots=None):
         choices=[*choices,'Weak clue'];choice='Weak clue'
     selected_choices={choice}
     if key=='Likely audio source' and item.get('supported_stages'):
-        mapping={'Vinyl / Record':'Vinyl / Shellac','Cassette / Tape':'Cassette','FM radio':'FM','AM radio':'AM','TV / Video signal':'TV / video','Digital source':'Digital'}
+        mapping={'Vinyl / Record':'Vinyl / Shellac','Cassette / Tape':'Cassette / Tape','FM radio':'FM','AM radio':'AM','TV / Video signal':'TV-related interference','Digital source':'Digital'}
         selected_choices={mapping.get(x.get('source'),'Unclear') for x in item['supported_stages']}
     options_html = ('<div class="ac-choices" role="group" aria-label="Possible outcomes">'
         + ''.join('<span class="ac-choice '+('ac-chosen' if opt in selected_choices else 'ac-muted')+'" '
@@ -970,10 +1000,10 @@ def card(label, item, key=None, evidence_plots=None):
         supports=[str(s).strip().rstrip('.') for s in (item.get('evidence') or []) if str(s).strip()]
         if len(item.get('supported_stages') or [])>1:
             origin_summary=('<div class="ac-origin-summary"><strong>Combined origin assessment:</strong> '
-                'Recording and broadcast signatures may coexist; their sequence is unknown.</div>')
+                'Multiple origins may be supported by the same recording.</div>')
         elif supports:
             origin_summary=('<div class="ac-origin-summary"><strong>Leading finding:</strong> '
-                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl / Shellac / Record'))+' has the strongest selected evidence. See independent categories and measurements below.</div>')
+                +html.escape(str((m.get('source_rank') or item.get('result'))).replace('Vinyl / Record','Vinyl / Shellac / Record'))+' has the strongest selected evidence. See the measurements below.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
     if key=='Likely audio source' and m.get('fm_filter_unconfirmed'):
@@ -981,9 +1011,9 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Likely audio source' and item.get('evidence_buckets'):
         scores=m.get('clue_scores') or {}
         origin_summary+='<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name.replace("Vinyl / Record","Vinyl / Shellac").replace("Cassette / Tape","Tape")} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>'
-    if key=='Likely audio source' and (item.get('stage_assessments') or item.get('supported_stages')):
-        from evidence_ui import stage_html
-        origin_summary += stage_html(item)
+    if key=='Likely audio source' and item.get('supported_stages'):
+        from evidence_ui import origins_html
+        origin_summary += origins_html(item)
     if key=='Likely audio source' and any(v.get('test')=='phase' and v.get('points',0)<0 for v in (item.get('score_contributions') or {}).get('AM radio',[])):
         origin_summary += '<div class="ac-origin-summary">AM-like bandwidth conflicts with distinct stereo channels; ordinary AM is unlikely.</div>'
     rpm_graph=''
@@ -1184,7 +1214,7 @@ def sorted_findings(rows):
 
 # A frozen report uses the same measured cards as the live view, without
 # embedded file tags, history tags, station text or raw audio.
-RESULT_GROUPS = [('Recording origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Wow and flutter']),('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
+RESULT_GROUPS = [('Origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Wow and flutter']),('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
 
 
 def result_sections(report, *, public=False):
@@ -1246,7 +1276,7 @@ def render_shared_report(config, report_id):
         st.link_button('Open public audio source',report['source_url'])
     st.caption('This is a temporary saved snapshot, not a new analysis. It may disappear after a restart or storage cleanup. No audio or private embedded tags are stored. Heuristic evidence scores are not measured probabilities.')
     for sec in report['sections']:
-        st.markdown('<div class="ac-heading">'+html.escape(sec['title'])+'</div>',unsafe_allow_html=True)
+        st.markdown('<div class="ac-heading">'+html.escape('Origins' if sec['title']=='Recording origins' else sec['title'])+'</div>',unsafe_allow_html=True)
         # st.html sanitizes stored HTML and does not run JavaScript. Never
         # pass remote HTML to unsafe_allow_html=True.
         st.html(sec['html'],unsafe_allow_javascript=False)
@@ -1377,7 +1407,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.3.7 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.3.8 BETA deployment completes.')
     if meta.get("analysis_mode"):
         st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)
@@ -1430,5 +1460,5 @@ if report:
                          hide_index=True, width="stretch")
         else:
             st.caption('No on-air RadioText, station name or RT+ artist/title was decoded.')
-    st.markdown('<div class="ac-foot">Source assessments are estimates based on measured audio properties. Recording and transmission stages may overlap.</div>',
+    st.markdown('<div class="ac-foot">Source assessments are estimates based on measured audio properties. Multiple origins may be supported; evidence weights are not probabilities.</div>',
                 unsafe_allow_html=True)

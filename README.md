@@ -1,4 +1,6 @@
-# AudioCheQ v3.3.7 BETA
+# AudioCheQ v3.3.8 BETA
+
+Presentation-only update: the Origins card lists all supported origins together. The recording-path panel is removed, and the app and mobile uploader use dark text on light control backgrounds. The v3.3.7 scoring and detection rules are unchanged.
 
 Shifted FM pilot and nested filtering update: see [CALIBRATION_V337.md](CALIBRATION_V337.md) for changes, validation and installation. Replace the updated files together. Earlier calibration reports and notes document historical builds.
 
