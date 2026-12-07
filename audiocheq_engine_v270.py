@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.2 BETA: measured origin evidence.
+"""AudioCheQ v3.4.3 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -35,7 +35,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.4.2 BETA"
+ANALYZER_VERSION = "3.4.3 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1691,8 +1691,9 @@ def _consolidate_fm_pilot(windows, original_rate):
         best=max(cluster if accepted else traces,key=lambda r:(r['residual_qualified'],r['level_dbfs'],r['snr']),default=None)
         if best and (accepted or not measured):
             freq=float(np.median([r['freq'] for r in cluster])) if accepted else best['freq']
-            trace=bool(not accepted and abs(freq-19000)<=4 and best['level_dbfs']>=-145 and best['snr']>=18 and
-                best['matching_frames']>=max(6,math.ceil(.75*best['frames'])))
+            trace=bool(not accepted and abs(freq-19000)<=4 and (
+                (best['level_dbfs']>=-145 and best['snr']>=18 and best['matching_frames']>=max(6,math.ceil(.75*best['frames']))) or
+                (best['level_dbfs']>=-120 and best['snr']>=16 and best['isolation_db']>=3 and best['matching_frames']>=max(2,math.ceil(.75*best['frames'])))))
             tier='residual' if accepted else 'unqualified_trace'
             confidence=('Possible' if len(cluster)>=2 and abs(freq-19000)<=4 and best['level_dbfs']>=-120 and best['snr']>=18 else 'Tentative') if accepted else 'Tentative' if trace else 'Not detected'
             metrics={'measured_hz':round(freq,2),'nominal_hz':19000,'deviation_hz':round(freq-19000,2),
@@ -1703,7 +1704,7 @@ def _consolidate_fm_pilot(windows, original_rate):
             detail=(f'{freq:,.2f} Hz at {best["level_dbfs"]:.1f} dBFS, {best["snr"]:.1f} dB prominence, '
                 f'{best["matching_frames"]}/{best["frames"]} stable frames. ')
             detail+=('Isolated residual pilot candidate; not a speed reference.' if accepted else
-                'Extremely faint or insufficiently isolated; codec or numerical residue remains plausible. No FM points.')
+                'Tentative pilot-like observation; isolation, level or persistence is insufficient for verified FM evidence. Codec or electronic residue remains plausible. No FM origin points.' if trace else 'Insufficient evidence for a stable pilot. No FM origin points.')
             return {'result':'Possible residual FM pilot' if accepted else 'Tentative pilot-like trace' if trace else 'No pilot found (unqualified trace)',
                 'certainty':confidence,'detail':detail,'metrics':metrics}
         if not measured:

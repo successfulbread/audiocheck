@@ -1,3 +1,7 @@
+# v3.4.3 BETA — dark theme and tentative pilot display
+
+Stable near-19 kHz pilot-like observations are shown as tentative when they pass the revised residual screen. Unverified residuals still earn no FM origin points. Dark navy surfaces, light text, amber tentative cards and neutral slate NIL cards are used throughout the app and mobile uploader. Install the hidden `.streamlit/config.toml` as well. Fourteen targeted tests passed; live Streamlit and real recording retests were not performed.
+
 # v3.4.2 BETA — interface refinements
 
 Origins display Vinyl / Record consistently, analysis depth has no help popup, and unconfirmed / NIL findings use neutral light gray. Detection and scoring are unchanged.
