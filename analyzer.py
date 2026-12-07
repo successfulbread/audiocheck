@@ -1,4 +1,4 @@
-"""AudioCheQ v3.3.8 BETA: measured origin evidence.
+"""AudioCheQ v3.4.0 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -35,7 +35,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.3.8 BETA"
+ANALYZER_VERSION = "3.4.0 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1746,7 +1746,7 @@ def _consolidate_phase(windows, channels):
             'certainty':'Tentative' if conflict else typical['certainty'],
             'detail':detail,'metrics':{**typical['metrics'],'sampled_sections':len(valid),
                                       'median_zero_corr':round(r,4) if r is not None else None,
-                                      'median_delay_ms':round(delay,4)}}
+                                      'median_delay_ms':round(delay,4), 'band_correlation_excerpts':[v['metrics'].get('band_corr') or {} for v in valid]}}
 
 
 def _consolidate_tuning(windows):
@@ -2064,6 +2064,10 @@ def _bandwidth_window(audio, original_rate):
             slope,intercept=np.polyfit(centers,levels,1)
             residual=float(np.median(np.abs(np.asarray(levels)-(slope*np.asarray(centers)+intercept))))
             gradual=bool(not chosen and not high_broad and slope<=-1.0 and levels[0]-levels[-1]>=12 and residual<=5 and np.max(np.abs(np.diff(levels)))<=12)
+        # Compare bands entirely below the measured edge, not the codec stopband.
+        top=min(7500.,end*1000*.80,ceiling-250)
+        mid=median(500,1250); pre=median(max(1800.,top*.68),top) if top>=3000 else None
+        pre_decay=mid-pre if mid is not None and pre is not None else None
         # Narrow pilot lines have negligible effect on the band medians.
         if fm and high_broad: fm=None; end=reach
         before=median(12500,14750); after=median(16000,18000)
@@ -2077,7 +2081,7 @@ def _bandwidth_window(audio, original_rate):
                          'filter_steps':filter_steps,'inner_fm_shoulder':inner_shoulder,'extended_edge_khz':round(extended[1]/1000,2) if extended else None,'extended_edge_drop_db':round(extended[2],1) if extended else None,'upper_noise_like':upper_noise,'upper_stationary':upper_stationary,'upper_flatness':round(upper_flat,3) if upper_flat is not None else None,'upper_variation_db':round(upper_spread,2) if upper_spread is not None else None,'upper_mid_correlation':round(upper_corr,3) if upper_corr is not None else None,
                          'drop_db':round(fixed_drop,1) if fixed_drop is not None else None,
                          'broad_above_12':above_12,'above_12_db_relative':round(am_hi,1) if am_hi is not None else None,
-                         'gradual_rolloff':gradual,'rolloff_slope_db_per_khz':round(float(slope),2) if slope is not None else None,
+                         'pre_edge_decay_db':round(pre_decay,2) if pre_decay is not None else None,'gradual_rolloff':gradual,'rolloff_slope_db_per_khz':round(float(slope),2) if slope is not None else None,
                          'rolloff_residual_db':round(residual,2) if residual is not None else None})
     if not measures: return None
     # Wider of two channels prevents a narrow channel disguising wide audio.
@@ -2340,6 +2344,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     standard_intervals = guarded("Excerpt selection",lambda:_standard_windows(path,metadata["duration"]),_windows(metadata["duration"]))
     intervals = _deep_windows(standard_intervals, metadata["duration"]) if mode=="deep" else standard_intervals
     metadata["analysis_mode"]=mode
+    intervals=list(intervals)
+    adaptive_added=False
     for start, seconds in intervals:
         tick=time.perf_counter()
         audio = _decode_window(path, start, seconds)
@@ -2388,7 +2394,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
                  "quiet_clicks":0,"irregular":False,"high_frequency_ratio":0.0}),
             "hiss":guarded("background hiss",lambda:_hiss_window(audio,metadata["input_rate"],bandwidth_feature),None),
             "mains":mains,"broadcast":air,"cutoff":cutoff,
-            "fm_reception":guarded("stereo reception noise", lambda: stereo_reception_window(audio, metadata["input_rate"], metadata["channels"]), {}),
+            "fm_reception":guarded("stereo reception noise", lambda: stereo_reception_window(audio, metadata["input_rate"], metadata["channels"], programme_khz=(bandwidth_feature or {}).get("range_khz")), {}),
             "bandwidth_feature":bandwidth_feature,
             "dropouts":len(drop_detail['events']),
             "clipped":float(np.mean(np.abs(audio) >= .998)),
@@ -2415,6 +2421,18 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         analyzed_seconds += len(audio)/SAMPLE_RATE
         analyzed_intervals.append((start, len(audio)/SAMPLE_RATE))
         del a, b, audio # Drop strided views as well as the backing decoded array.
+        # One bounded additional nonoverlapping excerpt for degraded, pilot-free
+        # recordings. Do not duplicate intervals or run a second full analysis.
+        if mode=="standard" and not adaptive_added and len(analyzed_intervals)==len(intervals) and len(analyzed)>=2:
+            features=[w.get('bandwidth_feature') or {} for w in analyzed]
+            weak=sum((v.get('pre_edge_decay_db') or 0)>=15 or 0<(v.get('range_khz') or 0)<=9 for v in features)
+            direct=any((w.get('broadcast',{}).get('FM stereo pilot') or {}).get('pass') for w in analyzed)
+            if weak>=max(2,math.ceil(len(features)*.5)) and not direct:
+                candidates=_deep_windows(intervals,metadata['duration'])[len(intervals):]
+                if candidates:
+                    a0,b0=candidates[0]; width=min(12.,b0)
+                    intervals.append((a0+(b0-width)/2,width));adaptive_added=True
+    metadata['adaptive_excerpt_added']=adaptive_added
     if not analyzed:
         raise ValueError("The audio was silent or too faint to analyze.")
     scan_label="Full-recording" if mode=="deep" else "Selected-excerpt"
@@ -2568,6 +2586,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             nominal=rotation['nominal_rpm'];name='33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}'
             rotation['result']=f'Tentative timing candidate: {name} RPM'
         rotation['detail']+=' '+rotation['rotation_validation']['detail']
+    from rhythm_screen import reject_tempo_noise_rotation
+    reject_tempo_noise_rotation(rotation)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Broaden shifted technical searches only when another qualified timing
     # family independently predicts the shifted frequency. Never alter RPM.

@@ -91,7 +91,9 @@ def alignment(x, channels, rate, frame_s=.5, *, filtered=None):
     variable=bool(qualified and len(shifted)>=4 and span is not None and span>=.13)
     fixed=bool(qualified and len(shifted)>=max(4,len(frames)*.6) and span is not None and span<.10)
     sparse_fixed=bool(len(shifted)>=3 and span is not None and span<.07 and len(shifted)>=.75*len(frames) and np.median([v['high_corr']-v['high_zero_corr'] for v in shifted])>=.15)
-    return {'sparse_fixed':sparse_fixed,'tested':n,'frames':frames,'span_ms':round(span,4) if span is not None else None,
+    small=[f for f in frames if .025<=abs(f['delay_ms'])<.10 and f['high_corr']-f['high_zero_corr']>=.015]
+    small_stable=bool(qualified and len(small)>=max(6,.55*len(frames)) and span is not None and span<=.085)
+    return {'small_delay_stable':small_stable,'small_shifted':len(small),'sparse_fixed':sparse_fixed,'tested':n,'frames':frames,'span_ms':round(span,4) if span is not None else None,
             'median_ms':round(float(np.median(delays)),4) if len(delays) else None,
             'shifted':len(shifted),'variable':variable,'fixed':fixed,'frame_s':frame_s}
 
@@ -246,7 +248,7 @@ def consolidate(windows, intervals):
         out['alignment']['tested_frames']+=al.get('tested',0)
         out['alignment']['frames'] += [{**v,'time':at(v['time'])} for v in al.get('frames',[])]
         out['alignment']['variable_sections']+=bool(al.get('variable')); out['alignment']['fixed_sections']+=bool(al.get('fixed'))
-        out['alignment']['sections'].append({'start':round(start,2), 'tested':al.get('tested',0),'accepted':len(al.get('frames',[])),**{k:al.get(k) for k in ('span_ms','median_ms','shifted','variable','fixed','reason','frame_s','sparse_fixed')}})
+        out['alignment']['sections'].append({'start':round(start,2), 'tested':al.get('tested',0),'accepted':len(al.get('frames',[])),**{k:al.get(k) for k in ('span_ms','median_ms','shifted','variable','fixed','reason','frame_s','sparse_fixed','small_delay_stable','small_shifted')}})
         if r.get('tested'):out['rumble']['sections'].append({'start':round(start,2),**r})
         out['echo']['tested_templates']+=e.get('tested',0)
         out['echo']['events'] += [{**v,'quiet_time':at(v['quiet_time']),'loud_time':at(v['loud_time'])} for v in e.get('events',[])]

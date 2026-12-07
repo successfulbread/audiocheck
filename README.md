@@ -1,8 +1,6 @@
-# AudioCheQ v3.3.8 BETA
+# AudioCheQ v3.4.0 BETA
 
-Presentation-only update: the Origins card lists all supported origins together. The recording-path panel is removed, and the app and mobile uploader use dark text on light control backgrounds. The v3.3.7 scoring and detection rules are unchanged.
-
-Shifted FM pilot and nested filtering update: see [CALIBRATION_V337.md](CALIBRATION_V337.md) for changes, validation and installation. Replace the updated files together. Earlier calibration reports and notes document historical builds.
+More sensitive tentative origins, bounded additional sampling, and unified high-contrast light theme. See [CALIBRATION_V340.md](CALIBRATION_V340.md) for current changes, results and limitations. Replace all matching files including the new low_fidelity.py, mobile uploader and .streamlit/config.toml; reboot Streamlit. The following sections document historical builds.
 
 # v3.3.1 BETA — AM/FM and historical-disc calibration
 

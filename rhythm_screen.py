@@ -119,3 +119,21 @@ def fit_screen(times, period, blocks, *, noise=False):
     # tempo variation. Sharp isolated or quiet events are not vetoed by BPM alone.
     suspect |= bool(coverage>=.65 and len(used)>=6 and overlap>=.85 and (noise or (sharp<.25 and quiet<.15)))
     return {'checked_events':min(n,len(used)),'matched_events':n,'music_onset_fraction':round(overlap,3),'sharp_fraction':round(sharp,3),'quiet_fraction':round(quiet,3),'one_channel_fraction':round(side,3),'rhythm_score':round(rhythm,3),'related_bpm':round(float(np.median(bpm)),1) if bpm else None,'rhythm_like':bool(suspect)}
+
+
+def reject_tempo_noise_rotation(rotation):
+    """Suppress noise-only RPM when a populated beat grid explains it."""
+    tempo=(rotation.get('musical_tempo') or {}).get('metrics') or {}
+    bpm=tempo.get('bpm') or 0
+    if bpm<=0 or tempo.get('matching_excerpts',0)<2 or tempo.get('matched_attacks',0)<16:return False
+    if rotation.get('click_matches') and not all(f.get('rhythm_like') for f in rotation['click_matches']):return False
+    if (tempo.get('grid_jitter_ms') or 999)>18:return False
+    candidates=[rotation.get(k) for k in ('surface_rotation','event_rotation') if rotation.get(k)]
+    if not candidates:return False
+    def related(v):
+        rpm=v.get('measured_rpm') or 0
+        return rpm>0 and any(abs(rpm/(bpm*q)-1)<=.015 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2))
+    if not all(related(v) for v in candidates):return False
+    for v in candidates:v['rhythm_like']=True
+    rotation.update(result='Musical timing pattern; no reliable record RPM',certainty='Not detected',nominal_rpm=None,display_only_guess=True,metrics={},detail='Noise periodicity matches a measured musical beat grid; no isolated repeating clicks establish mechanical rotation.',tempo_noise_rejected=True)
+    return True

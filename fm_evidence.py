@@ -32,7 +32,7 @@ def encoder_filter(path, metadata):
         return {}
 
 
-def stereo_reception_window(audio, original_rate, channels, fs=44100):
+def stereo_reception_window(audio, original_rate, channels, fs=44100, *, programme_khz=None):
     """Screen quiet, correlated programme frames for diffuse side-channel noise.
 
     Music mixes, stereo effects, tape and codec processing can mimic this.
@@ -47,7 +47,7 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
     highband=(freq>=4500)&(freq<min(7500,original_rate/2-250))
     if highband.sum()<100:return {}
     upperband=(freq>=8000)&(freq<min(14000,original_rate/2-500))
-    stats=[]
+    stats=[]; upper_stats=[]
     for i in range(n):
         x=audio[i*width:(i+1)*width].astype(float)
         mid=(x[:,0]+x[:,1])*.5; side=(x[:,0]-x[:,1])*.5
@@ -61,6 +61,14 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
         bins=highs[:len(highs)//8*8].reshape(-1,8).mean(axis=1)
         flat=float(np.exp(np.log(bins+1e-20).mean())/(bins.mean()+1e-20))
         upperratio=10*np.log10((np.median(s[upperband])+1e-20)/(np.median(m[upperband])+1e-20)) if upperband.sum()>=100 else np.nan
+        bands=[]
+        for lo,hi in ((8000,10000),(10000,12000),(12000,14000)):
+            mask=(freq>=lo)&(freq<min(hi,original_rate/2-500))
+            if mask.sum()<200: continue
+            sm=s[mask]; mm=m[mask]; groups=sm[:len(sm)//8*8].reshape(-1,8).mean(axis=1)
+            flatness=float(np.exp(np.mean(np.log(groups+1e-20)))/(np.mean(groups)+1e-20))
+            bands.append((10*np.log10((np.median(sm)+1e-20)/(np.median(mm)+1e-20)),flatness,10*np.log10(2*np.sum(sm)/(width*np.sum(win*win))+1e-20)))
+        upper_stats.append(bands)
         stats.append((i*.25,10*np.log10(np.mean(mid**2)+1e-20),lowratio,ratio,flat,10*np.log10(np.mean(side**2)+1e-20),upperratio,10*np.log10((highm.sum()+1e-20)/(midpower+1e-20))))
     a=np.asarray(stats); quiet=np.percentile(a[:,1],35)
     eligible=(a[:,1]<=quiet+3)&(a[:,1]>-75)&(a[:,2]<-12)
@@ -75,7 +83,13 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
     stable=(np.abs(delta[:,1])<=3)&(a[1:,1]>-65)&(a[:-1,1]>-65)
     changes=stable&(np.abs(delta[:,2])>=5)&(np.abs(delta[:,7])>=4)&(np.sign(delta[:,2])==np.sign(delta[:,7]))
     blend={'eligible_transitions':int(stable.sum()),'coincident_changes':int(changes.sum()),'candidate':bool(changes.sum()>=3 and stable.sum()>=8)}
-    return {'stereo_blend':blend,'tested_frames':n,'eligible_frames':len(q),'candidate_frames':len(c),
+    upper={}
+    if upper_stats and len(upper_stats[0])==3 and (programme_khz is None or programme_khz>=14.5):
+        u=np.asarray(upper_stats); valid=(a[:,1]>-75)&(a[:,2]<-8)&(u[:,:,2].min(axis=1)>-92)
+        good=valid&(np.sum((u[:,:,0]>=3)&(u[:,:,1]>=.55),axis=1)>=2)&(u[:,2,0]-u[:,0,0]>=2)
+        v=u[valid]; count=int(good.sum()); total=int(valid.sum())
+        upper={'eligible_frames':total,'matching_frames':count,'candidate':bool(total>=8 and count>=6 and count>=.45*total and np.ptp(a[good,0])>=1.5),'band_side_mid_db':np.round(np.median(v[:,:,0],axis=0),2).tolist() if total else [],'band_flatness':np.round(np.median(v[:,:,1],axis=0),3).tolist() if total else [],'bands_hz':[[8000,10000],[10000,12000],[12000,14000]]}
+    return {'upper_reception':upper,'stereo_blend':blend,'tested_frames':n,'eligible_frames':len(q),'candidate_frames':len(c),
             'median_side_mid_high_db':round(float(np.median(q[:,3])),2) if len(q) else None,
             'median_side_mid_low_db':round(float(np.median(q[:,2])),2) if len(q) else None,
             'median_side_flatness':round(float(np.median(q[:,4])),3) if len(q) else None,
@@ -87,9 +101,10 @@ def stereo_reception_window(audio, original_rate, channels, fs=44100):
 def consolidate_reception(windows):
     entries=[w['fm_reception'] for w in windows if w.get('fm_reception')]
     n=sum(v['candidate'] for v in entries)
+    upper_n=sum(bool((v.get('upper_reception') or {}).get('candidate')) for v in entries)
     return {'result':'Diffuse stereo-difference noise candidate' if n else 'No qualifying stereo-difference noise' if entries else 'Not measurable',
             'certainty':'Tentative' if n else 'Not detected' if entries else 'Not measurable',
-            'metrics':{'tested_excerpts':len(entries),'candidate_excerpts':n,
+            'metrics':{'tested_excerpts':len(entries),'candidate_excerpts':n,'upper_noise_candidate_excerpts':upper_n,
                        'eligible_frames':sum(v['eligible_frames'] for v in entries),
                        'candidate_frames':sum(v['candidate_frames'] for v in entries)},
             'excerpt_measurements':entries}

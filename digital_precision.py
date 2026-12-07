@@ -72,6 +72,9 @@ def measure_precision(audio, fs=44100):
     long=tonal_precision(audio,fs)
     if long.get('distinct_precise_lines',0)>=2:return long
     short=tonal_precision(audio,fs,nfft=4096)
+    if short.get('shared_pitch_pairs'):
+        long['short_shared_pitch_pairs']=short['shared_pitch_pairs']
+        if not long.get('shared_pitch_pairs'):long['shared_pitch_pairs']=short['shared_pitch_pairs']
     if short.get('distinct_precise_lines',0)>=2:
         return {**long,'short_precise_lines':short['distinct_precise_lines'],'short_examples':short['examples']}
     return long

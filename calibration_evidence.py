@@ -159,7 +159,23 @@ def under_music_floor(audio, lo, hi, fs=16000):
     for i in ids:
         same=ids[abs(r[ids,1]-r[i,1])<=2]
         if len(same)>len(best):best=same
-    out={'tested_blocks':len(r),'matching_blocks':len(best),'candidate':False,'band_hz':[round(lo),round(hi)]}
+    inter=[]
+    for i in range(n):
+        z=p[:,(centers>=i)&(centers<i+1)]
+        if z.shape[1]<20:continue
+        q=np.quantile(z[band],.15,axis=1)
+        q=signal.medfilt(q,5)[2:-2]
+        if len(q)<16:continue
+        flat=float(np.exp(np.mean(np.log(q+1e-24)))/max(np.mean(q),1e-24))
+        lev=10*np.log10(max(np.mean(q)*band.sum()*fs/512,1e-24))
+        ml=10*np.log10(max(np.mean(z[mid])*mid.sum()*fs/512,1e-24))
+        if -100<=lev<=-35 and flat>=.65 and ml-lev>=18:inter.append((lev,flat,ml))
+    arr=np.array(inter); between={'tested_blocks':n,'usable_blocks':len(inter),'candidate':False}
+    if len(inter)>=5:
+        med=float(np.median(arr[:,0])); sel=arr[abs(arr[:,0]-med)<=2.5]
+        if len(sel)>=5:
+            span=float(np.ptp(sel[:,2])); between.update(level_dbfs=round(float(np.median(sel[:,0])),1),flatness=round(float(np.median(sel[:,1])),3),programme_span_db=round(span,1),matching_blocks=len(sel),candidate=bool(len(sel)>=.4*n and span>=7))
+    out={'interpartial_floor':between,'tested_blocks':len(r),'matching_blocks':len(best),'candidate':False,'band_hz':[round(lo),round(hi)]}
     if len(best):
         q=r[best]; span=float(np.ptp(q[:,4])); corr=float(np.corrcoef(q[:,1],q[:,4])[0,1]) if len(q)>=3 and np.std(q[:,1])>.01 and np.std(q[:,4])>.01 else 0.
         out.update(envelope_dbfs=round(float(np.median(q[:,1])),1),flatness=round(float(np.median(q[:,2])),3),spread_db=round(float(np.ptp(q[:,1])),1),programme_span_db=round(span,1),mid_correlation=round(corr,3),times_s=[float(v)+.5 for v in q[:,0]])
