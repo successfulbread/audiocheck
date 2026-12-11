@@ -1,3 +1,9 @@
+# v3.4.7 BETA — experimental WatZatSong URL import
+
+Install in the existing repository root and reboot the existing Streamlit app. The app is v3.4.7 BETA; its unchanged analysis engine remains v3.4.6 BETA. Expand **Analyze a WatZatSong URL (experimental)** below the ordinary uploader. The example page 36112 is prefilled. Choose Standard or Deep using the existing Analysis depth control, confirm authorization, then select Retrieve and analyze. Successful requests use the same full analysis and graphs as uploads. Failed requests show diagnostics without destroying a previous report. No audio is stored permanently by the application; the engine uses temporary files that are removed after processing. Only approved HTTPS WatZatSong page and MP3 paths are accepted, with a process-wide 30-second rate limit, 12 MB / five-minute limit, bounded redirects, and no bypass or automatic retry of blocked requests. This is for authorized private testing; public use requires clarification of permission. The actual served MP3 may have been transcoded; warnings are included in both live and saved reports. No changes to the forensic scoring algorithm. Live retrieval from this environment failed with ConnectionError before an HTTP response. See CALIBRATION_V347.md.
+
+---
+
 # v3.4.6 BETA — stricter 10 kHz notch and clearer confidence tiers
 
 Require deeper, two-sided persistent dips and agreement of centre frequencies across excerpts. Rejected notches no longer earn fallback broadcast points. The middle visible confidence tier is Likely, with the qualifying origin threshold lowered from 48 to 44 heuristic index units; Clear remains 70 with corroboration. Internal certainty enums remain compatible. See CALIBRATION_V346.md.
