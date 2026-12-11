@@ -1,14 +1,6 @@
-# v3.5.1 BETA - WatZatSong download assistant
+# v3.5.2 BETA - upload-only rollback
 
-Replace the matching files in the existing repository root and reboot. Expand **WatZatSong download assistant**, optionally enter the page URL, copy the displayed `view-source:` address into Firefox, copy the source or playback button and paste it into AudioCheQ. Alternatively paste a direct sample URL. Extract the link and open it in your browser; download if authorized and upload using the existing uploader. No automated WatZatSong requests, no new dependencies or folders. Previous retrieval experiments are no longer exposed in the app; their files may remain in the repository. The unchanged v3.4.6 engine and old report warnings are retained. See CALIBRATION_V351.md.
-
----
-
-# v3.4.7 BETA — experimental WatZatSong URL import
-
-Install in the existing repository root and reboot the existing Streamlit app. The app is v3.4.7 BETA; its unchanged analysis engine remains v3.4.6 BETA. Expand **Analyze a WatZatSong URL (experimental)** below the ordinary uploader. The example page 36112 is prefilled. Choose Standard or Deep using the existing Analysis depth control, confirm authorization, then select Retrieve and analyze. Successful requests use the same full analysis and graphs as uploads. Failed requests show diagnostics without destroying a previous report. No audio is stored permanently by the application; the engine uses temporary files that are removed after processing. Only approved HTTPS WatZatSong page and MP3 paths are accepted, with a process-wide 30-second rate limit, 12 MB / five-minute limit, bounded redirects, and no bypass or automatic retry of blocked requests. This is for authorized private testing; public use requires clarification of permission. The actual served MP3 may have been transcoded; warnings are included in both live and saved reports. No changes to the forensic scoring algorithm. Live retrieval from this environment failed with ConnectionError before an HTTP response. See CALIBRATION_V347.md.
-
----
+Restores the v3.4.6 upload interface and removes the WatZatSong download assistant and all live external audio import experiments. The analysis engine remains v3.4.6 BETA, byte-for-byte unchanged from v3.5.1. Existing local/mobile uploads and optional public report source links remain available; links are report references, not audio imports. See ROLLBACK_V352.md for deployment and cleanup.
 
 # v3.4.6 BETA — stricter 10 kHz notch and clearer confidence tiers
 
@@ -189,12 +181,3 @@ Tape hiss family balancing, short musical wobble screening, continuous-programme
 
 ### v3.3.4 BETA
 Separate bandwidth-only FM leads from headline broadcast findings; require corroboration for disc crackle and nonstandard tape timing; use short clocked rhythm and pitch evidence; retain standard excerpts in deep mode; report subsonic stereo difference as an experimental measurement. See CALIBRATION_V334.md.
-
-### v3.4.8 BETA
-Supports the current WatZatSong cloud MP3 path and bare numeric sample query parameter; see CALIBRATION_V348.md.
-
-### v3.4.9 BETA
-Optional browser-compatible User-Agent diagnostic for a direct WatZatSong MP3 URL. Explicit AudioCheQ identifier, one request, no redirects or retries; normal importer unchanged. See CALIBRATION_V349.md.
-
-### v3.5.0 BETA browser retrieval experiment
-The main app includes a separate **WatZatSong browser retrieval test (experimental)** for direct MP3 URLs. This uses normal browser CORS permissions, no cookies, redirects, retries or server fallback. Deploy `wzs_browser.py` and both files in `wzs_browser_component/` alongside the updated app and importer. See `CALIBRATION_V350.md` for validation and limitations. Existing audio engine remains v3.4.6 BETA.

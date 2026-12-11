@@ -1,4 +1,4 @@
-"""AudioCheQ v3.5.1 BETA - WatZatSong download assistant; unchanged v3.4.6 analysis engine."""
+"""AudioCheQ v3.5.2 BETA - upload-only interface; unchanged v3.4.6 analysis engine."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.5.1 BETA"
+APP_VERSION = "3.5.2 BETA"
 REQUIRED_ENGINE_VERSION = "3.4.6 BETA"
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -55,9 +55,6 @@ ANALYZER_VERSION = _engine.ANALYZER_VERSION
 LOGGER = logging.getLogger("audiocheq")
 analyze = _engine.analyze
 analyze_path = _engine.analyze_path
-from archive_source import fetch_archive_audio
-from wzs_import import import_notes, ImportErrorWZS
-from wzs_download import extract_download, source_address
 from upload_runtime import analysis_slot, AnalysisBusy, log_memory
 from mobile_upload import mobile_picker, write_mobile_upload
 from report_store import ReportConfig, local_reports, ReportError, new_snapshot
@@ -366,7 +363,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.1 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.2 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1190,9 +1187,6 @@ def result_sections(report, *, public=False):
         if key not in lookup:continue
         lookup[key]={**lookup[key],'_origin_test_scores':[dict(e,source=name) for name,entries in (source.get('score_contributions') or {}).items() for e in entries if e.get('test') in tests and e.get('points')]}
     sections=[]
-    notes=import_notes(report.get('meta',{}))
-    if notes:
-        sections.append({'title':'WatZatSong sample limitations','html':'<div class="ac-grid"><section class="ac-card">'+''.join('<p>'+html.escape(note)+'</p>' for note in notes)+'</section></div>'})
     for title,keys in RESULT_GROUPS:
         if public and title=='Digital file history':continue
         markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
@@ -1252,7 +1246,7 @@ def publish_controls(report, config):
         st.caption('Saving is optional. The public filename, measurements and graphs are stored temporarily on this app server. Audio, embedded file tags and RadioText are not saved. Anyone with the link can view or copy the report. Links can stop working after a restart, redeployment or storage cleanup.')
         with st.form('publish_analysis_report'):
             name=st.text_input('Public recording / audio filename',value=str(report.get('name','Recording')).replace(chr(92),'/').rsplit('/',1)[-1][:240])
-            source_url=st.text_input('Public audio source URL (optional)',value=str((report.get('meta',{}).get('watzatsong_import') or {}).get('source_url','')),placeholder='https://...')
+            source_url=st.text_input('Public audio source URL (optional)',placeholder='https://...')
             consent=st.checkbox('I agree to publish this recording name and analysis publicly, including the optional source link.')
             submitted=st.form_submit_button('Publish public results')
         if submitted:
@@ -1281,7 +1275,7 @@ if shared_id is not None:
 st.markdown('<div class="ac-heading">Analyze a recording</div>', unsafe_allow_html=True)
 file_tab = st.container()
 with file_tab:
-    st.caption("Select an audio recording from your device (maximum 12 MB and five minutes).")
+    st.caption("Select an audio recording from your device (maximum 12 MB and five minutes). Obtain any online audio separately before uploading.")
     analysis_mode = st.radio("Analysis depth", ["Standard", "Deep"], horizontal=True)
     mobile_status = st.session_state.get("mobile_upload_status")
     if mobile_status:
@@ -1297,9 +1291,6 @@ with file_tab:
         st.session_state.report_error = None
         st.session_state.pop("published_report", None)
         st.session_state.pop("mobile_upload_status", None)
-        st.session_state.pop("wzs_log", None)
-        for key in ("wzs_download_result", "wzs_download_error", "wzs_download_result_page", "wzs_download_page", "wzs_download_text"):
-            st.session_state.pop(key, None)
         st.session_state.mobile_upload_nonce += 1
         payload = None
         gc.collect()
@@ -1309,7 +1300,6 @@ with file_tab:
         # every attempted transfer, including rejection or server busy.
         st.session_state.report_error = None
         st.session_state.pop("mobile_upload_status", None)
-        st.session_state.pop("wzs_log", None)
         try:
             with analysis_slot():
                 st.session_state.report = None
@@ -1342,47 +1332,6 @@ with file_tab:
         log_memory("mobile transfer cleared; resetting picker")
         st.rerun()
 
-# User-supplied source only: no remote fetch or clipboard permission required.
-with st.expander("WatZatSong download assistant", expanded=False):
-    st.caption("Find the direct audio link, download in your browser if authorized, then upload it above. AudioCheQ does not contact WatZatSong.")
-    wzs_page = st.text_input("WatZatSong page URL (optional)", placeholder="https://www.watzatsong.com/en/name-that-tune/36112.html", key="wzs_download_page")
-    if wzs_page.strip():
-        try:
-            address = source_address(wzs_page)
-            st.link_button("Open WatZatSong page", wzs_page.strip())
-            st.write("Copy this address into a new Firefox tab:")
-            st.code(address, language=None)
-        except ImportErrorWZS as exc:
-            st.warning(str(exc))
-    else:
-        st.caption("In Firefox, open the sample page with view-source: before its HTTPS address.")
-    st.write("Select all and copy the page source (or just the playback button). Return here and paste below.")
-    with st.form("wzs_download_form"):
-        wzs_source_text = st.text_area("Paste page source or direct MP3 address", height=125, max_chars=2_000_000, key="wzs_download_text")
-        wzs_extract = st.form_submit_button("Extract MP3 link", type="primary")
-    if st.session_state.get("wzs_download_result_page") != wzs_page.strip():
-        st.session_state.pop("wzs_download_result", None)
-        st.session_state.pop("wzs_download_error", None)
-    if wzs_extract:
-        st.session_state.wzs_download_result_page = wzs_page.strip()
-        try:
-            st.session_state.wzs_download_result = extract_download(wzs_source_text, wzs_page)
-            st.session_state.pop("wzs_download_error", None)
-        except ImportErrorWZS as exc:
-            st.session_state.pop("wzs_download_result", None)
-            st.session_state.wzs_download_error = str(exc)
-    if st.session_state.get("wzs_download_error"):
-        st.warning(st.session_state.wzs_download_error)
-    result = st.session_state.get("wzs_download_result")
-    if result:
-        st.success("MP3 link found" + (f" — sample {result.sample_id}" if result.sample_id else ""))
-        st.link_button("Open MP3 in browser", result.url, type="primary")
-        st.code(result.url, language=None)
-        if result.original != result.url:
-            st.link_button("Open original link (with parameter)", result.original)
-        st.caption("Use your browser's Save audio / Download option, then select the MP3 in the uploader above. Website processing may affect sample rate, cutoffs and metadata; the served sample may differ from the original upload.")
-    st.markdown("[WatZatSong terms](https://www.watzatsong.com/en/general_conditions)")
-
 if st.session_state.report_error:
     st.error(st.session_state.report_error)
 
@@ -1408,10 +1357,6 @@ if report:
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
         st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.6 BETA deployment completes.')
-    wzs_source=meta.get("watzatsong_import")
-    if wzs_source:
-        st.caption(f"WatZatSong import · {wzs_source['sample_rate']:,} Hz · {wzs_source['bitrate']/1000:.0f} kbps · {wzs_source['size_bytes']:,} bytes")
-        st.link_button("Open WatZatSong source",wzs_source['source_url'])
     if meta.get("analysis_mode"):
         st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)
