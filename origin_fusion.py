@@ -973,7 +973,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('AM radio',weight,f'Audio is restricted to approximately {cutoff:.2f} kHz with {channel_text}{edge_text}. This is consistent with AM receiver audio, but tape, voice filters and codec filtering may imitate it.', test='bandwidth')
         if low_bit: context.append('Low-bitrate encoding can contribute to the AM-like bandwidth; confidence is reduced.')
         if not am_sharp: context.append('Mono and limited treble alone are weak evidence of AM reception.')
-        if any(qualified(hz,'tone') or qualified(hz,'notch') for hz in (9000,10000)):
+        if any(qualified(hz,'tone') for hz in (9000,10000)) or qualified(9000,'notch') or (ndr_found and qualified(10000,'notch')):
             add('AM radio',1.0,'A persistent 9 or 10 kHz whistle or suppression notch corroborates an AM-compatible path.',test='am_whistle')
     elif cutoff is not None and 2<=cutoff<=10.5 and not (mono or near_mono):
         if polarity_suspected(phase):
@@ -1166,13 +1166,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     matches=_number(pm.get('strong_sections'),0)+_number(pm.get('possible_sections'),0)
     if not rds_real and pm.get('pilot_tier') not in ('unqualified_trace','persistent_faint_trace') and hz is not None and abs(hz-19000)<=4 and prom>=10 and matches>=2 and _number(pm.get('relative_db'),-90)>=-100:
         weak(F,'pilot',.75,'A weak, repeated near-19 kHz line; tentative FM pilot evidence.')
-    nm=ndr.get('metrics') or {}; center=_number(nm.get('notch_median_hz'),_number(nm.get('notch_candidate_hz')))
-    if notch_in_band and not rds_real and center is not None and 9500<=center<=10500 and _number(nm.get('notch_depth_db'),0)>=1.8 and _number(nm.get('notch_bilateral_db'),0)>=.9 and _number(nm.get('notch_occurrence_percent'),0)>=50 and _number(nm.get('notch_control_advantage_db'),0)>=.5:
-        weak(F,'notch',.35,'Shallow recurring two-sided 10 kHz dip; weak broadcast-filter clue.')
-    if notch_in_band and not rds_real and ndr_found and fm_gate and center is not None and _number(nm.get('notch_depth_db'),0)>=2.3:weak(F,'notch',.5,'Measured 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
+    # The dedicated notch detector owns qualification. Rejected troughs
+    # remain diagnostic only; never resurrect them through weak scoring.
+    if notch_in_band and not rds_real and ndr_found and fm_gate and _number(notch_metrics.get('notch_depth_db'),0)>=4.5:
+        weak(F,'notch',.35,'A qualified repeated 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
     if not rds_real and fm_gate and not opposing and not polarity_suspected(phase) and _number(((bandwidth.get('fm_reception') or {}).get('metrics') or {}).get('candidate_excerpts'),0)>=1:
         weak(F,'fm_reception',.35,'Measured stereo-difference noise accompanies FM-like bandwidth.')
-    if am_gate and not rds_real and any(v.get('nominal_hz') in (9000,10000) and _number(v.get('frames'),0)>=2 and _number(v.get('persistence_percent'),0)>=45 and _number(v.get('prominence_db'),0)>=12 for v in features):
+    if am_gate and not rds_real and any(v.get('nominal_hz') in (9000,10000) and (v.get('type')=='tone' or (v.get('type')=='notch' and (v.get('nominal_hz')==9000 or ndr_found))) and _number(v.get('frames'),0)>=2 and _number(v.get('persistence_percent'),0)>=45 and _number(v.get('prominence_db'),0)>=12 for v in features):
         weak(A,'am_whistle',.35,'Weak recurring AM-compatible whistle/filter candidate.')
     # Digital near-misses are a separate low tier and do not unlock the full
     # corroborated digital budget. Require actual programme or quiet samples.
@@ -1343,7 +1343,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
         if name=='TV / Video signal': pct=min(pct,76 if tv_strong else 60)
-        if name=='FM radio' and not fm_verified: pct=min(pct,47)
+        if name=='FM radio' and not fm_verified: pct=min(pct,43)
         if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if direct_pilot else 65)
         if name=='FM radio' and not fm_gate and not rds_real:pct=min(pct,72 if pilot.get('certainty') in CONFIRMED else 55)
         if name=='Cassette / Tape' and sum(v['positive']>0 for v in buckets[name].values())<2: pct=min(pct,60)
@@ -1456,8 +1456,10 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 scores[T]=round(scores[T]+1.,2)
     def stage_certainty(stage):
         if stage in tentative_only:return 'Tentative'
-        if stage==TV:return 'Strong equipment evidence' if tv_strong else 'Tentative'
-        return 'Stronger evidence' if confidence(stage)>=70 else 'Possible' if confidence(stage)>=48 else 'Tentative'
+        if stage==TV:return 'Likely' if tv_strong else 'Tentative'
+        specific=any(c['strength']=='specific' and c['points']>0 for c in contributions[stage])
+        independent=sum(v['positive']>0 for v in buckets[stage].values())
+        return 'Clear' if confidence(stage)>=70 and (specific or independent>=2) and stage!='Digital source' else 'Likely' if confidence(stage)>=44 else 'Tentative'
     ranked_stages,groups=stage_groups(selected,scores,confidence,stage_certainty,evidence,metadata,power,response,broadcast)
     production=[c for c in contributions[D] if c['test'] in ('digital_lines','digital_rhythm','digital_repeats') and c['points']>0]
     if production:
@@ -1483,15 +1485,15 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         runner=max((x for x in LABELS if x!=winner),key=lambda x:scores[x])
         specific=sum(c['strength']=='specific' and c['points']>0 for c in contributions[winner]);independent=sum(v['positive']>0 for v in buckets[winner].values())
         if len(selected)>1:
-            result=('Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Possible')+' combined origin: '+' + '.join('TV-related interference' if x==TV else x for x in selected)
+            result=('Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Likely')+' combined origin: '+' + '.join('TV-related interference' if x==TV else x for x in selected)
             certainty='Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Possible'
         elif winner==TV:
             result='TV-related interference; recording origin undetermined';certainty='Possible' if tv_strong else 'Tentative'
         else:
-            certainty='High' if percent>=70 and (specific or independent>=2) else 'Possible' if percent>=48 else 'Tentative'
+            certainty='High' if stage_certainty(winner)=='Clear' else 'Possible' if stage_certainty(winner)=='Likely' else 'Tentative'
             if winner in tentative_only:certainty='Tentative'
             if winner=='Digital source' and certainty=='High':certainty='Possible'
-            result=('Likely ' if certainty=='High' else 'Possible ' if certainty=='Possible' else 'Tentative ')+winner
+            result=('Clear finding: ' if certainty=='High' else 'Likely ' if certainty=='Possible' else 'Tentative ')+winner
     if tentative_only:context.insert(0,'Tentative leads retain weak measured evidence for review; they are not confirmed origins.')
     if len(selected)>1:context.insert(0,'Independent origin and equipment findings may coexist; tentative findings are not confirmed.')
     if TV in selected:context.insert(0,'A TV scan line may originate from nearby equipment; TV-related interference is not proof of a television broadcast.')

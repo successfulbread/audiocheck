@@ -179,7 +179,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
             f'five-second checks in the strongest section. '
             f'Neighbourhood tested: approximately {strongest["width_hz"]:.0f} Hz scale; '
             f'the weaker shoulder still rises by {strongest["bilateral_db"]:.2f} dB.',
-            f'Qualifying dip in {len(detected)}/{count} independent song excerpts; '
+            f'Locally qualifying dip candidates in {len(detected)}/{count} independent song excerpts before cross-excerpt consensus; '
             + (f'centre positions {min(centers):,.0f}–{max(centers):,.0f} Hz.'
                if centers else 'no excerpt met the repeatability and depth checks.'),
             notch_candidate_hz=round(strongest['freq'],2),

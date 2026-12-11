@@ -553,7 +553,7 @@ def origins_html(item):
     rows=[]
     for finding in findings:
         source='TV-related interference (not proof of a TV broadcast)' if finding.get('source')=='TV / Video signal' else str(finding.get('source'))
-        rows.append('<li><strong>'+esc(source)+'</strong> — '+esc(finding.get('certainty') or 'Evidence estimate')+'; '+esc(f(finding.get('score'),2))+' weighted points.</li>')
+        rows.append('<li><strong>'+esc(source)+'</strong> — '+esc({'Possible':'Likely','Stronger evidence':'Clear','Strong equipment evidence':'Likely'}.get(finding.get('certainty'),finding.get('certainty') or 'Evidence estimate'))+'; '+esc(f(finding.get('score'),2))+' weighted points.</li>')
     return '<div class="ac-origin-summary"><ul class="ac-origin-list">'+''.join(rows)+'</ul><p>Weighted points are not probabilities.</p></div>'
 
 
@@ -674,7 +674,7 @@ TESTS={
  'fm_reception':('FM stereo reception noise','Diffuse L−R noise in quiet, correlated passages is a nonspecific clue. Without a strong pilot or decoded RDS it adds no FM origin points. Music mixing, tape and codec effects can mimic it.'),
  'pilot':('FM stereo pilot','A consistent 19 kHz pilot strongly supports FM. With a matching cutoff it earns up to 18 points; without one it earns up to 12. Stable weak near-standard lines and corroborated shifted tones earn limited points; unstable traces do not. A strong near-standard pilot or validated RDS is required for confirmed multiplex evidence; qualifying steep bandwidth alone may earn tentative FM points.'),
  'tv':('TV scanning signals','A stable near-standard scan tone can earn up to 9 points; very faint tones receive only 0.25–0.5 points. Nearby-screen interference is also possible.'),
- 'notch':('10 kHz broadcast-filter dip','A repeatable notch is a nonspecific filter clue. It adds FM points only with strong pilot or decoded RDS evidence, not on its own.'),
+ 'notch':('10 kHz broadcast-filter dip','A qualified two-sided notch must be sufficiently deep, unusually distinct from other dips, and repeat across excerpts. It is nonspecific broadcast-filter evidence, not proof of FM or NDR. Rejected dips earn no points.'),
  'rds':('Decoded RDS signal','Repeated validated RDS groups directly identify FM multiplex data (20 points even without an ordinary audio cutoff). Stored tags do not count.'),
  'rotation':('Record rotation','Qualified repeating clicks at standard speeds are strongest. Noise bursts and continuous texture earn at most 1.5 and 1 points respectively before limited agreement support; noise-only rotation remains tentative. Dense event streams require longer, statistically screened runs. Musical onset coincidences and short-impulse characteristics screen for percussion before a fit can support vinyl; rhythm or processing can still imitate repetition.'),
  'mechanical_rotation':('Mechanical repetition — cassette / tape','Repeatable nonstandard noise earns 0.5 points for texture or 1 for matched bursts; competing fits earn 0.5–1 point when otherwise qualified. Clear disc crackle and musical rhythm limit scoring. A reliable BPM subdivision reduces noise-only mechanical points by 75%. A possible roller mechanism, spool drift, matching treble loss, pitch modulation or strong hiss can support tape; raw mechanical points are capped at 5, then limited to the 3-point family budget. These are not proof of a tape mechanism.'),
@@ -761,7 +761,7 @@ def origin_details(item, frequency_graphs=""):
                     'Multiplex not measurable' if measured.get('certainty')=='Not measurable' or measured.get('result')=='RDS tags only' else
                     'No validated RDS groups decoded')
             return origin_section(item,test,TESTS[test][0],finding_data({'metrics':metrics}),result)
-        return origin_section(item,test,TESTS[test][0],finding_data(measured),str(measured.get('result') or 'No detailed measurement saved')+' ('+str(measured.get('certainty') or 'unavailable')+')')
+        return origin_section(item,test,TESTS[test][0],finding_data(measured),str(measured.get('result') or 'No detailed measurement saved')+' ('+str({'Possible':'Likely','High':'Clear','Strong':'Clear'}.get(measured.get('certainty'),measured.get('certainty') or 'unavailable'))+')')
     sections=[]
     def add(test,group,markup):
         if markup:sections.append((test,group,markup))

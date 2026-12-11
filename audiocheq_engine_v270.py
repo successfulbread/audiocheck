@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.5 BETA: measured origin evidence.
+"""AudioCheQ v3.4.6 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -37,8 +37,8 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.4.5 BETA"
-NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
+ANALYZER_VERSION = "3.4.6 BETA"
+NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
 MAX_SECONDS = 300.0
@@ -525,15 +525,15 @@ def _ndr_notch_window(audio, input_rate):
         local_depth,local_bilateral,_,_,_=_ndr_depth_curve(ff,ss,dd,width)
         near=(ff >= center_hz-65)&(ff <= center_hz+65)
         if not np.any(near):continue
-        passes = (local_depth[near]>=1.10)&(local_bilateral[near]>=.55)
+        passes = (local_depth[near]>=1.85)&(local_bilateral[near]>=1.10)
         successes+=int(bool(np.any(passes)))
         frames+=1
     occurrence=successes/max(frames,1)
     advantage=depth-control95
-    supported = bool(depth>=3.00 and bilateral>=1.65 and
-                     advantage>=1.2 and occurrence>=.65 and frames>=2)
-    possible = bool(depth>=2.30 and bilateral>=1.25 and
-                    advantage>=.85 and occurrence>=.65 and frames>=2)
+    supported = bool(depth>=4.50 and bilateral>=2.50 and
+                     advantage>=2.0 and occurrence>=.75 and frames>=2)
+    possible = bool(depth>=3.25 and bilateral>=1.85 and
+                    advantage>=1.4 and occurrence>=.75 and frames>=2)
     return {'freq':round(center_hz,2),'depth_db':round(depth,2),
             'occurrence':round(occurrence,3),'control95':round(control95,2),
             'frames':frames,'supported':supported,'possible':possible,
@@ -1810,8 +1810,17 @@ def _consolidate_ndr(windows):
     """
     entries = [w.get('ndr') for w in windows]
     available = [r for r in entries if r and r.get('freq') is not None]
-    strong = [r for r in available if r.get('supported')]
-    possible = [r for r in available if r.get('possible')]
+    # Require the same trough across excerpts, not unrelated minima. A
+    # short recording can qualify only from a strong, internally repeated dip.
+    candidates = [r for r in available if r.get('possible')]
+    possible = max(([q for q in candidates if 0<=q['freq']-r['freq']<=90]
+                    for r in candidates), key=lambda group:(len(group),sum(q['depth_db'] for q in group)), default=[])
+    required = max(2, math.ceil(len(entries)*.5))
+    if len(entries)==1:
+        possible = [r for r in possible if r.get('supported') and r.get('frames',0)>=3 and r.get('occurrence',0)>=.9]
+    elif len(possible)<required:
+        possible=[]
+    strong = [r for r in possible if r.get('supported')]
     if not strong and not possible:
         best = max(available, key=lambda r: r.get('depth_db', 0.), default=None)
         if best:
@@ -1820,7 +1829,7 @@ def _consolidate_ndr(windows):
                 'certainty': 'Not detected',
                 'detail': (f'The strongest candidate around {best["freq"]:,.0f} Hz '
                            f'was {best["depth_db"]:.2f} dB deep, but did not meet '
-                           'the required two-sided depth and/or persistence tests. '
+                           'the required two-sided depth, persistence and cross-excerpt agreement tests. '
                            'A smooth high-frequency roll-off is not a notch.'),
                 'metrics': {'notch_candidate_hz': best['freq'],
                             'notch_depth_db': best['depth_db'],
@@ -1854,7 +1863,9 @@ def _consolidate_ndr(windows):
                     'notch_depth_db': round(float(best['depth_db']), 2),
                     'notch_sections': len(possible),
                     'notch_tested_sections': len(entries),
-                    'notch_occurrence_percent': round(float(best['occurrence'])*100, 1)},
+                    'notch_occurrence_percent': round(float(best['occurrence'])*100, 1),
+                    'notch_bilateral_db': best.get('bilateral_db'),
+                    'notch_control_advantage_db': round(best['depth_db']-best.get('control95',best['depth_db']),2)},
     }
 
 def _stereo_format(windows, channels):

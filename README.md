@@ -1,3 +1,7 @@
+# v3.4.6 BETA — stricter 10 kHz notch and clearer confidence tiers
+
+Require deeper, two-sided persistent dips and agreement of centre frequencies across excerpts. Rejected notches no longer earn fallback broadcast points. The middle visible confidence tier is Likely, with the qualifying origin threshold lowered from 48 to 44 heuristic index units; Clear remains 70 with corroboration. Internal certainty enums remain compatible. See CALIBRATION_V346.md.
+
 # v3.4.5 BETA — faint pilots, measured timing families and polarity
 
 Extended native-rate trace scan with limited FM credit, adaptive click-only screening, waveform cycle and stereo contrast, separate localized burst candidates, local tempo checks, and polarity-aware scoring. Install matching files including new `refinement345.py`, then reboot Streamlit. See CALIBRATION_V345.md for actual tests, remaining limitations and the preliminary WatZatSong feasibility review. No URL importer enabled.
