@@ -189,3 +189,6 @@ Supports the current WatZatSong cloud MP3 path and bare numeric sample query par
 
 ### v3.4.9 BETA
 Optional browser-compatible User-Agent diagnostic for a direct WatZatSong MP3 URL. Explicit AudioCheQ identifier, one request, no redirects or retries; normal importer unchanged. See CALIBRATION_V349.md.
+
+### v3.5.0 BETA browser retrieval experiment
+The main app includes a separate **WatZatSong browser retrieval test (experimental)** for direct MP3 URLs. This uses normal browser CORS permissions, no cookies, redirects, retries or server fallback. Deploy `wzs_browser.py` and both files in `wzs_browser_component/` alongside the updated app and importer. See `CALIBRATION_V350.md` for validation and limitations. Existing audio engine remains v3.4.6 BETA.

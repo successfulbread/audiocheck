@@ -140,6 +140,12 @@ def analyze_import(url, log, analyzer, *, mode='standard', agent_test=False):
     if mode not in ('standard', 'deep'):
         raise ValueError('Unknown analysis mode')
     sample = retrieve(url, log, agent_test=True) if agent_test else retrieve(url, log)
+    return analyze_sample(sample, log, analyzer, mode=mode)
+
+
+def analyze_sample(sample, log, analyzer, *, mode='standard', transport='server'):
+    if mode not in ('standard', 'deep'):
+        raise ValueError('Unknown analysis mode')
     page = urlsplit(sample.source).path
     match = PAGE.fullmatch(page)
     name = ('WatZatSong ' + page.rsplit('/', 1)[-1][:-5] + '.mp3'
@@ -152,6 +158,8 @@ def analyze_import(url, log, analyzer, *, mode='standard', agent_test=False):
         'channels': sample.channels, 'size_bytes': len(sample.audio),
         'duration': sample.seconds, 'sha256': sample.sha256,
     }
+    if transport == 'browser':
+        meta['watzatsong_import']['transport'] = 'browser'
     log.append('Audio analysis completed.')
     return rows, meta, name
 
@@ -165,6 +173,8 @@ def import_notes(meta):
         'Analyzed the MP3 served by WatZatSong, without additional re-encoding by AudioCheQ. It may differ from the original upload.',
         'Website compression or resampling can create spectral cutoffs, alter metadata and obscure analog fingerprints. A bandwidth cutoff alone is not proof of FM/AM reception; interpret Origins accordingly.',
     ]
+    if source.get('transport') == 'browser':
+        notes.append('MP3 bytes supplied by the user browser; the server did not independently verify their source. No additional re-encoding by AudioCheQ.')
     if source.get('sample_rate', 0) <= 38000:
         notes.append('The served sample rate is too low to reliably assess a 19 kHz FM stereo pilot. Its absence is not evidence against FM reception.')
     if source.get('duration', 0) < 60:

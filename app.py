@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.9 BETA - experimental WatZatSong import; unchanged v3.4.6 analysis engine."""
+"""AudioCheQ v3.5.0 BETA - experimental WatZatSong import; unchanged v3.4.6 analysis engine."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.4.9 BETA"
+APP_VERSION = "3.5.0 BETA"
 REQUIRED_ENGINE_VERSION = "3.4.6 BETA"
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -57,6 +57,7 @@ analyze = _engine.analyze
 analyze_path = _engine.analyze_path
 from archive_source import fetch_archive_audio
 from wzs_import import analyze_import, import_notes, ImportErrorWZS
+from wzs_browser import browser_picker, analyze_browser_payload
 from upload_runtime import analysis_slot, AnalysisBusy, log_memory
 from mobile_upload import mobile_picker, write_mobile_upload
 from report_store import ReportConfig, local_reports, ReportError, new_snapshot
@@ -365,7 +366,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.9 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.0 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -375,6 +376,8 @@ if "upload_nonce" not in st.session_state:
     st.session_state.upload_nonce = 0
 if "mobile_upload_nonce" not in st.session_state:
     st.session_state.mobile_upload_nonce = 0
+if "wzs_browser_nonce" not in st.session_state:
+    st.session_state.wzs_browser_nonce = 0
 
 
 def store_report(rows, meta, name, kind):
@@ -1298,6 +1301,8 @@ with file_tab:
         st.session_state.pop("mobile_upload_status", None)
         st.session_state.pop("wzs_log", None)
         st.session_state.mobile_upload_nonce += 1
+        st.session_state.wzs_browser_nonce += 1
+        st.session_state.pop("wzs_browser_log", None)
         payload = None
         gc.collect()
         st.rerun()
@@ -1377,6 +1382,43 @@ with st.expander("Analyze a WatZatSong URL (experimental)"):
             st.session_state.report_error += " The previous analysis remains below."
     if st.session_state.get("wzs_log"):
         st.code("\n".join(st.session_state.wzs_log),language=None)
+
+with st.expander("WatZatSong browser retrieval test (experimental)", expanded=True):
+    st.caption("Direct MP3 only for this initial test. Uses your browser's ordinary CORS permissions; does not retry failed requests or fall back to the server. Authorized personal testing only.")
+    browser_payload = None
+    try:
+        browser_payload = browser_picker(key=f"wzs_browser_{st.session_state.wzs_browser_nonce}")
+    except Exception:
+        LOGGER.exception("WatZatSong browser component unavailable")
+        st.warning("Browser test unavailable. Check that wzs_browser_component/index.html and fetch.js were deployed.")
+    if browser_payload is not None:
+        browser_log = []
+        st.session_state.report_error = None
+        st.session_state.pop("mobile_upload_status", None)
+        st.session_state.pop("wzs_log", None)
+        try:
+            with analysis_slot():
+                with st.spinner("Validating browser MP3 and analyzing recording..."):
+                    rows, meta, name = analyze_browser_payload(browser_payload, browser_log, analyze, mode=analysis_mode.lower())
+                store_report(rows, meta, name, "WatZatSong browser transfer")
+                del rows, meta
+        except (ImportErrorWZS, AnalysisBusy, ValueError) as exc:
+            st.session_state.report_error = str(exc)
+        except MemoryError:
+            st.session_state.report_error = "Server memory limit reached. Try a shorter sample."
+        except Exception as exc:
+            LOGGER.exception("Browser MP3 analysis failed")
+            st.session_state.report_error = f"Browser analysis failed ({type(exc).__name__}). See Manage app > Logs."
+        finally:
+            browser_payload = None
+            st.session_state.wzs_browser_nonce += 1
+            st.session_state.wzs_browser_log = browser_log
+            gc.collect()
+        if st.session_state.report_error and st.session_state.report:
+            st.session_state.report_error += " The previous analysis remains below."
+        st.rerun()
+    if st.session_state.get("wzs_browser_log"):
+        st.code("\n".join(st.session_state.wzs_browser_log), language=None)
 
 if st.session_state.report_error:
     st.error(st.session_state.report_error)
