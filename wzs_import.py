@@ -14,6 +14,8 @@ MEDIA = re.compile(r'/uploads/samples/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.mp3',
 CLOUD_MEDIA = re.compile(r'/cloud/media/samples/[A-Fa-f0-9]{32}\.mp3')
 MAX_AUDIO = 12_000_000
 MAX_PAGE = 2_000_000
+DEFAULT_AGENT = "AudioCheQ-WatZatSong-Personal-Pilot/0.1"
+COMPAT_AGENT = "Mozilla/5.0 (Android 14; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0 AudioCheQ/3.4.9"
 class ImportErrorWZS(Exception): pass
 
 def validate(url, kind=None):
@@ -65,7 +67,7 @@ class RateGate:
             self.next=now+30
 GATE=RateGate()
 
-def fetch(session,url,kind,limit,log):
+def fetch(session,url,kind,limit,log,*,follow_redirects=True):
     deadline=time.monotonic()+25
     for i in range(3):
         validate(url,kind)
@@ -73,6 +75,7 @@ def fetch(session,url,kind,limit,log):
             with session.get(url,timeout=(5,8),stream=True,allow_redirects=False) as r:
                 log.append(f'{kind}: HTTP {r.status_code} | {r.headers.get("Content-Type","unknown")}')
                 if r.status_code in (301,302,303,307,308):
+                    if not follow_redirects: raise ImportErrorWZS('Diagnostic request returned a redirect; no further request attempted.')
                     if not r.headers.get('Location'): raise ImportErrorWZS('Redirect without destination.')
                     url=urljoin(url,r.headers['Location']); validate(url,kind); continue
                 if r.status_code in (401,403,429,503):
@@ -110,21 +113,25 @@ def inspect_audio(data, source, media):
     if not 0<info.length<=300: raise ImportErrorWZS('Sample exceeds five-minute duration limit or has invalid duration.')
     return Sample(source,media,data,info.length,info.sample_rate,info.channels,info.bitrate,hashlib.sha256(data).hexdigest())
 
-def retrieve(url,log):
-    url=url.strip(); kind=validate(url); GATE.acquire()
+def retrieve(url,log,*,agent_test=False):
+    url=url.strip(); kind=validate(url)
+    if agent_test and kind != 'media':
+        raise ImportErrorWZS('User-Agent diagnostic requires a direct WatZatSong MP3 URL.')
+    GATE.acquire()
     with requests.Session() as s:
         s.trust_env=False
-        s.headers.update({'User-Agent':'AudioCheQ-WatZatSong-Personal-Pilot/0.1','Accept':'*/*'})
+        s.headers.update({'User-Agent':COMPAT_AGENT if agent_test else DEFAULT_AGENT,'Accept':'*/*'})
+        log.append('User-Agent: '+s.headers['User-Agent'])
         if kind=='page':
             raw,final=fetch(s,url,'page',MAX_PAGE,log)
             media=extract_sample(raw.decode('utf-8',errors='replace'),final)
             log.append('Found a unique allowed MP3 link in HTML.')
         else: media=url
-        data,final=fetch(s,media,'media',MAX_AUDIO,log)
+        data,final=fetch(s,media,'media',MAX_AUDIO,log,follow_redirects=not agent_test)
         return inspect_audio(data,url,final)
 
 
-def analyze_import(url, log, analyzer, *, mode='standard'):
+def analyze_import(url, log, analyzer, *, mode='standard', agent_test=False):
     """Fetch the served MP3 and use the ordinary bytes analysis entry point.
 
     Only measurements and source provenance are returned, not audio bytes.
@@ -132,7 +139,7 @@ def analyze_import(url, log, analyzer, *, mode='standard'):
     """
     if mode not in ('standard', 'deep'):
         raise ValueError('Unknown analysis mode')
-    sample = retrieve(url, log)
+    sample = retrieve(url, log, agent_test=True) if agent_test else retrieve(url, log)
     page = urlsplit(sample.source).path
     match = PAGE.fullmatch(page)
     name = ('WatZatSong ' + page.rsplit('/', 1)[-1][:-5] + '.mp3'

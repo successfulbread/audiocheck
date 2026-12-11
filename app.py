@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.8 BETA - experimental WatZatSong import; unchanged v3.4.6 analysis engine."""
+"""AudioCheQ v3.4.9 BETA - experimental WatZatSong import; unchanged v3.4.6 analysis engine."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.4.8 BETA"
+APP_VERSION = "3.4.9 BETA"
 REQUIRED_ENGINE_VERSION = "3.4.6 BETA"
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -365,7 +365,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.8 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.9 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1347,6 +1347,7 @@ with st.expander("Analyze a WatZatSong URL (experimental)"):
     with st.form("wzs_import_form"):
         wzs_url=st.text_input("WatZatSong URL",value="https://www.watzatsong.com/en/name-that-tune/36112.html")
         wzs_allowed=st.checkbox("I am authorized to retrieve and analyze this sample for personal testing.")
+        wzs_agent_test=st.checkbox("Test browser-compatible User-Agent (direct MP3 only)",help="One request with a browser-compatible header identifying AudioCheQ. No redirects, retries, cookies or access-control workarounds.")
         wzs_go=st.form_submit_button("Retrieve and analyze",type="primary")
     if wzs_go:
         st.session_state.report_error=None
@@ -1358,7 +1359,7 @@ with st.expander("Analyze a WatZatSong URL (experimental)"):
             try:
                 with analysis_slot():
                     with st.spinner("Retrieving and analyzing WatZatSong sample..."):
-                        rows,meta,name=analyze_import(wzs_url,log,analyze,mode=analysis_mode.lower())
+                        rows,meta,name=analyze_import(wzs_url,log,analyze,mode=analysis_mode.lower(),agent_test=wzs_agent_test)
                     store_report(rows,meta,name,"WatZatSong URL")
                     del rows,meta
             except (ImportErrorWZS,AnalysisBusy,ValueError) as exc:

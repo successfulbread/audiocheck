@@ -1,0 +1,5 @@
+# v3.4.9 BETA - optional User-Agent diagnostic
+
+The normal importer retains its identifying User-Agent. An opt-in direct-MP3 diagnostic sends a browser-compatible Mozilla/Firefox-format header with an explicit AudioCheQ/3.4.9 product identifier. It does not impersonate a complete browser. All other request settings are unchanged; redirects are disabled for this diagnostic so there is at most one HTTP request. The existing authorization, HTTPS host/path validation, rate limit, time and size limits remain. Stop on HTTP 401/403/429/503; no retries, cookies from the user's browser, proxies or challenge solving. The sent User-Agent and response status appear in diagnostics.
+
+Validation: 40 importer tests passed, including single-request behavior on redirects, HTTP 403 and 429, direct-only restriction, and unchanged default header. Both modified modules compile. No detection engine changes. Live retrieval and Streamlit UI not verified. A repeated 403 cannot determine whether the restriction is due to the header, IP, or another factor; stop testing and seek authorized integration.

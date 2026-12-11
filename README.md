@@ -186,3 +186,6 @@ Separate bandwidth-only FM leads from headline broadcast findings; require corro
 
 ### v3.4.8 BETA
 Supports the current WatZatSong cloud MP3 path and bare numeric sample query parameter; see CALIBRATION_V348.md.
+
+### v3.4.9 BETA
+Optional browser-compatible User-Agent diagnostic for a direct WatZatSong MP3 URL. Explicit AudioCheQ identifier, one request, no redirects or retries; normal importer unchanged. See CALIBRATION_V349.md.
