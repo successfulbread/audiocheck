@@ -11,6 +11,7 @@ from mutagen import MutagenError
 HOSTS = {'www.watzatsong.com', 'watzatsong.com'}
 PAGE = re.compile(r'/[a-z]{2}/name-that-tune/[0-9]{1,12}\.html')
 MEDIA = re.compile(r'/uploads/samples/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.mp3', re.I)
+CLOUD_MEDIA = re.compile(r'/cloud/media/samples/[A-Fa-f0-9]{32}\.mp3')
 MAX_AUDIO = 12_000_000
 MAX_PAGE = 2_000_000
 class ImportErrorWZS(Exception): pass
@@ -20,11 +21,13 @@ def validate(url, kind=None):
         raise ImportErrorWZS('Invalid URL.')
     try: p = urlsplit(url)
     except ValueError as e: raise ImportErrorWZS('Invalid URL.') from e
-    if p.scheme != 'https' or p.netloc.lower() not in HOSTS or p.query or p.fragment:
-        raise ImportErrorWZS('Only HTTPS WatZatSong page or sample URLs without extra parameters are allowed.')
-    found = 'page' if PAGE.fullmatch(p.path) else 'media' if MEDIA.fullmatch(p.path) else None
+    if p.scheme != 'https' or p.netloc.lower() not in HOSTS or p.fragment:
+        raise ImportErrorWZS('Only HTTPS WatZatSong page or sample URLs on approved hosts are allowed.')
+    found = 'page' if PAGE.fullmatch(p.path) else 'media' if MEDIA.fullmatch(p.path) or CLOUD_MEDIA.fullmatch(p.path) else None
     if not found or (kind and found != kind):
         raise ImportErrorWZS('Unrecognized WatZatSong page or MP3 sample path.')
+    if p.query and not (CLOUD_MEDIA.fullmatch(p.path) and re.fullmatch(r'[0-9]{1,15}', p.query)):
+        raise ImportErrorWZS('Only a bare numeric query parameter on a cloud MP3 sample is allowed.')
     return found
 
 class SampleParser(HTMLParser):

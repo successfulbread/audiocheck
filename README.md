@@ -183,3 +183,6 @@ Tape hiss family balancing, short musical wobble screening, continuous-programme
 
 ### v3.3.4 BETA
 Separate bandwidth-only FM leads from headline broadcast findings; require corroboration for disc crackle and nonstandard tape timing; use short clocked rhythm and pitch evidence; retain standard excerpts in deep mode; report subsonic stereo difference as an experimental measurement. See CALIBRATION_V334.md.
+
+### v3.4.8 BETA
+Supports the current WatZatSong cloud MP3 path and bare numeric sample query parameter; see CALIBRATION_V348.md.
