@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.4 BETA: measured origin evidence.
+"""AudioCheQ v3.4.5 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -19,6 +19,7 @@ import numpy as np
 from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
 from periodic_clicks import apply as apply_periodic_clicks, blocks_physical_timing
+from refinement345 import faint_pilot_scan, apply_faint_pilot, polarity_suspected, waveform_fingerprints, summarize_shapes, observed_timing_clusters
 from granular_crackle import measure_crackle
 from calibration_evidence import under_music_floor, prior_filter_history, upper_band_character
 from digital_precision import measure_precision, repeated_waveforms, summarize as summarize_precision
@@ -36,7 +37,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.4.4 BETA"
+ANALYZER_VERSION = "3.4.5 BETA"
 NOTCH_DETECTOR_VERSION = "2.7-stricter-two-shoulders"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1252,7 +1253,7 @@ def _consolidate_noise_events(windows):
     for seed in [v for row in rows for v in row]:
         matched=[]
         for i,row in enumerate(rows):
-            near=[v for v in row if abs(v['rpm']/seed['rpm']-1)<=.018]
+            near=[v for v in row if abs(v['rpm']/seed['rpm']-1)<=.010]
             if near:matched.append({**max(near,key=lambda v:v['score']),'excerpt':i+1})
         if len(matched)<2 or len(matched)<math.ceil(len(rows)/2):continue
         score=sum(v['score'] for v in matched);rpm=float(np.median([v['rpm'] for v in matched]))
@@ -1332,7 +1333,7 @@ def _consolidate_rotational_noise(windows):
     for seed in [v for row in rows for v in row]:
         matched=[]
         for i,row in enumerate(rows):
-            near=[v for v in row if abs(v['rpm']/seed['rpm']-1)<=.018]
+            near=[v for v in row if abs(v['rpm']/seed['rpm']-1)<=.010]
             if near:matched.append({**max(near,key=lambda v:v['score']),'excerpt':i+1})
         if len(matched)<2 or len(matched)<math.ceil(len(rows)/2):continue
         strongest=max(v['correlation'] for v in matched)
@@ -2453,7 +2454,17 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     ndr = _consolidate_ndr(analyzed)
     hiss = _consolidate_hiss(analyzed)
     pilot = _consolidate_fm_pilot(analyzed,metadata['input_rate'])
+    if pilot.get('certainty') not in ('High','Possible') and (pilot.get('metrics') or {}).get('pilot_tier') in ('unqualified_trace','residual'):
+        trace=guarded('extended faint pilot scan',lambda:faint_pilot_scan(path,metadata,_command),{})
+        apply_faint_pilot(pilot,trace)
     phase_summary = _consolidate_phase(analyzed,metadata['channels'])
+    if polarity_suspected(phase_summary):
+        phase_summary['metrics']['polarity_suspected']=True
+        pm=phase_summary['metrics']
+        pm['inverted_right_comparison']={'band_corr':{k:-v for k,v in (pm.get('band_corr') or {}).items() if isinstance(v,(int,float))},'zero_corr':-pm['zero_corr'] if pm.get('zero_corr') is not None else None,'side_mid_db':-pm['side_mid_db'] if pm.get('side_mid_db') is not None else None}
+
+        phase_summary['detail']+=' Opposing shared channel content may be caused by polarity inversion. Stereo-difference origin evidence is treated cautiously; no audio is modified.'
+        comp=pm['inverted_right_comparison']; phase_summary['detail']+=' Hypothetical right-channel inversion changes the representative band correlations to '+', '.join(f'{k}: {v:+.3f}' for k,v in comp['band_corr'].items())+'.'  
     tuning_summary = _consolidate_tuning(analyzed)
     wow_summary = _consolidate_wow(analyzed)
     diag = _diagnostics(analyzed)
@@ -2545,6 +2556,18 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
     # Do not let a noise finding suppress the independent click search.
     if texture:rotation['surface_rotation']=texture
+    # Associate timing with the local measured musical profile, not global BPM.
+    for fit in (event_fit,texture):
+        if not fit:continue
+        local=[]
+        for row in fit.get('excerpts',[]):
+            idx=row['excerpt']-1
+            mt=analyzed[idx].get('music_tempo') or {}; base=mt.get('fit') or {}
+            bpm=base.get('bpm'); rpm=row.get('rpm')
+            if bpm and rpm and base.get('matched_attacks',0)>=7:
+                local.append({'excerpt':idx+1,'bpm':bpm,'rpm':rpm,'matched_attacks':base['matched_attacks'],'jitter_ms':base.get('jitter_ms'),'related':any(abs(rpm/(bpm*q)-1)<=.015 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2,3,4))})
+        fit['local_tempo_checks']=local
+
     if rotation.get('standard_texture_conflict'):
         texture['ambiguous']=True
         texture['certainty']='Tentative'
@@ -2571,7 +2594,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         bpm=tempo.get('bpm') or 0
         def musical_fit(f):
             m=f.get('musical_screen') or {}; rpm=f.get('measured_rpm') or 0
-            return (bpm>0 and rpm>0 and (m.get('rhythm_score',0)>=.70 or ((analog_data.get('digital_precision') or {}).get('precise_rhythm') and m.get('rhythm_score',0)>=.45) or (tempo.get('tempo_stability')=='Very steady' and (tempo.get('grid_jitter_ms') or 999)<=10 and (tempo.get('tempo_spread_percent') if tempo.get('tempo_spread_percent') is not None else 999)<=.5 and m.get('rhythm_score',0)>=.35 and m.get('music_onset_fraction',0)>=.20)) and m.get('sharp_fraction',f.get('impulse_energy_fraction',1))<.30 and m.get('quiet_fraction',f.get('quiet_click_fraction',1))<.15 and any(abs(rpm/(bpm*q)-1)<.025 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2)))
+            return ((m.get('related_bpm') or bpm)>0 and rpm>0 and (m.get('rhythm_score',0)>=.70 or ((analog_data.get('digital_precision') or {}).get('precise_rhythm') and m.get('rhythm_score',0)>=.45) or (tempo.get('tempo_stability')=='Very steady' and (tempo.get('grid_jitter_ms') or 999)<=10 and (tempo.get('tempo_spread_percent') if tempo.get('tempo_spread_percent') is not None else 999)<=.5 and m.get('rhythm_score',0)>=.35 and m.get('music_onset_fraction',0)>=.20)) and m.get('sharp_fraction',f.get('impulse_energy_fraction',1))<.30 and m.get('quiet_fraction',f.get('quiet_click_fraction',1))<.15 and any(abs(rpm/((m.get('related_bpm') or bpm)*q)-1)<.025 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2)))
         if matched and all(musical_fit(f) for f in matched):
             for f in matched:f['rhythm_like']=True
             rotation.update(result='Musical timing pattern; no reliable record RPM',certainty='Not detected',nominal_rpm=None,display_only_guess=True,metrics={},click_matches=[],rhythm_rejected_fits=matched,detail='The timing fits a measured musical subdivision; matched transients are not isolated surface clicks.')
@@ -2591,7 +2614,45 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         rotation['detail']+=' '+rotation['rotation_validation']['detail']
     from rhythm_screen import reject_tempo_noise_rotation
     reject_tempo_noise_rotation(rotation)
+    # If selected windows missed a click train while noise fits compete, scan
+    # the remaining recording in bounded chunks, without rerunning all detectors.
+    if mode=='standard' and (rotation.get('surface_rotation') or rotation.get('event_rotation')) and not rotation.get('nominal_rpm'):
+        def extra_clicks():
+            rows=[]; blocks=[]; shapes=[]
+            for start in np.arange(0,metadata['duration'],24.):
+                seconds=min(24.,metadata['duration']-start)
+                if seconds<4:continue
+                x=_decode_window(path,float(start),seconds)
+                t=np.unique(np.concatenate([_click_candidates(x[:,ch],SAMPLE_RATE,min_seconds=2.5) for ch in range(2)]))
+                if len(t)>600:continue
+                profile=onset_profile(x)
+                from rhythm_screen import event_features
+                rows.append({'start_seconds':float(start),'duration_seconds':seconds,'click_times_s':[float(start+v) for v in t]})
+                blocks.append({'start_seconds':float(start),'profile':profile,'events':event_features(x,t,profile)})
+                for q in waveform_fingerprints(x,t):q['time']+=float(start);shapes.append(q)
+            return rows,blocks,shapes
+        extra=guarded('adaptive click screening',extra_clicks,None)
+        if extra:
+            rows,periodic_music_blocks,shapes=extra
+            rotation['full_file_screen']=rows
+        else:shapes=[]
+    else:shapes=[]
     guarded("clock-like click family",lambda:apply_periodic_clicks(rotation,periodic_music_blocks),None)
+    family=rotation.get('periodic_click_family') or {}
+    if family:
+        def shape_check():
+            if shapes:return summarize_shapes(family,shapes)
+            records=[]
+            for run in family['runs']:
+                for start in np.arange(max(0.,run['start_seconds']-.1),run['end_seconds']+.1,20.):
+                    seconds=min(20.15,metadata['duration']-start)
+                    if seconds<4:continue
+                    x=_decode_window(path,float(start),seconds)
+                    ts=[v-start for v in run['click_times_s'] if start<=v<start+seconds]
+                    for q in waveform_fingerprints(x,ts):q['time']+=float(start);records.append(q)
+            return summarize_shapes(family,records)
+        family['waveform_fingerprints']=guarded('click waveform fingerprints',shape_check,{})
+    rotation['observed_timing_clusters']=observed_timing_clusters(rotation)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Broaden shifted technical searches only when another qualified timing
     # family independently predicts the shifted frequency. Never alter RPM.

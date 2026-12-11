@@ -1,3 +1,7 @@
+# v3.4.5 BETA — faint pilots, measured timing families and polarity
+
+Extended native-rate trace scan with limited FM credit, adaptive click-only screening, waveform cycle and stereo contrast, separate localized burst candidates, local tempo checks, and polarity-aware scoring. Install matching files including new `refinement345.py`, then reboot Streamlit. See CALIBRATION_V345.md for actual tests, remaining limitations and the preliminary WatZatSong feasibility review. No URL importer enabled.
+
 # v3.4.4 BETA — periodic click families
 
 Recognize dense, millisecond-accurate local click trains, group measured related noise rates and report phase changes and waveform/onset screening. A clock-like pattern remains a tentative origin clue, not a verified physical RPM or cassette roller. Related ambiguous timing is withheld from origin and playback-speed scoring; unrelated validated RPM fits remain eligible. See CALIBRATION_V344.md. Install the matching update files, including the new periodic_clicks.py, and reboot Streamlit.

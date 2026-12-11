@@ -4,6 +4,7 @@ import math
 import re
 from origin_fusion import record_speed_nominal, cassette_noise_candidates, harmonic_rotation_preference
 from periodic_clicks import blocks_physical_timing
+from refinement345 import competing_burst_preference
 
 
 def esc(value):
@@ -140,8 +141,11 @@ def rotation_assessment(item):
     else:
         return {'rpm':None,'nominal':None,'choice':None,'certainty':'Tentative' if item.get('certainty')=='Tentative' else 'Not detected','headline':item.get('result') or 'No reliable RPM pattern','method':None,'conflict':False}
     harmonic=preferred_harmonic(item)
+    burst=competing_burst_preference(item)
     if harmonic:
         rpm=harmonic['rpm']; method='Matching noise burst and texture rates'; strong=False
+    elif burst:
+        rpm=burst['rpm']; method='Localized noise bursts'; strong=False
     ref,label=min(((100/3,'33⅓'),(45,'45'),(78,'78'),(80,'80')),key=lambda x:abs(rpm/x[0]-1))
     if record_speed_nominal(rpm) in (78.,80.):ref=record_speed_nominal(rpm);label=f'{ref:g}'
     # A click fit was explicitly tested against its nominal speed (up to 12%).
@@ -162,6 +166,8 @@ def rotation_assessment(item):
         headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
     if harmonic:
         headline=f'Tentative mechanical repetition: {rpm:.2f} RPM'
+    elif burst:
+        headline=f'Tentative localized noise repetition: {rpm:.2f} RPM equivalent; mechanism unconfirmed';near=False
     return {'harmonic_preference':harmonic,'rpm':rpm,'nominal':ref if near else None,'choice':label+' RPM' if near else 'Other RPM','certainty':certainty,'headline':headline,'method':method,'conflict':conflict or competing,'click_rpm':click_rpm,'noise_rpm':noise_rpm,'event_rpm':event_rpm,'difference':(rpm/ref-1)*100 if near else None}
 
 
@@ -183,6 +189,8 @@ def prefer_record_diagram(item):
 def displayed_cassette_candidate(item):
     """Single source for the diagram and its prominently displayed measured rate."""
     if blocks_physical_timing(item) or prefer_record_diagram(item):return None
+    # Do not illustrate a mechanism when unresolved timing alternatives compete.
+    if not preferred_harmonic(item) and rotation_assessment(item).get('conflict'):return None
     mech=item.get('mechanical_interpretation') or {}
     candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item)
     harmonic=preferred_harmonic(item)
@@ -197,9 +205,10 @@ def displayed_cassette_candidate(item):
 def cassette_alternatives_html(item):
     """Show every measured candidate used for cassette interpretation, not inferred multiples."""
     chosen=displayed_cassette_candidate(item)
-    if not chosen:return ''
+    if not chosen and (blocks_physical_timing(item) or not rotation_assessment(item).get('conflict')):return ''
     mech=item.get('mechanical_interpretation') or {}
-    candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item) or [chosen]
+    candidates=mech.get('cassette_visual_candidates') or cassette_noise_candidates(item) or ([chosen] if chosen else [])
+    if not candidates:return ''
     rows=[]
     harmonic=preferred_harmonic(item)
     if harmonic:
@@ -211,7 +220,7 @@ def cassette_alternatives_html(item):
         support=f"{c['matched']}/{c['tested']} excerpts" if c.get('tested') else 'Not separately counted'
         relation=f"Harmonic of {c['related_to_rpm']:.2f} RPM" if c.get('harmonic_alternative') and c.get('related_to_rpm') else 'Nonstandard timing candidate'
         rows.append((f'{rpm:.2f} RPM', 'Noise bursts' if c.get('kind')=='bursts' else 'Noise texture' if c.get('kind')=='texture' else 'Measured repetition',support,relation,'Preferred / Illustrated' if harmonic and c==chosen else 'Illustrated' if c==chosen else 'Corroborating rate' if harmonic and abs(rpm/harmonic['rpm']-1)<=.02 else 'Alternative'))
-    return heading('Harmonic timing candidates' if harmonic else 'Tentative cassette timing candidates',('Burst and texture fits favour the preferred rate, but are from the same recording. ' if harmonic else '')+'Related rates may describe the same repeating disturbance; they do not establish separate recording stages or a record speed.',table(['Measured rate','Method','Support','Relationship','Use'],rows))
+    return heading('Harmonic timing candidates' if harmonic else 'Tentative timing candidates',('Burst and texture fits favour the preferred rate, but are from the same recording. ' if harmonic else '')+'Related rates may describe the same repeating disturbance; they do not establish separate recording stages or a record speed.',table(['Measured rate','Method','Support','Relationship','Use'],rows))
 
 
 def cassette_mechanism_html(item):
@@ -388,9 +397,27 @@ def rotation_html(item, compact=False, show_graph=True):
         else:note+='Musical-onset screening was unavailable for these clicks. '
         note+=family['music_status']+'. A clock-like disturbance, drum machine, percussion or mechanical source can produce regular timing.'
         output+=heading('Clock-like click timing',note,table(('Start','End','Clicks','Cycle (s)','RMS jitter (ms)','Missing cycles','Musical onset overlap','Sharp impulses'),rows))
+        wf=family.get('waveform_fingerprints') or {}
+        if wf:
+            text=f"Compared {wf['matched_waveforms']} measured impulse waveforms. Median click L/R correlation: {wf.get('median_click_lr_correlation')}; surrounding audio: {wf.get('median_background_lr_correlation')}. "
+            if wf.get('shape_cycle'):text+=f"Waveform pattern recurs every {wf['shape_cycle']} click cycles ({wf['shape_period_s']:.4f} s). "
+            text+='Repeated shapes may also be programmed percussion; timing and stereo contrast are not proof of a physical source.'
+            output+=heading('Click waveform fingerprints',text,table(('Cycle separation','Pairs','Median absolute correlation'),[(v['cycles'],v['pairs'],v['median_similarity']) for v in wf['cycle_similarity']]))
         output+=heading('Interpretation', 'Timing precision alone cannot exclude percussion, especially programmed drums. Compare waveform attacks, local musical onset alignment and continuity through rhythm changes. No roller diameter is inferred from this timing alone.')
         if family['related_rates']:
             output+=heading('Related measured rates','These may be subdivisions or multiples of the same timing pattern; no extra origin points.',table(('Method','Measured RPM equivalent','Rate ratio'),[(r['method']+(f" (excerpt {r['excerpt']})" if r.get('excerpt') else ''),f"{r['rpm']:.2f}",f"{r['ratio']:.3g}:1") for r in family['related_rates']]))
+    clusters=item.get('observed_timing_clusters') or []
+    if clusters:
+        output+=heading('Measured timing families','Each row groups measured rates within approximately 1%; separated rates are not averaged into a single speed. Mathematically related rates may represent subdivisions of one process. These raw candidate clusters are not extra origin votes.',table(('Method','RPM equivalent','Measured range','Excerpts'),[(q['method'],f(q['rpm'],3),f(q['span'][0],3)+'–'+f(q['span'][1],3),f"{q['matched']}/{q['tested']}") for q in clusters]))
+    other_event=item.get('event_rotation') or {}
+    if family and other_event.get('measured_rpm') and abs(other_event['measured_rpm']/family['measured_rpm']-1)>.02:
+        rows2=[]
+        for q in other_event.get('excerpts',[]):
+            ms=q.get('musical_screen') or {}
+            rows2.append((q.get('excerpt'),f(q.get('rpm'),3),q.get('event_count'),f(q.get('fit_error_ms'),2),f(ms.get('music_onset_fraction'),3),f(ms.get('related_bpm'),1)))
+        output+=heading('Separate localized burst candidate',f"{other_event['measured_rpm']:.2f} RPM equivalent in {other_event.get('matched_sections',0)} excerpts. The measured burst recurrence is distinct from the primary clock-like click interval; the two could be related or arise from different processes. Neither establishes a cassette mechanism. Local onset overlap is a screen, not a proof of percussion.",table(('Excerpt','RPM equivalent','Events','Fit error (ms)','Onset overlap','Local related BPM'),rows2))
+    burst=competing_burst_preference(item)
+    if burst:output+=heading('Competing timing patterns',f"Localized bursts support {burst['rpm']:.2f} RPM equivalent across {burst['matched_sections']} excerpts, whereas texture supports {burst['texture_rpm']:.2f}. Preference is for the observed event interval, not a physical rotation. No component inferred.")
     agreement=item.get('rotation_agreement') or {}
     if agreement.get('measurements'):
         measured=', '.join(f'{k}: {v:.2f} RPM' for k,v in agreement['measurements'].items())

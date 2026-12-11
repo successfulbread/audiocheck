@@ -9,7 +9,7 @@ import numpy as np
 from rhythm_screen import fit_screen
 
 
-def related_rate(rate, anchor, tolerance=.035):
+def related_rate(rate, anchor, tolerance=.012):
     if not rate or not anchor or min(rate,anchor)<=0:return None
     ratio=max(rate,anchor)/min(rate,anchor)
     return next((q for q in (1., 2., 3., 4., 6., 1.5, 4/3) if abs(ratio/q-1)<=tolerance),None)

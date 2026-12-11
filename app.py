@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.4 BETA - refined analog differentiation, safer uploads and clearer explanations."""
+"""AudioCheQ v3.4.5 BETA - refined analog differentiation, safer uploads and clearer explanations."""
 from __future__ import annotations
 
 import html
@@ -10,8 +10,8 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.4.4 BETA"
-REQUIRED_ENGINE_VERSION = "3.4.4 BETA"
+APP_VERSION = "3.4.5 BETA"
+REQUIRED_ENGINE_VERSION = "3.4.5 BETA"
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
 # Load this release's uniquely named engine from the SAME directory as app.py.
@@ -21,9 +21,9 @@ st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spec
 import importlib.util
 ENGINE_PATH = Path(__file__).resolve().with_name("audiocheq_engine_v270.py")
 if not ENGINE_PATH.is_file():
-    st.error("AudioCheQ v3.4.4 BETA is missing its audio engine file.")
+    st.error("AudioCheQ v3.4.5 BETA is missing its audio engine file.")
     st.write("Missing: **audiocheq_engine_v270.py** beside **app.py**.")
-    st.info("Upload the matching files from the v3.4.4 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
+    st.info("Upload the matching files from the v3.4.5 BETA update into the GitHub repository root, then reboot your Streamlit app. Do not upload the ZIP itself.")
     st.stop()
 try:
     _spec = importlib.util.spec_from_file_location("audiocheq_engine_v270", ENGINE_PATH)
@@ -32,7 +32,7 @@ try:
     _engine = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_engine)
 except Exception as exc:
-    st.error("AudioCheQ could not load its v3.4.4 BETA audio engine.")
+    st.error("AudioCheQ could not load its v3.4.5 BETA audio engine.")
     st.code(f"{type(exc).__name__}: {exc}", language="text")
     st.write(f"Engine file: `{ENGINE_PATH.name}`")
     st.info("Check that the complete ZIP contents are in the repository root and that Streamlit has finished installing packages.txt and requirements.txt.")
@@ -47,7 +47,7 @@ if _analyzer_loaded != REQUIRED_ENGINE_VERSION or _missing_exports:
     if _missing_exports:
         st.write("Missing engine fields: " + ", ".join(_missing_exports))
     st.write(f"Loaded engine file: `{ENGINE_PATH.name}`")
-    st.info("Install the complete v3.4.4 BETA package if your v3.4.4 BETA engine is missing or outdated, then reboot the app.")
+    st.info("Install the complete v3.4.5 BETA package if your v3.4.5 BETA engine is missing or outdated, then reboot the app.")
     st.stop()
 
 MAX_BYTES = _engine.MAX_BYTES
@@ -364,7 +364,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.4 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.4.5 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -526,6 +526,11 @@ def why(key, item):
         if isinstance(delay,(float,int)):
             parts.append(f'best-fit left/right timing difference {delay:+.3f} ms (under 0.2 ms is very small; channel differences in a stereo mix can affect this estimate)')
         measured=(' Measured: '+', '.join(parts)+'.') if parts else ''
+        if m.get('polarity_suspected'):
+            comp=m.get('inverted_right_comparison') or {}
+            vals=comp.get('band_corr') or {}
+            measured+=' A hypothetical inversion of the right channel gives representative band correlations '+', '.join(f'{k} {v:+.3f}' for k,v in vals.items())+'. This is a comparison only; the uploaded audio is unchanged. Opposing polarity can inflate stereo-difference energy and does not necessarily establish a stereo original.'
+
         if fmt=='Mono':
             return ('This file stores one sound channel. There is no left-versus-right phase to compare.'
                     ' It could still be a mono copy of a stereo original.'+measured)
@@ -631,7 +636,7 @@ def why(key, item):
         return 'No stable narrow peak near 15,734.26 Hz (NTSC) or 15,625 Hz (PAL/SECAM) was confirmed. Lossy encoding or a limited frequency range can erase these clues.'
 
     if key == 'FM stereo pilot':
-        if m.get('pilot_tier') in ('residual','unqualified_trace'):
+        if m.get('pilot_tier') in ('residual','unqualified_trace','persistent_faint_trace'):
             return detail
         hz = number('measured_hz', 1)
         prominence = number('prominence_db', 1)
@@ -1350,7 +1355,7 @@ if report:
     report_version = str(meta.get("analyzer_version") or "unknown / earlier version")
     st.markdown(f'<div class="ac-analysis-build">Analyzed with engine: {html.escape(report_version)} · Current engine: {html.escape(ANALYZER_VERSION)}</div>', unsafe_allow_html=True)
     if report_version != ANALYZER_VERSION:
-        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.4 BETA deployment completes.')
+        st.warning('This report was created by an older or unverified analyzer. Please upload the recording again after the v3.4.5 BETA deployment completes.')
     if meta.get("analysis_mode"):
         st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)

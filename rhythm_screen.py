@@ -131,6 +131,12 @@ def reject_tempo_noise_rotation(rotation):
     candidates=[rotation.get(k) for k in ('surface_rotation','event_rotation') if rotation.get(k)]
     if not candidates:return False
     def related(v):
+        local=v.get('local_tempo_checks') or []
+        if local:
+            return len(local)>=v.get('matched_sections',len(local)) and all(q.get('related') and (q.get('jitter_ms') is not None and q['jitter_ms']<=18) for q in local)
+        # Legacy reports with no local data retain the older screen. New fits
+        # with unavailable local tempo cannot be rejected on global BPM alone.
+        if 'local_tempo_checks' in v:return False
         rpm=v.get('measured_rpm') or 0
         return rpm>0 and any(abs(rpm/(bpm*q)-1)<=.015 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2))
     if not all(related(v) for v in candidates):return False

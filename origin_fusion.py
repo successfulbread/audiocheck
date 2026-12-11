@@ -9,6 +9,7 @@ import math
 import re
 from math import isfinite
 from periodic_clicks import timing_for_origin, blocks_physical_timing
+from refinement345 import polarity_suspected
 from evidence_policy import MEDIUM, BROADCAST, TV, stage_groups, harmonic_ratio, measured_harmonic_candidates
 
 LABELS = ('Vinyl / Record', 'Cassette / Tape', 'FM radio', 'AM radio',
@@ -424,7 +425,7 @@ def shifted_pilot_support(pilot, speed, tape_compatible):
     if (hz is None or not 4<abs(hz-19000)<=180 or prom<18
         or _number(pm.get('strong_sections'),0)<2
         or _number(pm.get('relative_db'),-999)<-85
-        or pm.get('pilot_tier') in ('residual','unqualified_trace','full_scan','corroborated_shifted')
+        or pm.get('pilot_tier') in ('residual','unqualified_trace','persistent_faint_trace','full_scan','corroborated_shifted')
         or pilot.get('certainty') not in USABLE or 'pilot' not in str(pilot.get('result','')).lower()):
         return {}
     offset=100*(hz/19000-1)
@@ -722,6 +723,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     vertical=[v for v in vertical if _number(v.get('tested'),0)>=3 and v.get('side_relative_db') is not None]
     qualifying_vertical=[v for v in vertical if _number(v.get('side_relative_db'),-999)>=-35 and _number(v.get('side_dbfs'),-999)>=-65 and _number(v.get('side_mid_db'),-999)>=0]
     vertical_weight=0.
+    if polarity_suspected(phase):
+        qualifying_vertical=[]
+        context.append('Opposite-polarity shared content may inflate stereo-difference rumble; vertical-motion points withheld.')
     if len(qualifying_vertical)>=2 and len(qualifying_vertical)>=.5*len(vertical):
         rel=sorted(v['side_relative_db'] for v in qualifying_vertical)
         median=(rel[(len(rel)-1)//2]+rel[len(rel)//2])/2
@@ -791,7 +795,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     pr = str(pilot.get('result','')).lower()
     pilot_found = (pilot.get('certainty') in USABLE and 'pilot' in pr
                    and not pr.startswith('no ') and 'unavailable' not in pr and 'not detected' not in pr
-                   and (pilot.get('metrics') or {}).get('pilot_tier')!='unqualified_trace')
+                   and (pilot.get('metrics') or {}).get('pilot_tier') not in ('unqualified_trace','persistent_faint_trace'))
     residual_pilot=pilot_found and (pilot.get('metrics') or {}).get('pilot_tier')=='residual'
     direct_pilot=pilot_found and not residual_pilot
     pilot_tier=(pilot.get('metrics') or {}).get('pilot_tier')
@@ -834,12 +838,12 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         # verdict by itself. Do not stack it with direct multiplex evidence.
         reception=bandwidth.get('fm_reception') or {}
         rm=reception.get('metrics') or {}
-        if not (direct_pilot or rds_real) and _number(rm.get('candidate_excerpts'),0)>=1:
+        if not (direct_pilot or rds_real) and not polarity_suspected(phase) and _number(rm.get('candidate_excerpts'),0)>=1:
             w=2.0 if _number(rm.get('candidate_excerpts'),0)>=2 else 1.0
             w=max(0.,w-1.5) if residual_pilot else w
             if w: add('FM radio',w,'Diffuse excess stereo-difference noise in quiet correlated audio is compatible with stereo reception; mixing, tape and lossy encoding can imitate it.',test='fm_reception')
         upper_count=_number(rm.get('upper_noise_candidate_excerpts'),0)
-        if not (direct_pilot or rds_real) and upper_count>=2 and not _number(rm.get('candidate_excerpts'),0):
+        if not (direct_pilot or rds_real) and not polarity_suspected(phase) and upper_count>=2 and not _number(rm.get('candidate_excerpts'),0):
             add('FM radio',.5,'Repeated diffuse, rising stereo-difference noise between 8 and 14 kHz is reception-compatible; tape noise, stereo processing and lossy encoding can imitate it. Weak support only.',test='fm_reception')
         if pilot_found and not rds_real:
             # A persistent technical reference is much more discriminating than
@@ -972,8 +976,10 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if any(qualified(hz,'tone') or qualified(hz,'notch') for hz in (9000,10000)):
             add('AM radio',1.0,'A persistent 9 or 10 kHz whistle or suppression notch corroborates an AM-compatible path.',test='am_whistle')
     elif cutoff is not None and 2<=cutoff<=10.5 and not (mono or near_mono):
-        context.append('AM-like narrow bandwidth conflicts with the stereo channel format; ordinary AM is unlikely without independent AM-stereo confirmation.')
-        if distinct:
+        if polarity_suspected(phase):
+            context.append('AM-compatible narrow bandwidth with suspected opposite channel polarity: stored stereo is not reliable evidence against mono reception.')
+        else:context.append('AM-like narrow bandwidth conflicts with the stereo channel format; ordinary AM is unlikely without independent AM-stereo confirmation.')
+        if distinct and not polarity_suspected(phase):
             add('AM radio',-3.,'Distinct stereo channels conflict with conventional mono AM reception. A later stereo mix or genuine AM stereo remains possible.',test='phase')
         if stereo_am:
             context.append('A low-frequency stereo-difference line alone does not establish AM stereo.')
@@ -1030,11 +1036,18 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         residual_ok=residual_pilot and (_number(pm.get('residual_matching_excerpts'),0)>=2 or (_number(pm.get('sampled_sections'),0)==1 and _number(pm.get('residual_matching_frames'),0)>=3))
         shifted=hz is not None and pilot_tier=='corroborated_shifted' and _number(pm.get('strong_sections'),0)>=2
         single_residual=residual_pilot and _number(pm.get('residual_matching_excerpts'),0)==1 and _number(pm.get('residual_matching_frames'),0)>=6 and _number(pm.get('residual_tested_frames'),0)>0 and _number(pm.get('residual_matching_frames'),0)>=.75*_number(pm.get('residual_tested_frames'),0)
-        single_standard=pilot_tier!='unqualified_trace' and not residual_pilot and _number(pm.get('strong_sections'),0)==1 and prom>=18
+        single_standard=pilot_tier not in ('unqualified_trace','persistent_faint_trace') and not residual_pilot and _number(pm.get('strong_sections'),0)==1 and prom>=18
         if (nominal_line and prom>=12 and (stable or residual_ok or single_residual or single_standard)) or shifted:
             weight=1.5 if residual_ok or shifted else 2. if stable else .5
             if fm_gate:weight+=.5
             add('FM radio',weight,'Persistent weak pilot-like line at %.2f Hz; limited FM evidence, not multiplex confirmation.'%hz,test='pilot')
+    trace=(pilot.get('metrics') or {}).get('extended_trace_scan') or {}
+    faint_trace=bool((pilot.get('metrics') or {}).get('pilot_tier')=='persistent_faint_trace' and trace.get('qualified') and trace.get('matched',0)>=3)
+    if faint_trace and not fm_verified:
+        weight=.5 if trace.get('level_dbfs',-200)<-135 else 1.
+        if fm_gate:weight+=.5
+        # Do not give a numerical-floor trace the same independence as a pilot.
+        add('FM radio',weight,'Persistent near-19 kHz trace in separate native-rate excerpts; low-weight tentative clue, codec/electronic residue remains possible.', 'weak',test='pilot')
     # Weak TV findings require a measured, persistent, near-nominal line.
     if tv_found and not tv_strong:
         contributions['TV / Video signal']=[]
@@ -1151,13 +1164,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # Near-miss technical fingerprints retain shape/persistence checks.
     pm=pilot.get('metrics') or {}; hz=_number(pm.get('measured_hz')); prom=_number(pm.get('prominence_db'),0)
     matches=_number(pm.get('strong_sections'),0)+_number(pm.get('possible_sections'),0)
-    if not rds_real and pm.get('pilot_tier')!='unqualified_trace' and hz is not None and abs(hz-19000)<=4 and prom>=10 and matches>=2 and _number(pm.get('relative_db'),-90)>=-100:
+    if not rds_real and pm.get('pilot_tier') not in ('unqualified_trace','persistent_faint_trace') and hz is not None and abs(hz-19000)<=4 and prom>=10 and matches>=2 and _number(pm.get('relative_db'),-90)>=-100:
         weak(F,'pilot',.75,'A weak, repeated near-19 kHz line; tentative FM pilot evidence.')
     nm=ndr.get('metrics') or {}; center=_number(nm.get('notch_median_hz'),_number(nm.get('notch_candidate_hz')))
     if notch_in_band and not rds_real and center is not None and 9500<=center<=10500 and _number(nm.get('notch_depth_db'),0)>=1.8 and _number(nm.get('notch_bilateral_db'),0)>=.9 and _number(nm.get('notch_occurrence_percent'),0)>=50 and _number(nm.get('notch_control_advantage_db'),0)>=.5:
         weak(F,'notch',.35,'Shallow recurring two-sided 10 kHz dip; weak broadcast-filter clue.')
     if notch_in_band and not rds_real and ndr_found and fm_gate and center is not None and _number(nm.get('notch_depth_db'),0)>=2.3:weak(F,'notch',.5,'Measured 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
-    if not rds_real and fm_gate and not opposing and _number(((bandwidth.get('fm_reception') or {}).get('metrics') or {}).get('candidate_excerpts'),0)>=1:
+    if not rds_real and fm_gate and not opposing and not polarity_suspected(phase) and _number(((bandwidth.get('fm_reception') or {}).get('metrics') or {}).get('candidate_excerpts'),0)>=1:
         weak(F,'fm_reception',.35,'Measured stereo-difference noise accompanies FM-like bandwidth.')
     if am_gate and not rds_real and any(v.get('nominal_hz') in (9000,10000) and _number(v.get('frames'),0)>=2 and _number(v.get('persistence_percent'),0)>=45 and _number(v.get('prominence_db'),0)>=12 for v in features):
         weak(A,'am_whistle',.35,'Weak recurring AM-compatible whistle/filter candidate.')
@@ -1291,7 +1304,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         and not any(c['points']<0 and c['test']=='bandwidth' for c in contributions[F]))
     if fm_filter_lead:
         context.append('A very steep, repeatable earlier filter earns a tentative FM lead. A prior encoder or other low-pass filter remains possible; no independent reception signature is established.')
-    fm_independent=bool(fm_verified or any(c['points']>=.75 and c['test'] in ('pilot','rds','pilot_notch') for c in contributions[F]) or
+    fm_independent=bool(fm_verified or any(c['points']>=.75 and c['test'] in ('pilot','rds','pilot_notch') and 'native-rate excerpts' not in c['reason'] for c in contributions[F]) or
                         (fm_gate and any(c['points']>=.75 and c['test']=='fm_reception' for c in contributions[F])))
     if not fm_independent and not fm_filter_lead and any(c['test']=='bandwidth' and c['points']>0 for c in contributions[F]):
         context.append('FM-compatible bandwidth remains a measured possibility; no independent broadcast fingerprint qualifies for the headline.')
@@ -1385,7 +1398,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
             return pts>=.30 and (has(stage,('mechanical_rotation','alignment','wow','treble'),.3) or has(stage,('dropouts',),.8)) and not (transport.get('nonstandard') and not has(stage,('alignment','wow','treble','dropouts'),.3) and (has(stage,('mechanical_rotation',),.01) or texture.get('measured_rpm') or event.get('measured_rpm')))
         if stage=='FM radio':
-            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead)
+            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (faint_trace and fm_gate and pts>=1.5)
         if stage=='AM radio':return pts>=1.0 and am_independent
         if stage=='Digital source':
             # Clean floors and stable notes alone are not proof of digital production.
