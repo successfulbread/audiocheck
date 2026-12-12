@@ -523,6 +523,12 @@ def analog_html(item,include_scores=True, origin=None, tests=None, sections_out=
         return markup
     surf=(d.get('surface') or {}).get('sections',[])
     out+=section('crackle','Surface crackle and pops',f'{components.get("crackle") or "Unavailable"}. Sharp, irregular clicks and crackly quiet passages favour disc surface wear; percussion, clipping and digital glitches can imitate them. Counts below use the stronger channel in each excerpt.',table(('Excerpt start','Channel','Active 0.5 s frames','Crackly frames','Quiet crackly frames','Upper-band quiet impulses','Click candidates','Quiet clicks','Irregular','Granular impulses','Quiet granular impulses','Granular channel'),[(timestamp(v.get('start')),v.get('channel') or 'Unknown',v.get('frames'),v.get('crackly_frames'),v.get('quiet_frames'),v.get('upper_band_quiet_frames',0),v.get('clicks'),v.get('quiet_clicks'),'Yes' if v.get('irregular') else 'No',v.get('granular_events'),v.get('granular_quiet_events'),v.get('granular_channel')) for v in surf]),components.get('crackle') or 'Not measurable')
+    scan=d.get('surface_scan') or {}
+    if scan and (tests is None or 'crackle' in tests):
+        scan_markup=table(('Block start','Seconds','Broadband impulses','Quiet impulses','Quiet off-onset impulses','Granular frames'),[(timestamp(v.get('start')),v.get('duration_seconds'),v.get('granular_events'),v.get('granular_quiet_events'),v.get('quiet_off_onset_events'),v.get('granular_frames')) for v in scan.get('sections',[])])
+        extra=heading('Full-recording surface scan',f"{scan.get('tested_seconds',0):.1f} seconds screened in non-overlapping blocks. Quiet impulses are candidates, not confirmed scratches. Not counted again as excerpt or rotation evidence.",scan_markup)
+        out+=extra
+        if sections_out is not None and origin is not None and 'crackle' in sections_out:sections_out['crackle']+=extra
     hs=(d.get('hiss') or {}).get('sections',[])
     readings=[r for v in hs for r in v.get('quiet_readings',[])]
     out+=section('hiss','Hiss and noise-floor variation',

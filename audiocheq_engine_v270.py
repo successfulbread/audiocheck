@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.1 BETA: measured origin evidence.
+"""AudioCheQ v3.6.2 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -20,7 +20,7 @@ from scipy import ndimage, signal, integrate
 from rhythm_screen import onset_profile, event_features, fit_screen, beat_match
 from periodic_clicks import apply as apply_periodic_clicks, blocks_physical_timing
 from refinement345 import faint_pilot_scan, apply_faint_pilot, polarity_suspected, waveform_fingerprints, summarize_shapes, observed_timing_clusters
-from granular_crackle import measure_crackle
+from granular_crackle import measure_crackle, scan_surface
 from calibration_evidence import under_music_floor, prior_filter_history, upper_band_character
 from digital_precision import measure_precision, repeated_waveforms, summarize as summarize_precision
 from evidence_policy import validate_click_rotation, harmonic_ratio
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.1 BETA"
+ANALYZER_VERSION = "3.6.2 BETA"
 NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2497,6 +2497,19 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     stereo = _stereo_format(analyzed, metadata['channels'])
     analog_data=consolidate_analog(analyzed,analyzed_intervals)
     analog_data["quiet_tail"]=summarize_quiet(analyzed,analyzed_intervals)
+    # Independent bounded surface-only scan, not extra RPM or tape votes.
+    # Do not repeat it when rotation already has a high-confidence fit.
+    if rotation.get('certainty')!='High':
+        scan=guarded('full recording surface scan',lambda:scan_surface(path,metadata['duration'],_decode_window,metadata['input_rate'],_bandwidth_window,onset_profile),{})
+        if scan:
+            analog_data['surface_scan']=scan
+            surface.setdefault('metrics',{})['full_surface_scan']=scan
+            if scan.get('grade',0)>=2:
+                detail=(f"Full-recording scan: {scan['events']} short broadband impulses, {scan['quiet_events']} in qualifying quiet passages across {scan['qualified_sections']} independent blocks, {scan['off_onset_quiet_events']} away from detected musical onsets, and {scan['granular_frames']} granular half-second frames. Tested {scan['tested_seconds']:.1f} seconds. Compatible with disc surface noise; other impulsive interference remains possible.")
+                # Preserve the original excerpt grade for rotation and fusion.
+                # Full-file crackle gets its own single contribution in fusion.
+                surface['detail']+=' '+detail
+
     # Save the actual fitted click positions, not hypothetical revolution ticks.
     click_matches=[]; candidate_rows=[]; trials=[]
     for w,(start,duration) in zip(analyzed,analyzed_intervals):
@@ -2732,6 +2745,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         pilot['metrics']['shifted_origin_support']=shifted_support
         pilot['detail']+=' Origin assessment retains this as tentative FM evidence with measured tape-compatible or separate timing support; not a verified pilot.'
     timings['Origin fusion']=time.perf_counter()-score_started
+    # Display the graded scan separately after rotation and origin fusion.
+    surface_grade=(source.get('metrics') or {}).get('surface_scan_grade',0)
+    if surface_grade>=2 and surface.get('certainty') not in ('High','Possible'):
+        surface.update(result='Disc-like granular crackle',certainty='Possible' if surface_grade>=3 else 'Tentative')
     # Keep weak/ambiguous candidate guesses out of the origin scoring itself.
     # Once vinyl has independent support, give the best available nominal RPM.
     had_click_fit=bool(rotation.get('click_matches'))

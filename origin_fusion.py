@@ -1293,6 +1293,27 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 else:
                     c['points']=min(c['points']*.55,2.5)
                     c['reason']+=' Uncorroborated impulsive texture is not uniquely disc noise.'
+    # Independent full-file surface screening replaces the discounted
+    # excerpt crackle contribution; never sum two votes for the same clicks.
+    scan=analog.get('surface_scan') or {}
+    surface_grade=int(_number(scan.get('grade'),0))
+    if precision.get('music_dominated_clicks'):
+        surface_grade=min(surface_grade,2)
+    # Impulsive reception noise and a repetitive noise envelope can be
+    # correlated artifacts of one broadcast, not independent evidence of a
+    # disc. Preserve prior physical signatures and all measured raw counts.
+    if fm_verified and 2<=surface_grade<=3 and not (valid_rotation or strong_disc or disc_resonance or quiet_disc_specific):
+        surface_grade=1
+        context.append('Full-recording impulses remain visible, but moderate crackle without an independent physical disc signature may reflect FM reception noise; no extra record-origin credit.')
+    scanned_disc=bool(surface_grade>=3)
+    if surface_grade>=2:
+        target={2:1.5,3:2.5,4:3.6}[min(4,surface_grade)]
+        raw=target/TEST_SCALE[(V,'crackle')]
+        old=[c for c in contributions[V] if c['test']=='crackle' and c['points']>0]
+        if sum(c['points'] for c in old)<raw:
+            contributions[V][:]=[c for c in contributions[V] if c not in old]
+            add(V,raw,f"Full-recording surface screen: {scan.get('events',0)} short broadband impulses; {scan.get('quiet_events',0)} in qualifying quiet passages across {scan.get('qualified_sections',0)} independent blocks; {scan.get('off_onset_quiet_events',0)} away from musical onsets; {scan.get('granular_frames',0)} granular half-second frames. One graded surface contribution replaces overlapping excerpt crackle; no separate RPM claim. Other impulsive interference or added crackle remains possible.", 'support',test='crackle')
+        if scanned_disc:quiet_disc_lead=True;quiet_disc_specific=True
     # Hiss is shared by receivers, tape, records and electronic equipment.
     # Preserve useful hiss weighting when separately measured physical clues
     # corroborate it; otherwise cap the diagnostic contribution and do not
@@ -1420,6 +1441,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # production or storage. One maximum contradiction, never a stack.
     digital_conflicts=[]
     if valid_rotation or strong_disc:digital_conflicts.append((4.,'Validated disc rotation'))
+    elif scanned_disc:digital_conflicts.append((2. if surface_grade>=4 else 1.5,'Distributed short broadband impulses and granular crackle in qualifying quiet passages'))
     elif disc_crackle:digital_conflicts.append((2.,'Measured disc-like crackle'))
     if tape_specific:digital_conflicts.append((4.,'Corroborated tape-head and transport defects'))
     elif variable:digital_conflicts.append((2.,'Variable tape-compatible channel timing'))
@@ -1533,6 +1555,17 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         and tv_relative is not None and tv_relative>=-85))
     def digital_path_support():
         return has(D,('digital_highs','digital_filter','digital_floor','digital_stereo','digital_stability'),.65)
+    # Distinguish separate physical measurements from a family total: treble
+    # loss and generic dropouts are one observation type, not two.
+    tape_groups=[]
+    if (variable>=2 or fixed>=2 or coherent_micro) and has(T,('alignment',),.65):tape_groups.append('channel timing')
+    if wobble_good and not corroborated_wow and has(T,('wow',),.65) and not (valid_rotation and wobble_rate<=1.45):tape_groups.append('technical pitch variation')
+    if len(treble_events)>=2 and has(T,('treble',),.65):tape_groups.append('treble contact loss')
+    if (transport.get('pitch_match') or transport.get('drift') or transport.get('periodic_treble_losses')) and has(T,('mechanical_rotation',),.75) and not transport.get('tempo_related'):
+        # Do not reuse the same pitch or treble-loss observation.
+        if transport.get('drift') and not transport.get('pitch_match') and not transport.get('periodic_treble_losses'):tape_groups.append('changing mechanical period')
+    tape_corroborated=bool(len(tape_groups)>=2 and scores[T]>=1.5 and not (valid_rotation and len(tape_groups)<3))
+    tape_clear=bool(len(tape_groups)>=3 and variable>=2 and scores[T]>=4.5 and not valid_rotation and wow.get('certainty') in CONFIRMED)
     def likely_support(stage):
         pts=scores[stage]; multi=meaningful_families(stage)>=2
         if stage==TV:return bool(scores[TV]>=1.5 and tv_likely)
@@ -1541,7 +1574,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if stage==V:return bool(pts>=LIKELY_POINTS and (disc_motion or quiet_disc_specific or (disc_resonance and multi and has(V,('crackle',),.5))))
         if stage==T:
             transport_families={c.get('family') for c in contributions[T] if c['points']>=.35 and c['test'] in ('alignment','wow','treble','mechanical_rotation','tape_corroboration')}
-            return bool(pts>=LIKELY_POINTS and ((multi and has(T,('alignment','wow','treble','tape_corroboration'),.65))
+            return tape_corroborated or bool(pts>=LIKELY_POINTS and ((multi and has(T,('alignment','wow','treble','tape_corroboration'),.65))
                 or (multi and len(transport_families)>=2)
                 or (variable>=2 and has(T,('alignment',),2.5))
                 or (multi and dropout_transport and has(T,('mechanical_rotation',),1.))
@@ -1577,7 +1610,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         pts=scores[stage]
         if stage=='Vinyl / Record':
             if quiet_side_lead and pts>=.9 and pts>=max(scores[T],scores[D])+.25:return True
-            return pts>=.30 and ((pts>=.75 and has(V,('crackle',),.5) and quiet_imp>=2 and quiet_frames>=1 and not precision.get('music_dominated_clicks') and not tape_specific) or (quiet_disc_lead and has(stage,('crackle',),.5)) or disc_motion or (disc_resonance and has(stage,('rumble',),.6)) or (has(stage,('crackle',),.5) and has(stage,('rumble','rotation'),.25)))
+            return (surface_grade>=2 and pts>=.75 and has(V,('crackle',),.75)) or (pts>=.30 and ((pts>=.75 and has(V,('crackle',),.5) and quiet_imp>=2 and quiet_frames>=1 and not precision.get('music_dominated_clicks') and not tape_specific) or (quiet_disc_lead and has(stage,('crackle',),.5)) or disc_motion or (disc_resonance and has(stage,('rumble',),.6)) or (has(stage,('crackle',),.5) and has(stage,('rumble','rotation'),.25))))
         if stage=='Cassette / Tape':
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
             return pts>=.30 and (has(stage,('mechanical_rotation','alignment','wow','treble'),.3) or (not quiet_disc_lead and has(stage,('dropouts',),.4))) and not (transport.get('nonstandard') and not has(stage,('alignment','wow','treble','dropouts'),.3) and (has(stage,('mechanical_rotation',),.01) or texture.get('measured_rpm') or event.get('measured_rpm')))
@@ -1620,9 +1653,9 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if x in media and primary in media:
                 # Two analogue media need evidence not already explained by a single noisy transfer.
                 tape_specific=has('Cassette / Tape',('alignment','wow','treble'),1.5) and sum(v['positive']>0 for v in buckets['Cassette / Tape'].values())>=2
-                disc_specific=valid_rotation or (disc_crackle and has('Vinyl / Record',('rotation','rumble'),.75))
+                disc_specific=valid_rotation or scanned_disc or (disc_crackle and has('Vinyl / Record',('rotation','rumble'),.75))
                 if not (tape_specific and disc_specific):continue
-            if primary=='Digital source' and x in media and not (valid_rotation or disc_crackle or physical_tape):continue
+            if primary=='Digital source' and x in media and not (valid_rotation or disc_crackle or scanned_disc or physical_tape):continue
             selected.append(x)
     # The additional low-fidelity tier is deliberately separate from weighted
     # physical scores. It may add a tentative lead only if the category has no
@@ -1700,6 +1733,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     context.extend(origin_selection_notes)
     def stage_certainty(stage):
         if stage in tentative_only:return 'Tentative'
+        if stage==T and tape_clear:return 'Clear'
         if stage==D and not digital_path_support():return 'Tentative'
         if stage==TV:return 'Likely' if tv_likely else 'Tentative'
         specific=any(c['strength']=='specific' and c['points']>0 for c in contributions[stage])
@@ -1764,4 +1798,4 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
     return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}

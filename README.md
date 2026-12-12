@@ -1,3 +1,7 @@
+# v3.6.2 BETA - full-recording surface evidence and corroborated tape
+
+Graded quiet-passage crackle, single-count surface scoring, stronger tape confidence, and broadcast-aware safeguards. See CALIBRATION_V362.md. Install all matching update files.
+
 # v3.6.1 BETA - corroborated tape, dual origins and score chart
 
 Improved small channel-delay/noise/timing corroboration, dual tentative FM leads, bounded digital-only deductions and an Origins diverging score chart. See CALIBRATION_V361.md. Install all matching update files.
