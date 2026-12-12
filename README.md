@@ -1,3 +1,7 @@
+# v3.6.1 BETA - corroborated tape, dual origins and score chart
+
+Improved small channel-delay/noise/timing corroboration, dual tentative FM leads, bounded digital-only deductions and an Origins diverging score chart. See CALIBRATION_V361.md. Install all matching update files.
+
 # v3.6.0 BETA — balanced counter-evidence
 
 Measured quiet-tail checks, capped cross-medium deductions, bounded digital-only conflicts, moderated AM stereo scoring and additional tentative routes. See CALIBRATION_V360.md. Install all matching update files including counter_evidence.py.

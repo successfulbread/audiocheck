@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.0 BETA - upload-only interface; refined electrical hum evidence."""
+"""AudioCheQ v3.6.1 BETA - upload-only interface; refined electrical hum evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.6.0 BETA"
+APP_VERSION = "3.6.1 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -137,6 +137,12 @@ html, body, .stApp{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-ser
 .ac-tag-field{display:grid;grid-template-columns:minmax(70px,115px) minmax(0,1fr);gap:4px 8px;padding:6px 5px;border-bottom:1px solid #B7C5CF;font-size:.78rem;overflow-wrap:anywhere;}
 .ac-tag-field small{grid-column:2;}
 .ac-source-scores{font-size:.79rem;line-height:1.5;margin:11px 0;}
+.ac-score-key,.ac-score-label,.ac-score-values{display:flex;justify-content:space-between;gap:8px;}
+.ac-score-key{font-size:.72rem;margin:6px 0;}
+.ac-score-minus{color:#B64F53}.ac-score-plus{color:#25815F}
+.ac-score-row{margin:6px 0}.ac-score-row svg{display:block;width:100%;height:14px;}
+.ac-score-values{font-size:.69rem;line-height:1.2;font-variant-numeric:tabular-nums;}
+.ac-score-label strong{font-variant-numeric:tabular-nums;}
 .ac-card.ac-feature{padding:19px 21px;}
 .ac-origin-summary{margin-top:10px;padding:11px 13px;border-radius:12px;border:1px solid #B7C5CF;line-height:1.5;font-size:.85rem;}
 .ac-confidence{display:inline-flex;gap:6px;align-items:baseline;font-weight:850;font-size:1.45rem;margin:6px 0 4px;}
@@ -363,7 +369,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.0 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.1 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1051,14 +1057,14 @@ def card(label, item, key=None, evidence_plots=None):
                             'alt="Measured evidence from the uploaded file" '
                             f'src="data:image/png;base64,{img}" /><figcaption>{caption}</figcaption></figure>')
     if key=='Likely audio source':
-        from evidence_ui import origin_details, origin_totals
+        from evidence_ui import origin_details, origin_totals, origin_score_chart
         # Keep outcome indicators, the result and numerical scores above Why. Retain all
         # explanatory text and measurements inside the same disclosure.
         detail_html = origin_summary + quick_html + detail_html
         detail_html += origin_details(item,frequency_graphs=graph_html)+origin_totals(item)
         quick_html=''
         scores=m.get('clue_scores') or {}
-        origin_summary=('<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>') if scores else ''
+        origin_summary=origin_score_chart(item)
     else:
         detail_html += graph_html
     if key!='Likely audio source':

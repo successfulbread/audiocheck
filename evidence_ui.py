@@ -713,7 +713,7 @@ TESTS={
  'digital_stability':('Stable measured reference pitch','Up to 2 digital points for exceptionally stable tracked technical references in multiple excerpts; missing wow measurements do not qualify.'),
  'digital_stereo':('Distinct stereo mix','Up to 1 digital point for low measured cross-channel correlation across multiple bands and balanced channels; this is not a direct crosstalk test.'),
  'digital_filter':('Sharp upper-band filtering','Up to 2 digital points for repeatable steep upper-band filtering in lossless audio; a codec setting or sample-rate limit alone does not qualify. Combined spectral points are capped at 3.'),
- 'digital_conflict':('Digital-origin contradictions','Strong disc, tape or broadcast signatures weaken an exclusively digital-original interpretation, but do not negate digital storage or a later digital transfer.'),
+ 'digital_conflict':('Digital-origin contradictions','Distinct physical or broadcast signatures, or corroborated weaker analogue-compatible measurements, weigh against a direct digital-only path. They do not negate digital production or storage.'),
  'fallback':('Digital fallback','No distinctive evidence means origin undetermined, not a digital master.'),
 }
 SOURCES=('Vinyl / Record','Cassette / Tape','FM radio','AM radio','TV / Video signal','Digital source')
@@ -847,6 +847,32 @@ def origin_details(item, frequency_graphs=""):
             ('Bass side / mid (40–150 Hz)',f(m.get('bass_side_mid_db'),1)+' dB' if m.get('bass_side_mid_db') is not None else 'Unavailable')])
         out+=origin_group('Additional signal checks',data+'<p>'+esc(quality.get('detail') or quality.get('result') or '')+'</p><p>Descriptive measurements only; no additional origin points.</p>')
     return out
+
+def origin_score_chart(item):
+    """Diverging applied-support chart, with common scale and explicit net."""
+    totals=(item.get('metrics') or {}).get('clue_scores') or {}
+    if not totals:return ''
+    contributions=item.get('score_contributions') or {}
+    rows=[]
+    for name,net in sorted(totals.items(),key=lambda kv:-kv[1]):
+        entries=contributions.get(name,[])
+        pos=round(sum(e['points'] for e in entries if e['points']>0),2)
+        neg=round(-sum(e['points'] for e in entries if e['points']<0),2)
+        # Legacy saved analyses may have only net totals. Do not invent a breakdown.
+        known=abs(pos-neg-net)<.011
+        rows.append((name,float(net),pos if known else max(0.,net),neg if known else max(0.,-net),known))
+    scale=max(1.,max(max(p,n) for _,_,p,n,_ in rows))
+    out=['<div class="ac-source-scores"><strong>All origin scores:</strong><div class="ac-score-key"><span class="ac-score-minus">Deductions (−)</span><span class="ac-score-plus">Support (+)</span></div>']
+    for name,net,pos,neg,known in rows:
+        label=f'{name}: support +{pos:.2f}, deductions −{neg:.2f}, net {net:+.2f}' if known else f'{name}: net {net:+.2f}; breakdown unavailable'
+        l=154*neg/scale;r=154*pos/scale
+        out.append('<div class="ac-score-row"><div class="ac-score-label"><span>'+esc(name)+'</span><strong>'+f'{net:+.2f}'+'</strong></div>')
+        out.append('<svg viewBox="0 0 320 14" width="100%" role="img" aria-label="'+esc(label)+'"><path d="M160 0 V14" stroke="currentColor" stroke-width="0.7" fill="none"/>')
+        if l:out.append(f'<path d="M{160-l:.3f} 2 H160 V12 H{160-l:.3f} Z" fill="'+('#B64F53' if known else '#84929E')+'"/>')
+        if r:out.append(f'<path d="M160 2 H{160+r:.3f} V12 H160 Z" fill="'+('#25815F' if known else '#84929E')+'"/>')
+        out.append('</svg><div class="ac-score-values">'+(f'<span>−{neg:.2f}</span><span>+{pos:.2f}</span>' if known else '<span>Net only</span>')+'</div></div>')
+    return ''.join(out)+'</div>'
+
 
 def origin_totals(item):
     contrib=item.get('score_contributions') or {}; totals=(item.get('metrics') or {}).get('clue_scores') or {}
