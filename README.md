@@ -1,3 +1,7 @@
+# v3.5.9 BETA — quiet disc texture and Origins layout
+
+Tentative vinyl lead from bounded quiet stereo-difference impulse texture and measured hiss; outcome indicators restored above Why. See CALIBRATION_V359.md. Install all matching update files.
+
 # v3.5.8 BETA — FM screening and cleaner result cards
 
 Full-duration bounded faint-pilot scan, wider search with competing-peak checks, tentative FM classification for pronounced cutoff plus qualified notch, Origins discussion moved under Why, and electrical mains-frequency country table restored. See CALIBRATION_V358.md. Install all matching update files.

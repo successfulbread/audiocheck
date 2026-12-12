@@ -1352,6 +1352,26 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if c['test']=='bandwidth' and c['points']>0:
                 c['points']=min(c['points'],1.0)
                 c['reason']+=' Restricted mono bandwidth alone cannot establish AM reception.'
+    # A quiet stereo-difference impulse cluster can survive in a nearly
+    # mono disc transfer even when the full crackle test is unqualified.
+    # This is weak supporting texture, not an independent rotation or a
+    # confirmed crackle finding; keep it in the existing surface budget.
+    stereo_corr=_number((stereo.get('metrics') or {}).get('stereo_median_corr'),
+                        _number((stereo.get('metrics') or {}).get('median_correlation'),0))
+    quiet_side_sections=[v for v in (analog.get('surface') or {}).get('sections',[])
+        if v.get('granular_channel')=='L-R'
+        and _number(v.get('granular_quiet_events'),0)>=4
+        and _number(v.get('granular_quiet_frames'),0)>=1
+        and _number(v.get('granular_quiet_seconds'),0)>=2
+        and _number(v.get('granular_quiet_median_dbfs'),-150)>=-78]
+    quiet_side_lead=bool(quiet_side_sections and stereo_corr>=.95
+        and not precision.get('music_dominated_clicks') and not alignment_supported
+        and not (dropout_transport and len(tape_families)>=2)
+        and not any(c['test']=='crackle' and c['points']>0 for c in contributions[V])
+        and any(c['test']=='hiss' and c['points']>=1 for c in contributions[V]))
+    if quiet_side_lead:
+        n_events=sum(v['granular_quiet_events'] for v in quiet_side_sections)
+        add(V,.5,f'{n_events} short broadband impulses in quiet stereo-difference passages of a nearly mono signal. Weak disc-compatible texture; other noise or encoding artifacts can imitate it.', 'weak',test='crackle')
     buckets=balance_evidence(contributions)
     scores={name:round(sum(e['points'] for e in entries),2) for name,entries in contributions.items()}
     evidence={name:[e['reason'] for e in entries if e['points']>0] for name,entries in contributions.items()}
@@ -1478,6 +1498,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         # format-only evidence, or a codec-compatible cutoff alone.
         pts=scores[stage]
         if stage=='Vinyl / Record':
+            if quiet_side_lead and pts>=.9 and pts>=max(scores[T],scores[D])+.25:return True
             return pts>=.30 and ((quiet_disc_lead and has(stage,('crackle',),.5)) or disc_motion or (disc_resonance and has(stage,('rumble',),.6)) or (has(stage,('crackle',),.5) and has(stage,('rumble','rotation'),.25)))
         if stage=='Cassette / Tape':
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
