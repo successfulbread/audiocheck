@@ -1328,11 +1328,23 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         and declared is not None and observed is not None and declared-observed>=2.
         and not response.get('sample_rate_limited') and not fp.get('adaptive_codec_candidate') and not fp.get('reference_matches')
         and not any(c['points']<0 and c['test']=='bandwidth' for c in contributions[F]))
+    # A repeated, pronounced notch accompanying a very steep FM-range edge
+    # is a useful combined filtering clue, even when encoder provenance is
+    # unavailable. Neither proves reception; this route is tentative only.
+    fm_combined_filter_lead=bool(not fm_verified and fm_gate and 14.5<=fm_cut<=16.0
+        and fm_drop>=45 and n_response>=2 and _number(response.get('sharp_sections'),0)==n_response
+        and not response.get('sample_rate_limited') and not fp.get('adaptive_codec_candidate')
+        and not fp.get('reference_matches') and fm_codec_category not in ('encoder_match','codec_adaptive')
+        and ndr_found and notch_in_band and _number(notch_metrics.get('notch_depth_db'),0)>=5
+        and any(c['test']=='notch' and c['points']>0 for c in contributions[F])
+        and not any(c['test']=='bandwidth' and c['points']<0 for c in contributions[F]))
+    if fm_combined_filter_lead:
+        context.append('A pronounced repeated FM-range cutoff and qualified 10 kHz-region dip support tentative FM-compatible filtering. The clues may share a filtering cause; reception and the pilot are unconfirmed.')
     if fm_filter_lead:
         context.append('A very steep, repeatable earlier filter earns a tentative FM lead. A prior encoder or other low-pass filter remains possible; no independent reception signature is established.')
     fm_independent=bool(fm_verified or any(c['points']>=.75 and c['test'] in ('pilot','rds','pilot_notch') and 'native-rate excerpts' not in c['reason'] for c in contributions[F]) or
                         (fm_gate and any(c['points']>=.75 and c['test']=='fm_reception' for c in contributions[F])))
-    if not fm_independent and not fm_filter_lead and any(c['test']=='bandwidth' and c['points']>0 for c in contributions[F]):
+    if not fm_independent and not fm_filter_lead and not fm_combined_filter_lead and any(c['test']=='bandwidth' and c['points']>0 for c in contributions[F]):
         context.append('FM-compatible bandwidth remains a measured possibility; no independent broadcast fingerprint qualifies for the headline.')
     am_independent=bool(am_gate and not fm_verified and any(c['points']>=.75 and c['test'] in ('am_whistle','am_stereo') for c in contributions[A]))
     if not am_independent:
@@ -1471,7 +1483,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
             return pts>=.30 and (has(stage,('mechanical_rotation','alignment','wow','treble'),.3) or (not quiet_disc_lead and has(stage,('dropouts',),.4))) and not (transport.get('nonstandard') and not has(stage,('alignment','wow','treble','dropouts'),.3) and (has(stage,('mechanical_rotation',),.01) or texture.get('measured_rpm') or event.get('measured_rpm')))
         if stage=='FM radio':
-            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (faint_trace and fm_gate and pts>=1.5)
+            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (pts>=1.5 and fm_combined_filter_lead) or (faint_trace and fm_gate and pts>=1.5)
         if stage=='AM radio':return pts>=1.0 and am_independent
         if stage=='Digital source':
             # Clean floors and stable notes alone are not proof of digital production.
@@ -1639,4 +1651,4 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
     return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}

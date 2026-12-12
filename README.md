@@ -1,3 +1,7 @@
+# v3.5.8 BETA — FM screening and cleaner result cards
+
+Full-duration bounded faint-pilot scan, wider search with competing-peak checks, tentative FM classification for pronounced cutoff plus qualified notch, Origins discussion moved under Why, and electrical mains-frequency country table restored. See CALIBRATION_V358.md. Install all matching update files.
+
 # v3.5.7 BETA — origin confidence and competing hypotheses
 
 Individual stage confidence, near-tied alternative media, and more decisive corroborated origin findings. See CALIBRATION_V357.md. Install all matching update files, including `origin_fusion.py` and `evidence_ui.py`.

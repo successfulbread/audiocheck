@@ -1,4 +1,4 @@
-"""AudioCheQ v3.5.7 BETA - upload-only interface; refined electrical hum evidence."""
+"""AudioCheQ v3.5.8 BETA - upload-only interface; refined electrical hum evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.5.7 BETA"
+APP_VERSION = "3.5.8 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -363,7 +363,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.7 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.8 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -960,9 +960,6 @@ def card(label, item, key=None, evidence_plots=None):
         origin_summary+='<div class="ac-origin-summary"><strong>FM-compatible filtering — reception unconfirmed.</strong> Encoding or another low-pass filter can produce this pattern.</div>'
     if key=='Likely audio source' and item.get('origin_selection_notes'):
         origin_summary+='<div class="ac-origin-summary">'+html.escape(' '.join(item['origin_selection_notes']))+'</div>'
-    if key=='Likely audio source' and item.get('evidence_buckets'):
-        scores=m.get('clue_scores') or {}
-        origin_summary+='<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name.replace("Cassette / Tape","Tape")} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>'
     if key=='Likely audio source' and item.get('supported_stages'):
         from evidence_ui import origins_html
         origin_summary += origins_html(item)
@@ -1016,6 +1013,13 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import fingerprint_html
         data=item.get('spectral_fingerprints') or item
         detail_html += fingerprint_html(data,'electrical' if key=='Likely power system' else 'broadcast' if key=='Broadcast fingerprints' else 'other')
+    if key=='Likely power system':
+        from evidence_ui import table
+        detail_html += ('<div class="ac-measure-head">Mains frequency by country / region</div>'
+            +table(('Frequency','Country and regional examples'),[
+                ('50 Hz — Europe / Asia','United Kingdom, Ireland, France, Germany, Spain, Italy, Portugal, Netherlands, Belgium, Switzerland, Austria, Poland, Sweden, Norway, Finland, Russia, Ukraine; China, India, Pakistan, Vietnam, eastern Japan (Tokyo); Australia, New Zealand, South Africa, Egypt, Argentina, Chile.'),
+                ('60 Hz — Americas / parts of Asia','United States, Canada, Mexico, Brazil, Colombia, Venezuela, Peru, Ecuador, Costa Rica, Guatemala, Panama, Dominican Republic; South Korea, Taiwan, Philippines, western Japan (Osaka).')])
+            +'<p>Examples, not exhaustive. Japan uses both frequencies. Local exceptions exist; hum may have been introduced during copying or digitization and does not establish the artist\'s location.</p>')
     if key=='Playback speed':
         from evidence_ui import speed_html
         detail_html += speed_html(item)
@@ -1048,7 +1052,13 @@ def card(label, item, key=None, evidence_plots=None):
                             f'src="data:image/png;base64,{img}" /><figcaption>{caption}</figcaption></figure>')
     if key=='Likely audio source':
         from evidence_ui import origin_details, origin_totals
+        # Keep only the result and numerical scores above Why. Retain all
+        # explanatory text and measurements inside the same disclosure.
+        detail_html = options_html + origin_summary + quick_html + detail_html
         detail_html += origin_details(item,frequency_graphs=graph_html)+origin_totals(item)
+        options_html=quick_html=''
+        scores=m.get('clue_scores') or {}
+        origin_summary=('<div class="ac-source-scores"><strong>All origin scores:</strong> '+html.escape(' · '.join(f'{name} {score:+.2f}' for name,score in sorted(scores.items(),key=lambda row:-row[1])))+'</div>') if scores else ''
     else:
         detail_html += graph_html
     if key!='Likely audio source':
@@ -1076,7 +1086,7 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Musical tempo' and item.get('main_note'):
         rpm_graph='<p>'+html.escape(item['main_note'])+'</p>'
         if m.get('rpm_tempo_relation'):rpm_graph+='<p>'+html.escape(m['rpm_tempo_relation'])+'; check for rhythmic interference.</p>'
-    disclosure='Evidence and measured audio characteristics' if key=='Likely audio source' else 'Why?'
+    disclosure='Why?'
     origin_class=' ac-origin' if key=='Likely audio source' else ''
     return (f'<section class="ac-card {cls}{origin_class}">'
             f'<div class="ac-top"><span class="ac-icon">{icon}</span>'

@@ -5,50 +5,67 @@ from scipy import signal
 
 
 def faint_pilot_scan(path, metadata, command):
-    """Native-rate, separated excerpt spectra; avoid resampling artifacts.
+    """Native-rate full-duration screening in bounded batches of 4 s frames.
 
-    At most 6 x 8 seconds, 2 four-second frames per excerpt. The low-level
-    trace is explicitly not a verified FM pilot or a playback-speed reference.
+    A persistent low-level line is only a weak clue, never a verified pilot
+    or speed reference. Compare with equally wide neighboring control bands.
     """
-    fs=int(metadata['input_rate']); duration=float(metadata['duration'])
+    fs=int(metadata['input_rate']); duration=min(300.,float(metadata['duration']))
     if fs<40000 or fs>192000 or duration<12:return {}
     nchan=min(int(metadata.get('channels',2)),2)
-    width=min(8.,duration/3); starts=np.linspace(0,duration-width, min(6,max(3,int(duration//width))))
-    n=int(fs*min(4.,width/2)); taper=np.hanning(n); freq=np.fft.rfftfreq(n,1/fs)
-    ix=np.where((freq>=18930)&(freq<=19070))[0]; f=freq[ix]; target=np.where(abs(f-19000)<=4)[0]
+    n=4*fs; taper=np.hanning(n); scale=2/taper.sum()**2
+    freq=np.fft.rfftfreq(n,1/fs)
+    ix=np.where((freq>=18840)&(freq<=19160))[0]; f=freq[ix]
+    target=np.where(abs(f-19000)<=25)[0]
+    controls=[abs(f-c)<=25 for c in (18875,18935,19065,19125)]
     if len(target)<3:return {}
-    records=[]
-    for start in starts:
+    records=[]; tested=0; local_count=[0]*nchan
+    # Decode bounded 24-second batches, not the entire file in memory.
+    for start in range(0,int(duration//4)*4,24):
+        width=min(24.,duration-start)
         p=command(['ffmpeg','-nostdin','-v','error','-ss',f'{start:.3f}','-i',str(path),'-t',f'{width:.3f}','-map','0:a:0','-vn','-ac',str(nchan),'-f','f32le','-acodec','pcm_f32le','pipe:1'],timeout=25)
         x=np.frombuffer(p.stdout,dtype='<f4'); x=x[:len(x)//nchan*nchan].reshape(-1,nchan)
-        for ch in range(nchan):
-            spectra=[abs(np.fft.rfft(x[i:i+n,ch].astype(float)*taper)[ix])**2*2/taper.sum()**2 for i in range(0,len(x)-n+1,n)]
-            if not spectra:continue
-            pwr=np.mean(spectra,axis=0); j=target[np.argmax(pwr[target])]; hz=float(f[j]);
-            near=(abs(f-hz)>=5)&(abs(f-hz)<=50)
-            level=10*np.log10(max(float(pwr[j]),1e-30)); prom=level-10*np.log10(max(float(np.median(pwr[near])),1e-30))
-            # Compare with neighbouring equally wide search bands, not merely a low median floor.
-            rivals=[float(np.max(pwr[abs(f-c)<=4])) for c in (18950,18970,19030,19050)]
-            isolation=level-10*np.log10(max(float(np.median(rivals)),1e-30))
-            if level>=-150 and prom>=10 and isolation>=3:
-                records.append(dict(start_s=float(start),channel=ch+1,hz=hz,level_dbfs=float(level),prominence_db=float(prom),control_advantage_db=float(isolation)))
+        for i in range(0,len(x)-n+1,n):
+            tested+=1
+            for ch in range(nchan):
+                pwr=abs(np.fft.rfft(x[i:i+n,ch].astype(float)*taper)[ix])**2*scale
+                j=target[np.argmax(pwr[target])]; hz=float(f[j])
+                near=(abs(f-hz)>=5)&(abs(f-hz)<=50)
+                level=10*np.log10(max(float(pwr[j]),1e-30))
+                prom=level-10*np.log10(max(float(np.median(pwr[near])),1e-30))
+                rivals=[float(np.max(pwr[c])) for c in controls]
+                isolation=level-10*np.log10(max(float(np.median(rivals)),1e-30))
+                # A comparable strong control-band peak makes a very faint
+                # trace ambiguous, even if the median spectral floor is low.
+                strongest_control=level-10*np.log10(max(max(rivals),1e-30))
+                if level>=-150 and prom>=10:
+                    local_count[ch]+=1
+                    if isolation>=3 and strongest_control>=-1:
+                        records.append(dict(start_s=float(start+i/fs),channel=ch+1,hz=hz,level_dbfs=float(level),prominence_db=float(prom),control_advantage_db=float(isolation),strongest_control_advantage_db=float(strongest_control)))
     best=[]
     for a in records:
-        rows=[b for b in records if b['channel']==a['channel'] and abs(b['hz']-a['hz'])<=4]
+        rows=[b for b in records if b['channel']==a['channel'] and abs(b['hz']-a['hz'])<=2]
         if len(rows)>len(best):best=rows
-    count=len(best); tested=len(starts)
-    if count<max(3,math.ceil(tested*.67)):return {'tested':tested,'matched':count,'qualified':False,'observations':records}
-    # A very weak MP3 line can be numerical/encoder residue; only a small clue.
-    return {'tested':tested,'matched':count,'qualified':True,'observations':best,'measured_hz':float(np.median([v['hz'] for v in best])), 'level_dbfs':float(np.median([v['level_dbfs'] for v in best])), 'prominence_db':float(np.median([v['prominence_db'] for v in best])), 'control_advantage_db':float(np.median([v['control_advantage_db'] for v in best]))}
+    count=len(best)
+    result={'tested':tested,'matched':count,'qualified':False,'observations':best,'local_prominent_frames':max(local_count,default=0),'search_half_width_hz':25,'frame_seconds':4,'full_duration_scan':True}
+    if count<max(3,math.ceil(tested*.67)):return result
+    result.update(qualified=True,measured_hz=float(np.median([v['hz'] for v in best])),level_dbfs=float(np.median([v['level_dbfs'] for v in best])),prominence_db=float(np.median([v['prominence_db'] for v in best])),control_advantage_db=float(np.median([v['control_advantage_db'] for v in best])))
+    return result
 
 
 def apply_faint_pilot(pilot, result):
     if not result:return pilot
     m=pilot.setdefault('metrics',{}); m['extended_trace_scan']=result
+    if result.get('tested'):
+        m.update(extended_scan_frames=result['tested'], extended_matching_frames=result['matched'],
+                 extended_local_prominent_frames=result.get('local_prominent_frames',0),
+                 extended_search_half_width_hz=result.get('search_half_width_hz',25))
+        if not result.get('qualified'):
+            pilot['detail']=str(pilot.get('detail') or '')+f" Full-duration faint trace check: {result['matched']}/{result['tested']} four-second frames passed the frequency agreement and competing-peak checks; the trace remains unqualified."
     if not result.get('qualified'):return pilot
     if m.get('pilot_tier') not in (None,'unqualified_trace') or pilot.get('certainty') in ('High','Possible'):return pilot
     m.update(pilot_tier='persistent_faint_trace',measured_hz=round(result['measured_hz'],2),prominence_db=round(result['prominence_db'],1),residual_level_dbfs=round(result['level_dbfs'],1),residual_matching_excerpts=result['matched'],sampled_sections=result['tested'],deviation_hz=round(result['measured_hz']-19000,2),residual_channel=result['observations'][0]['channel'] if result.get('observations') else None)
-    pilot.update(result='Tentative persistent 19 kHz trace',certainty='Tentative',detail=f"Native-rate scan: {m['measured_hz']:.2f} Hz, {m['residual_level_dbfs']:.1f} dBFS, {m['prominence_db']:.1f} dB local prominence in {result['matched']}/{result['tested']} separated excerpts. Weak pilot-like evidence only; codec/electronic residue remains plausible. Not a verified pilot or speed reference.")
+    pilot.update(result='Tentative persistent 19 kHz trace',certainty='Tentative',detail=f"Native-rate scan: {m['measured_hz']:.2f} Hz, {m['residual_level_dbfs']:.1f} dBFS, {m['prominence_db']:.1f} dB local prominence in {result['matched']}/{result['tested']} non-overlapping four-second frames across the analyzed recording. Weak pilot-like evidence only; codec/electronic residue remains plausible. Not a verified pilot or speed reference.")
     return pilot
 
 
