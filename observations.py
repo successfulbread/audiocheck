@@ -138,9 +138,9 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         freqs_text = ', '.join(f'{f:.2f} Hz (×{harm})' for harm, f in frequencies[:7]) or 'none passed persistence gates'
         add('Likely power system',
             f'{base} Hz family: {accepted} accepted / {weak} weak distinct harmonic tests '
-            f'across {framecount} analysed ~8 s FFT frames; measured accepted lines: {freqs_text}.')
+            f'across {framecount} independent FFT blocks; measured candidate lines: {freqs_text}.')
     add('Likely power system', spans,
-        'Persistent harmonics require repeated 7–10 dB local prominence and ≥60% of analyzable frames. A 300 Hz harmonic alone cannot distinguish 50 from 60 Hz.',
+        'Likely hum requires a coherent harmonic family in at least two separated excerpts. Within an excerpt, strong peaks require 12 dB prominence, 10 dB isolation, and a common implied fundamental in at least two independent blocks. Weak candidates only favour a family tentatively. The shared 300 Hz harmonic does not distinguish 50 from 60 Hz.',
         sampled_sections=count)
 
     for name, target in [('525-line TV', 15734.26), ('625-line TV', 15625.0)]:
@@ -279,7 +279,7 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         for base in (50,60):
             r=(w.get('mains') or {}).get(base) or {}
             freqs=', '.join(f'{hz:.3f} Hz (×{h})' for h,hz in r.get('freqs',[])) or 'none accepted'
-            add('Likely power system',f'{loc}: {base} Hz family, {r.get("count",0)} strong and {r.get("weak",0)} weak harmonics; accepted lines {freqs}.')
+            add('Likely power system',f'{loc}: {base} Hz family, {r.get("count",0)} coherent and {r.get("weak",0)} weak candidates; measured lines {freqs}.')
         for name,key in [('525-line TV','Radio / TV signals'),('625-line TV','Radio / TV signals'),('FM stereo pilot','FM stereo pilot')]:
             r=(w.get('broadcast') or {}).get(name)
             if r:

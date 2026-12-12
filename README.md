@@ -1,3 +1,7 @@
+# v3.5.3 BETA — electrical hum refinement
+
+Upload-only release. Revised 50/60 Hz confidence and 40–310 Hz spectrogram; tentative regional preferences are not speed references. See CALIBRATION_V353.md.
+
 # v3.5.2 BETA - upload-only rollback
 
 Restores the v3.4.6 upload interface and removes the WatZatSong download assistant and all live external audio import experiments. The analysis engine remains v3.4.6 BETA, byte-for-byte unchanged from v3.5.1. Existing local/mobile uploads and optional public report source links remain available; links are report references, not audio imports. See ROLLBACK_V352.md for deployment and cleanup.

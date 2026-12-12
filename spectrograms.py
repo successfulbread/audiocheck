@@ -225,7 +225,7 @@ def _window_score(section,kind,target):
 
 
 def render_peak_evidence(audio, kind, start_seconds=0.0, original_rate=44100,
-                         target=None, mark_peak=True, notch_info=None):
+                         target=None, mark_peak=True, notch_info=None, mains_info=None):
     """Plot frequency-spectrum *peaks/troughs*, not time-frequency heatmaps.
 
     Signal strength is actual median Welch PSD; guides appear as text/x-axis
@@ -250,6 +250,9 @@ def render_peak_evidence(audio, kind, start_seconds=0.0, original_rate=44100,
         raise ValueError('The source rate cannot preserve the notch band.')
     selected=float(target) if target is not None else {'mains':60,'tv':15734.26,'fm':19000,'ndr':10000}[kind]
     y,channel=_pick_channel(audio,selected,kind)
+    if kind=='mains' and (mains_info or {}).get('channel') in (1,2) and audio.ndim==2:
+        idx=mains_info['channel']
+        if audio.shape[1]>=idx:y=np.asarray(audio[:,idx-1],float);channel='Left' if idx==1 else 'Right'
     if kind=='mains':
         y=signal.resample_poly(y,20,441);fs=2000;window=min(len(y),12000)
         oversample=1
@@ -467,12 +470,14 @@ def render_boxed_spectrogram(audio, kind, start_seconds=0.0, original_rate=44100
         raise ValueError('Sample rate too low to show meaningful high-end bandwidth.')
     if kind=='mains':
         nominal=50.0 if measured_hz is None else float(measured_hz)
-        channel, channel_label=_pick_channel(audio,nominal,'mains')
+        idx=band.get('channel')
+        if idx in (1,2) and audio.ndim==2 and audio.shape[1]>=idx:
+            channel=np.asarray(audio[:,idx-1],float);channel_label='Left' if idx==1 else 'Right'
+        else:channel,channel_label=_pick_channel(audio,nominal,'mains')
         y=signal.resample_poly(channel,20,441)
         fs=2000
-        f,t,db=_stft(y,fs,8000)  # 0.25 Hz resolution
-        panels=[(45,66,'Mains frequency: 50 or 60 Hz', nominal),
-                (94,128,'Possible 100 or 120 Hz harmonic',nominal*2)]
+        f,t,db=_stft(y,fs,min(14000,len(y)*2//3))
+        panels=[(40,310,'Electrical hum and harmonic candidates (40–310 Hz)',None)]
     else:
         default=10000 if kind=='ndr' else 15500
         channel,channel_label=_pick_channel(audio,default,'ndr' if kind=='ndr' else 'fm')
@@ -509,8 +514,17 @@ def render_boxed_spectrogram(audio, kind, start_seconds=0.0, original_rate=44100
         for spine in ax.spines.values(): spine.set_color('#CBD7E5')
         # Reference ticks are on the frame, not drawn over evidence.
         if kind=='mains':
-            ticks=[50,60] if lo<70 else [100,120]
-            ax.set_yticks(ticks)
+            ax.set_yticks([40,50,60,100,120,150,180,200,240,250,300])
+            ax.tick_params(axis='y',labelsize=7)
+            # Place ticks at actual measured frequencies, not presumed harmonics.
+            measured=[p for p in band.get('observed_peaks',[]) if lo<p['frequency_hz']<hi]
+            verified={h for h,_ in band.get('verified_freqs',[])}
+            if measured:
+                right=ax.secondary_yaxis('right')
+                right.set_yticks([p['frequency_hz'] for p in measured],labels=[f"{p['frequency_hz']:.2f}" for p in measured])
+                right.tick_params(axis='y',labelsize=7,length=5,pad=3)
+                for txt,p in zip(right.get_yticklabels(),measured):
+                    txt.set_color('#007C88' if p['harmonic'] in verified else '#A05A00')
         if supported and isinstance(center,(int,float)) and np.isfinite(center) and lo<center<hi:
             if kind=='mains': width_hz=1.4 if lo<70 else 2.3
             elif kind=='ndr':
@@ -524,12 +538,12 @@ def render_boxed_spectrogram(audio, kind, start_seconds=0.0, original_rate=44100
                                    fill=False,linewidth=2,edgecolor='#66F0DE',
                                    clip_on=True,zorder=10))
             boxes.append((float(center),box_high-box_low))
-    fig.subplots_adjust(left=.13,right=.96,top=.90,bottom=.17 if len(panels)==1 else .10,hspace=.55)
+    fig.subplots_adjust(left=.13,right=.85 if kind=='mains' else .96,top=.90,bottom=.17 if len(panels)==1 else .10,hspace=.55)
     span=f'{start_seconds:.0f}–{start_seconds+len(audio)/AUDIO_RATE:.0f} s'
     if kind=='mains':
-        insight=('The turquoise outlines mark the measured frequency and its possible harmonic.'
-                 if boxes else 'No mains frequency was sufficiently supported to mark a peak.')
-        insight+=' A bright horizontal stripe is energy staying at one frequency.'
+        measured=band.get('observed_peaks',[])
+        insight=('Right-edge markers show actual measured peaks: '+', '.join(f"{p['frequency_hz']:.2f} Hz" for p in measured)+'. Teal marks locally coherent harmonics; amber marks unconfirmed candidates. ' if measured else 'No qualifying measured peaks in this excerpt. ')
+        insight+='A continuous bright horizontal stripe suggests sustained energy, not proof of electrical hum. Markers describe the measured parent excerpt; longer excerpts may be cropped to the central 18 seconds for display.'
     elif kind=='ndr':
         insight=(f'The outlined DARK band is centred near {boxes[0][0]:,.0f} Hz; it is a reduction of high-frequency energy, not a tone.'
                  if boxes else 'No verified 10 kHz notch was outlined; a darker area alone is not conclusive.')
@@ -596,9 +610,14 @@ def make_evidence_charts(sections, findings, original_rate):
                         candidates=[v for k,v in (sec.get('broadcast') or {}).items() if k in ('FM stereo pilot','FM residual screen') and v and abs(v.get('freq',0)-target)<=3]
                         return max((100+v.get('snr',0) for v in candidates),default=0)
                     if any(matching_section(sec)>0 for sec in sections):section=max(sections,key=matching_section)
+            if kind=='mains':
+                section=max(sections,key=lambda sec:_window_score(sec,kind,target if report.get('selected_hum_hz') else None))
+                # Actual measured markers appear on the dedicated hum heatmap.
+                supported=False
             peak=_render_section(section,render_peak_evidence,kind,section['start'],original_rate,
                                  target=target,mark_peak=supported,
-                                 notch_info=section.get('ndr') if kind=='ndr' else None)
+                                 notch_info=section.get('ndr') if kind=='ndr' else None,
+                                 mains_info=(section.get('mains') or {}).get(target,{}) if kind=='mains' and report.get('selected_hum_hz') else None)
             gc.collect()
             blob=base64.b64encode(peak['png']).decode('ascii')
             if len(blob)<=400000:
@@ -663,7 +682,10 @@ def make_evidence_charts(sections, findings, original_rate):
                     return abs(e-target/1000) if e is not None else float('inf')
                 selected=min(sections,key=edge_distance)
             else:
-                selected=max(sections,key=lambda x:_window_score(x,'ndr' if kind=='ndr' else 'mains',None))
+                selected=max(sections,key=lambda x:_window_score(x,'ndr' if kind=='ndr' else 'mains',target if kind=='mains' and report.get('selected_hum_hz') else None))
+            if kind=='mains':
+                bw=(selected.get('mains') or {}).get(target,{}) if report.get('selected_hum_hz') else {}
+                supported=False
             figure=_render_section(selected,render_boxed_spectrogram,kind,selected['start'],
                 original_rate, measured_hz=target,supported=supported,bandwidth=bw)
             gc.collect()

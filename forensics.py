@@ -292,53 +292,42 @@ def track_reference_tone(audio, center_hz, nominal_hz, snr_db, *, musical_short=
 
 
 def power_assessment(windows):
-    """Report the best-supported family, including a transparent weak best guess."""
-    def verdict(result,certainty,detail):
-        return {"result":result,"certainty":certainty,"detail":detail,"selected_hum_hz":None}
+    """Distinguish a tentative preference from coherent electrical evidence."""
     candidates=[]
     for base in (50,60):
         sections=[w.get('mains',{}).get(base) or {} for w in windows]
-        rich=sum(s.get('count',0)>=2 for s in sections)
-        mixed=sum(s.get('count',0)>=1 and s.get('count',0)+s.get('weak',0)>=2 for s in sections)
-        singles=sum(s.get('count',0)>=1 for s in sections)
-        weak=sum(s.get('weak',0)>=1 for s in sections)
+        verified=[]
+        for item in sections:
+            peaks=item.get('verified_freqs',item.get('freqs',[]))
+            roots=[float(f)/h for h,f in peaks if h>0]
+            if item.get('count',0)>=2 and len(roots)>=2 and max(roots)-min(roots)<=.20:
+                verified.append(float(np.median(roots)))
+        # A common base across separated excerpts, not just any nearby peaks.
+        center=float(np.median(verified)) if verified else None
+        coherent=sum(abs(v-center)<=.12 for v in verified) if verified else 0
+        if len(verified)>1 and coherent<2:coherent=0
         total=sum(2*s.get('count',0)+s.get('weak',0) for s in sections)
         strength=sum(s.get('snr',0) for s in sections)
-        if rich>=2: level=3
-        elif rich>=1 or mixed>=2: level=2
-        elif mixed>=1 or singles>=2: level=1
-        elif singles>=1 or weak>=2: level=.5
-        elif weak>=1: level=.25  # one persistent, weak harmonic: tentative guess only
-        else: level=0
-        freqs=[float(f) for item in sections for _,f in item.get('freqs',[])]
-        candidates.append({'base':base,'level':level,'total':total,'strength':strength,'freqs':freqs})
-    ranked=sorted(candidates,key=lambda c:(c['level'],c['total'],c['strength']),reverse=True)
-    top,rival=ranked
-    if top['level']==0:
-        return verdict('Uncertain', 'Unclear',
-            'Neither 50 Hz nor 60 Hz showed a persistent narrow tone. No regional guess is supported.')
-    base=top['base']
-    ambiguous=(rival['level']>0 and top['level']-rival['level']<1
-               and top['total']<=rival['total']+2)
-    if ambiguous:
-        # A stronger *stable fundamental* is meaningful even without harmonics.
-        # Tie-breaking is speculative, so label as tentative rather than certain.
-        if top['strength'] < rival['strength']*1.20:
-            return verdict('Uncertain', 'Unclear',
-                 'Both 50 Hz and 60 Hz had similar weak peaks, which might be musical notes. '
-                 'There is no reliable reason to choose one.')
-    region='50 Hz region (Europe and others)' if base==50 else '60 Hz region (N. America and others)'
-    certainty='Strong' if top['level']>=3 and rival['level']==0 else ('Possible' if top['level']>=2 and not ambiguous else 'Tentative')
-    examples=', '.join(f'{f:.1f}' for f in list(dict.fromkeys(top['freqs']))[:5])
-    if ambiguous:
-        detail=(f'The {base} Hz candidate has stronger narrowband evidence than the '
-                f'{rival["base"]} Hz candidate, although both occur in the file. ')
-    else:
-        detail=(f'Persistent frequency bands are compatible with {base} Hz power. ')
-    detail+=f'Detected peaks include {examples} Hz. '
-    if top['level']<2: detail+='This is a weak or isolated tone, not a confirmed electrical-hum pattern. '
-    detail+='This indicates possible electrical interference somewhere in the recording chain, not the studio country.'
-    return {**verdict(('Possible ' if certainty=='Tentative' else 'Likely ')+region,certainty,detail), 'selected_hum_hz':base}
+        score=total+min(strength,500)/30+coherent*5 if total else 0
+        candidates.append({'base':base,'coherent_sections':coherent,'total':total,'strength':strength,'score':score,'sections':sections})
+    top,rival=sorted(candidates,key=lambda c:c['score'],reverse=True)
+    metrics={'families':[{'base_hz':c['base'],'score':round(c['score'],2),'coherent_sections':c['coherent_sections'],'measured_peaks':[list(p) for sec in c['sections'] for p in sec.get('freqs',[])]} for c in candidates]}
+    # A negligible tie is not a meaningful preference; otherwise always offer a tentative lead.
+    if top['score']==0 or top['score']-rival['score']<max(.05,.015*top['score']):
+        return {'result':'Uncertain','certainty':'Unclear','detail':'Neither family has a distinguishable advantage from measured narrow peaks.','selected_hum_hz':None,'speed_reference_hz':None,'metrics':metrics}
+    base=top['base']; coherent=top['coherent_sections']
+    clear=coherent>=3 and rival['score']<.4*top['score']
+    likely=coherent>=2 and rival['score']<.75*top['score']
+    # Legacy callers may supply already qualified synthetic evidence; a single
+    # real excerpt is tentative, even with internally coherent harmonics.
+    certainty='Strong' if clear else 'Possible' if likely else 'Tentative'
+    region='50 Hz (Europe / Asia)' if base==50 else '60 Hz (North America and others)'
+    peaks=[f for sec in top['sections'] for _,f in sec.get('freqs',[])]
+    examples=', '.join(f'{f:.2f}' for f in list(dict.fromkeys(peaks))[:8])
+    detail=f"Measured evidence favours {base} Hz (relative evidence indices {top['score']:.2f} vs {rival['score']:.2f}). Peaks: {examples or 'none'} Hz. Coherent harmonic evidence in {coherent}/{len(windows)} excerpts. "
+    if not likely and not clear:detail+='Tentative preference only; musical energy or noise can explain the peaks. Not used as a playback-speed reference. '
+    detail+='Geographic labels are examples only; electrical interference may enter at any recording or copying stage.'
+    return {'result':('Tentative ' if certainty=='Tentative' else 'Likely ' if certainty=='Possible' else 'Clear ')+region,'certainty':certainty,'detail':detail,'selected_hum_hz':base,'speed_reference_hz':base if likely or clear else None,'metrics':metrics}
 
 
 def reference_candidates(windows, selected_hum="auto"):
@@ -358,14 +347,16 @@ def reference_candidates(windows, selected_hum="auto"):
                         'prominence_db':float(np.median([r['snr'] for r in good])),
                         'sections':len(good),'spread_percent':100*(max(freqs)-min(freqs))/nominal,'reference_grade': 3 if name=='FM stereo pilot' else 2})
     if selected_hum == "auto":
-        selected_hum=power_assessment(windows)["selected_hum_hz"]
+        selected_hum=power_assessment(windows)["speed_reference_hz"]
+    if any((w.get("mains",{}).get(selected_hum) or {}).get("method")=="independent-v353" for w in windows) and power_assessment(windows)["speed_reference_hz"]!=selected_hum:
+        selected_hum=None
     for nominal in (selected_hum,) if selected_hum in (50,60) else ():
         good=[]
         for w in windows:
             s=w.get('mains',{}).get(nominal,{})
             if s.get('count',0)<2:continue
-            actual=[float(hz)/harm for harm,hz in s.get('freqs',[]) if harm>0]
-            if len(actual)>=2 and float(np.std(actual))<=.24:
+            actual=[float(hz)/harm for harm,hz in s.get('verified_freqs',s.get('freqs',[])) if harm>0]
+            if len(actual)>=2 and max(actual)-min(actual)<=.20:
                 good.append((float(np.median(actual)),s['snr']))
         if good:
             out.append({'kind':f'{nominal} Hz hum','nominal':float(nominal),
@@ -393,7 +384,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     Never feed the speed estimate back into RPM detection or origin scoring.
     """
     if selected_hum == "auto":
-        selected_hum=power_assessment(windows)["selected_hum_hz"]
+        selected_hum=power_assessment(windows)["speed_reference_hz"]
     if base_refs is None:
         base_refs=reference_candidates(windows, selected_hum=selected_hum)
     # Never introduce a hum reference from the wider search or a second family.

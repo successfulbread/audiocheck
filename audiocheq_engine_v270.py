@@ -1,4 +1,4 @@
-"""AudioCheQ v3.4.6 BETA: measured origin evidence.
+"""AudioCheQ v3.5.3 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -37,7 +37,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.4.6 BETA"
+ANALYZER_VERSION = "3.5.3 BETA"
 NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -202,82 +202,81 @@ def _tone(f, power, rms_sq, target, tolerance, snr_gate=12, relative_gate=-76):
 
 
 def _mains_channel(x):
-    """Track narrowband energy in 8-second frames, including weak harmonics.
-
-    This is ENF-*presence* screening, NOT actual grid matching. Framewise
-    periodograms help reject brief musical notes and find persistent weak hum.
-    """
-    rate = 2000
-    low = signal.resample_poly(x.astype(np.float64), 20, 441)
-    block = min(rate * 8, (len(low)//rate)*rate)
-    hop = max(rate, block // 2)
-    if block < rate * 4:
-        return {base: {"count": 0, "weak": 0, "snr": 0.0, "freqs": [], "frames": 0} for base in (50,60)}
-    items = {base: {harmonic: [] for harmonic in range(1, 6)} for base in (50, 60)}
-    windows = 0
-    eps = 1e-24
-    full_power = max(float(np.mean(x.astype(float) ** 2)), eps)
-    for start in range(0, len(low) - block + 1, hop):
-        part = low[start:start + block]
-        if float(np.sqrt(np.mean(part * part))) < 1e-7:
-            continue
-        f, p = signal.periodogram(part, fs=rate, window="hann", scaling="spectrum")
-        windows += 1
-        for base in (50,60):
-            for harmonic in range(1, 6):
-                target = base * harmonic
-                # The shared 300 Hz multiple cannot distinguish 50 from 60 Hz.
-                if target == 300:
-                    continue
-                tol = max(0.45, harmonic * 0.4)
-                candidate = np.abs(f - target) <= tol
-                near = (np.abs(f-target) >= max(2.1, tol+1.25)) & (np.abs(f-target) <= 11)
-                if not np.any(candidate) or np.count_nonzero(near) < 10:
-                    continue
-                selected = np.where(candidate)[0]
-                peakidx = selected[int(np.argmax(p[candidate]))]
-                peak = float(p[peakidx])
-                floor = float(np.median(p[near]))
-                snr = 10 * np.log10((peak+eps)/(floor+eps))
-                relative = 10 * np.log10((peak+eps)/(full_power+eps))
-                shoulders=(np.abs(f-f[peakidx])>=.65)&(np.abs(f-f[peakidx])<=1.5)
-                if shoulders.any() and peak < 5*np.median(p[shoulders]):continue
-                items[base][harmonic].append((snr,relative,float(f[peakidx])))
-    results = {}
-    for base in (50,60):
-        count = 0
-        weak = 0
-        snrs = []
-        freqs = []
-        for harmonic, values in items[base].items():
-            if not values:
-                continue
-            arr = np.asarray(values)
-            strong_mask = (arr[:,0] >= 10.0) & (arr[:,1] >= -96)
-            weaker_mask = (arr[:,0] >= 7.0) & (arr[:,1] >= -103)
-            # Persistently constant line frequency is essential: broad music
-            # and randomly selected noise peaks drift across FFT frames.
-            needed = min(len(arr), max(3, math.ceil(0.6 * len(arr))))
-            for mask, required_snr, category in ((strong_mask, 10, 'strong'),
-                                                 (weaker_mask, 7, 'weak')):
-                if np.count_nonzero(mask) < needed:
-                    continue
-                observed = arr[mask,2]
-                center = float(np.median(observed))
-                consistent = np.abs(observed - center) <= 0.34
-                if np.count_nonzero(consistent) < needed:
-                    continue
-                good = arr[mask][consistent]
-                if category == 'strong':
-                    count += 1
-                else:
-                    weak += 1
-                snrs.append(float(np.median(good[:,0])))
-                freqs.append((harmonic, float(np.median(good[:,2]))))
-                break
-        results[base] = {"count": count, "weak": weak, "snr": round(sum(snrs),1),
-                         "freqs": freqs, "frames": windows}
-    return results
+    """Independent blocks; coherent harmonics for confirmation, weak leads retained."""
+    rate=2000
+    low=signal.resample_poly(np.asarray(x,dtype=np.float64),20,441)
+    n=len(low)
+    blocks=max(1,n//(6*rate))
+    size=min(8*rate,n//blocks)
+    eps=1e-24
+    full_power=max(float(np.mean(low**2)),eps)
+    reports={base:{'count':0,'weak':0,'snr':0.,'freqs':[], 'frames':0,
+                   'coherent_frames':0,'coherent_base':None,'method':'independent-v353',
+                   'observed_peaks':[]} for base in (50,60)}
+    if size<4*rate:return reports
+    tracks={base:[] for base in reports}
+    for i in range(blocks):
+        part=low[i*size:(i+1)*size]
+        if np.mean(part**2)<1e-14:continue
+        f,p=signal.periodogram(part,fs=rate,window='hann',scaling='spectrum')
+        for base,r in reports.items():
+            r['frames']+=1; peaks=[]
+            for h in range(1,6):
+                target=base*h
+                if target==300:continue # shared harmonic
+                tol=max(.45,h*.4)
+                idx=np.flatnonzero(abs(f-target)<=tol)
+                if not len(idx):continue
+                j=int(idx[np.argmax(p[idx])]); peak=p[j]
+                floor=np.median(p[(abs(f-target)>=max(2.1,tol+1.25))&(abs(f-target)<=11)])
+                shoulders=np.median(p[(abs(f-f[j])>=.65)&(abs(f-f[j])<=1.5)])
+                snr=10*np.log10((peak+eps)/(floor+eps))
+                isolation=10*np.log10((peak+eps)/(shoulders+eps))
+                if snr<7 or isolation<7 or 10*np.log10((peak+eps)/full_power)<-103:continue
+                # Refine the measured line rather than quantizing each harmonic independently.
+                q=np.log(np.maximum(p[j-1:j+2],eps));den=q[0]-2*q[1]+q[2]
+                hz=float(f[j]+np.clip(.5*(q[0]-q[2])/den if abs(den)>1e-9 else 0,-1,1)*(f[1]-f[0]))
+                peaks.append((h,hz,float(snr),float(isolation)))
+            tracks[base].append(peaks)
+    for base,r in reports.items():
+        frames=tracks[base]; need=max(2,math.ceil(.60*len(frames)))
+        stable=[]
+        for h in range(1,6):
+            found=[v for frame in frames for v in frame if v[0]==h]
+            if not found:continue
+            center=float(np.median([v[1] for v in found]))
+            good=[v for v in found if abs(v[1]-center)<=.25]
+            if not good:continue
+            # Single blocks may contribute a weak lead, never confirmed hum.
+            if len(good)<min(len(frames),max(2,math.ceil(.6*len(frames)))):continue
+            hz=float(np.median([v[1] for v in good])); snr=float(np.median([v[2] for v in good]))
+            stable.append((h,hz,snr,len(good)))
+        # Find a common base shared by at least two harmonics IN each block.
+        coherent=[]
+        for frame in frames:
+            strong=[v for v in frame if v[2]>=12 and v[3]>=10]
+            groups=[]
+            for v in strong:
+                g=[w for w in strong if abs(w[1]/w[0]-v[1]/v[0])<=.10]
+                if len(g)>=2:groups.append(g)
+            if groups:
+                group=max(groups,key=lambda g:(len(g),sum(v[2] for v in g)))
+                coherent.append((float(np.median([v[1]/v[0] for v in group])),group))
+        center=float(np.median([v[0] for v in coherent])) if coherent else None
+        good=[v for v in coherent if abs(v[0]-center)<=.10] if center is not None else []
+        verified=[]
+        if len(good)>=need:
+            for h,hz,snr,nmatch in stable:
+                if sum(any(v[0]==h for v in group) for _,group in good)>=need:
+                    verified.append((h,hz))
+        if len(verified)<2:verified=[]
+        r.update(count=len(verified),weak=len(stable)-len(verified),
+                 snr=round(sum(v[2] for v in stable),1),
+                 freqs=[(h,hz) for h,hz,_,_ in stable],
+                 observed_peaks=[{'harmonic':h,'frequency_hz':hz,'prominence_db':snr,'matching_blocks':k} for h,hz,snr,k in stable],
+                 coherent_frames=len(good),coherent_base=center if verified else None,
+                 verified_freqs=verified)
+    return reports
 
 
 def _scan_broadcast_tone(ch, target, margin, original_rate, cache=None):
@@ -385,7 +384,7 @@ def _spectrum_window(x, original_rate):
     caches=[{} for ch in channels]; reports=[_mains_channel(ch) for ch in channels]
     electrical={}
     for base in (50,60):
-        electrical[base]=max((r[base] for r in reports),
+        electrical[base]=max((dict(r[base],channel=i+1) for i,r in enumerate(reports)),
             key=lambda r:(r['count'],r['weak'],r['snr']))
     broadcast={}
     specs=(('FM stereo pilot',19000.0,180.0),
@@ -2678,7 +2677,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         if nom in (15625,15734.26) and abs(hz-nom)<=4 and broadcast.get('certainty') not in ('High','Possible'):
             name='NTSC-type' if nom==15734.26 else 'PAL/SECAM-type'
             broadcast={**verdict('Possible '+name+' TV interference','Tentative',f"{scan_label} screening found a stable {hz:.2f} Hz line."),'metrics':{'measured_hz':hz,'prominence_db':feature['prominence_db'],'persistent_frames':feature['frames']}}
-    base_refs=reference_candidates(analyzed,selected_hum=electrical["selected_hum_hz"])
+    base_refs=reference_candidates(analyzed,selected_hum=electrical["speed_reference_hz"])
     wide_refs=wide_reference_candidates(fingerprints,base_refs,rotation)
     if wide_refs:
         for r in wide_refs:
@@ -2687,7 +2686,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             if 'TV' in r['kind'] and broadcast.get('certainty') not in ('High','Possible'):
                 name='NTSC-type' if '525' in r['kind'] else 'PAL/SECAM-type'
                 broadcast={**verdict('Possible '+name+' TV interference','Possible',f"A shifted {r['observed']:.2f} Hz line agrees with {r['corroborated_by']} timing."),'metrics':{'measured_hz':r['observed'],'prominence_db':r['prominence_db']}}
-    speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["selected_hum_hz"],base_refs=base_refs)
+    speed=speed_assessment(analyzed,tuning_summary,rotation,additional_refs=wide_refs,selected_hum=electrical["speed_reference_hz"],base_refs=base_refs)
     low_sections=(analog_data.get('low_frequency_lines') or {}).get('sections',[])
     fingerprints['low_frequency_lines']=low_sections
     half=[h for sec in low_sections for h in sec.get('half_rate_families',[])]
