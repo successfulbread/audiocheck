@@ -1,3 +1,7 @@
+# v3.5.6 BETA — localized rotation recovery
+
+Fallback local click-train scan with waveform comparison, missing-turn handling, musical screening, measured timestamps and RPM evidence. Install all matching update files, including new `local_rotation.py`. See CALIBRATION_V356.md.
+
 # v3.5.5 BETA — origin confidence calibration
 
 Likely threshold 36; Clear threshold 65. Qualified quiet-passage crackle can support Likely vinyl without validated RPM. Distinctive rotation, varying alignment, groove-compatible vertical resonance and verified FM pilot receive greater weight. Weak FM and nonspecific noise safeguards retained. See CALIBRATION_V355.md.

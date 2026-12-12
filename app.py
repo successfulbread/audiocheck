@@ -1,4 +1,4 @@
-"""AudioCheQ v3.5.5 BETA - upload-only interface; refined electrical hum evidence."""
+"""AudioCheQ v3.5.6 BETA - upload-only interface; refined electrical hum evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.5.5 BETA"
+APP_VERSION = "3.5.6 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -363,7 +363,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.5 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.5.6 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None

@@ -176,7 +176,7 @@ def wide_reference_candidates(fingerprints, independent_refs, rotation):
     for r in independent_refs:
         if r.get('sections',0)>=2 and r.get('spread_percent',99)<=.15:ratios.append((r['kind'],r['observed']/r['nominal']))
     m=(rotation or {}).get('metrics') or {}; rpm=(rotation or {}).get('nominal_rpm')
-    if record_speed_reference(rotation) and rpm and m.get('measured_rpm') and rotation.get('certainty') in ('High','Strong','Possible') and not rotation.get('display_only_guess'):
+    if not (rotation or {}).get('local_rotation_only') and record_speed_reference(rotation) and rpm and m.get('measured_rpm') and rotation.get('certainty') in ('High','Strong','Possible') and not rotation.get('display_only_guess'):
         ratios.append(('RPM',m['measured_rpm']/rpm))
     if not ratios:return []
     lines=[r for r in fingerprints.get('known',[])+fingerprints.get('unidentified',[]) if r['type']=='tone' and r['frames']>=2 and r['prominence_db']>=20]

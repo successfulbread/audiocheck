@@ -418,7 +418,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
                   family=family,weight=weight,tolerance=.2,precision=1.0 if family!='hum' else .5,conditional=bool(r.get('conditional')),corroborated_by=r.get('corroborated_by'))
     rot=rotation or {}; rm=rot.get('metrics') or {}; nominal=rot.get('nominal_rpm') or rm.get('nominal_rpm')
     measured=rm.get('measured_rpm'); rpm_test=None
-    if record_speed_reference(rot):
+    if record_speed_reference(rot) and not rot.get('local_rotation_only'):
         fits=[x for x in rot.get('click_matches',[]) if x.get('rpm')==nominal and not x.get('rhythm_like') and isinstance(x.get('measured_rpm'),(int,float)) and x['measured_rpm']>0]
         values=[x['measured_rpm'] for x in fits] or [measured]
         spread=100*(max(values)-min(values))/nominal

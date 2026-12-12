@@ -1,4 +1,4 @@
-"""AudioCheQ v3.5.5 BETA: measured origin evidence.
+"""AudioCheQ v3.5.6 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -37,7 +37,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.5.5 BETA"
+ANALYZER_VERSION = "3.5.6 BETA"
 NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2662,6 +2662,16 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
                     for q in waveform_fingerprints(x,ts):q['time']+=float(start);records.append(q)
             return summarize_shapes(family,records)
         family['waveform_fingerprints']=guarded('click waveform fingerprints',shape_check,{})
+    # Scan the full recording for short, localized defects when the prior
+    # excerpt-based detector has not established RPM. Require disc-like noise
+    # before upgrading a local timing observation to a physical RPM finding.
+    from local_rotation import scan_file as scan_local_rotation, apply_local
+    if (rotation.get('rotation_validation') or {}).get('status')!='supported' and surface.get('certainty') in ('High','Strong','Possible','Tentative') and 'crackle' in surface.get('result','').lower():
+        local=guarded('localized rotation clicks',lambda:scan_local_rotation(path,metadata['duration'],_decode_window),{})
+        if local and apply_local(rotation,local,surface,analog_data.get('digital_precision')):
+            _finish_rpm_guess(rotation,{})
+            _combine_rotation_evidence(rotation)
+            if rotation.get('certainty')=='Tentative':rotation['local_rotation_grade']='Tentative'
     rotation['observed_timing_clusters']=observed_timing_clusters(rotation)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     # Broaden shifted technical searches only when another qualified timing

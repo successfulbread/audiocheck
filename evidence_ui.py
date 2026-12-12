@@ -117,6 +117,12 @@ def rotation_assessment(item):
     family=item.get("periodic_click_family") or {}
     if blocks_physical_timing(item):
         return {"rpm":family["measured_rpm"],"nominal":None,"choice":"Other RPM","certainty":"Tentative","headline":f"Clock-like click pattern at {family['measured_rpm']:.2f} RPM equivalent — source unconfirmed","method":"Observed periodic clicks","conflict":False,"clock_like":True,"click_rpm":family["measured_rpm"],"noise_rpm":None,"event_rpm":None,"difference":None}
+    if item.get('local_rotation_selected'):
+        m=item.get('metrics') or {}; rpm=m.get('measured_rpm'); nominal=item.get('nominal_rpm')
+        if rpm and nominal:
+            label='33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}'
+            grade=item.get('local_rotation_grade','Tentative'); conflict=grade=='Tentative'
+            return {'rpm':rpm,'nominal':nominal,'choice':label+' RPM','certainty':'High' if grade=='Clear' else 'Possible' if grade=='Likely' else 'Tentative','headline':f'{grade} {label} RPM','method':'Localized waveform-screened clicks','conflict':conflict,'click_rpm':rpm,'noise_rpm':(item.get('surface_rotation') or {}).get('measured_rpm'),'event_rpm':(item.get('event_rotation') or {}).get('measured_rpm'),'difference':(rpm/nominal-1)*100}
     texture=item.get('surface_rotation') or {}
     nominal,fits=_selected_rotation_fits(item)
     clean=[v for v in fits if not v.get('rhythm_like')]
@@ -179,6 +185,7 @@ def rotation_display(item):
 def prefer_record_diagram(item):
     """Do not illustrate cassette hardware for a preferred standard disc rate."""
     view=rotation_assessment(item)
+    if item.get('local_rotation_selected') and view.get('nominal') is not None:return True
     if view.get('nominal') in (78.,80.):return True
     standard=view.get('nominal')
     if standard is None:return False
@@ -388,6 +395,11 @@ def rotation_html(item, compact=False, show_graph=True):
     texture=item.get('surface_rotation') or {}
     nominal,selected=_selected_rotation_fits(item)
     output=''
+    local=item.get('local_click_scan') or {}
+    if local:
+        entries=[(f(q['rpm'],3),f(r['times'][0],3),f(r['times'][-1],3),str(len(r['times'])),f(r['error_ms'],2),f(r['correlation'],2),str(r['cycles'][-1]+1-len(r['times'])),', '.join(f(t,3) for t in r['times'])) for q in local.get('clusters',[]) for r in q['runs']]
+        note=f"Scanned {local.get('tested_blocks',0)} overlapping local blocks. Timing is fitted to measured click peaks; waveform similarity is normalized correlation, not probability. Missing turns are allowed. Nonstandard or competing patterns are timing clues, not verified media speeds. Local fits are not used for automatic playback-speed correction."
+        output+=heading('Localized rotation scan',note,table(('RPM','Start (s)','End (s)','Clicks','RMS (ms)','Shape corr.','Missing turns','Observed click times (s)'),entries) if entries else '')
     family=item.get('periodic_click_family') or {}
     if family:
         rows=[(timestamp(r['start_seconds']),timestamp(r['end_seconds']),str(r['events']),f"{r['period_s']:.6f}",f"{r['rms_ms']:.2f}",str(r['missing_cycles']), f"{r['music_screen']['music_onset_fraction']*100:.0f}% ({r['music_screen']['checked_events']} checked)" if r['music_screen'].get('checked_events') else 'Not checked', f"{r['music_screen']['sharp_fraction']*100:.0f}%" if r['music_screen'].get('checked_events') else 'Not checked') for r in family['runs']]
