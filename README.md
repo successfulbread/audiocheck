@@ -1,3 +1,7 @@
+# v3.5.4 BETA — disc and tape origin balance
+
+Repeated irregular quiet-passage crackle can qualify for a tentative disc lead without RPM. Generic interruptions carry limited tape weight without separate transport corroboration. Close scores and higher unselected candidates are explained. See CALIBRATION_V354.md. Upload-only, with the v3.5.3 hum changes retained.
+
 # v3.5.3 BETA — electrical hum refinement
 
 Upload-only release. Revised 50/60 Hz confidence and 40–310 Hz spectrogram; tentative regional preferences are not speed references. See CALIBRATION_V353.md.
