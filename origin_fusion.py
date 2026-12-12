@@ -14,6 +14,8 @@ from evidence_policy import MEDIUM, BROADCAST, TV, stage_groups, harmonic_ratio,
 
 LABELS = ('Vinyl / Record', 'Cassette / Tape', 'FM radio', 'AM radio',
           'TV / Video signal', 'Digital source')
+LIKELY_INDEX = 36
+CLEAR_INDEX = 65
 CONFIRMED = ('Strong', 'High')
 USABLE = CONFIRMED + ('Possible', 'Tentative')
 
@@ -514,7 +516,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         add('Vinyl / Record', w, 'Disc-like impulsive noise or granular crackle was measured; percussion and other noise can imitate it.'+why,
             'specific' if surface.get('certainty') in CONFIRMED else 'support', test='crackle')
     if valid_rotation:
-        w = 8.5 if rotation['certainty'] in CONFIRMED else 6.5
+        w = 9.5 if rotation['certainty'] in CONFIRMED else 6.5
         fits=rotation.get('click_matches') or []
         if rotation.get('nominal_rpm') is not None:
             fits=[v for v in fits if v.get('rpm')==rotation['nominal_rpm']]
@@ -653,7 +655,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         spans=[a.get('span_ms') for a in al.get('sections',[]) if a.get('span_ms') is not None and (a.get('variable') or a.get('fixed'))]
         span=max(spans,default=0)
         n=len(al.get('frames',[]))
-        add('Cassette / Tape', (6.0 if variable>=2 else 5.5) if variable else 2.5 if fixed>=2 else 1.5,
+        add('Cassette / Tape', (7.0 if variable>=2 else 5.5) if variable else 2.5 if fixed>=2 else 1.5,
             f'Coherent interchannel timing differences in two frequency bands: {n} accepted half-second frames; {variable} varying and {fixed} fixed-delay excerpt(s), largest measured delay span {span:.3f} ms. Compatible with tape-head alignment; stereo processing remains an alternative.',
             'specific' if variable else 'support', test='alignment')
     # A handful of shifted frames in different excerpts may corroborate a
@@ -735,7 +737,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if len(qualifying_vertical)>=2 and len(qualifying_vertical)>=.5*len(vertical):
         rel=sorted(v['side_relative_db'] for v in qualifying_vertical)
         median=(rel[(len(rel)-1)//2]+rel[len(rel)//2])/2
-        vertical_weight=2. if median>=-30 else 1.5
+        vertical_weight=2.5 if median>=-30 else 1.8
     elif len(qualifying_vertical)==1:
         vertical_weight=.5
     if vertical_weight:
@@ -854,7 +856,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if pilot_found and not rds_real:
             # A persistent technical reference is much more discriminating than
             # hiss, generic treble loss, or a plausible low-pass edge alone.
-            w = 1.5 if residual_pilot else 18.0 if pilot['certainty'] in CONFIRMED else 9.0 if pilot['certainty']=='Possible' else 2.3
+            w = 1.5 if residual_pilot else 20.0 if pilot['certainty'] in CONFIRMED else 9.0 if pilot['certainty']=='Possible' else 2.3
             if pilot_tier=='corroborated_shifted':w=min(w,4.5)
             hz = _number((pilot.get('metrics') or {}).get('measured_hz'))
             add('FM radio', w,
@@ -877,7 +879,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if direct_pilot and not rds_real and pilot.get('certainty') in ('High','Strong','Possible'):
             # An independently consistent pilot is evidence even if no sharp
             # audio edge survives. Wideband programme evidence still opposes FM.
-            w=12.0 if pilot['certainty'] in CONFIRMED else 4.5
+            w=14.0 if pilot['certainty'] in CONFIRMED else 4.5
             if (pilot.get('metrics') or {}).get('pilot_tier')=='corroborated_shifted':w=min(w,3.)
             add('FM radio',w,'A consistent pilot-like line supports an FM-related stage even without a qualifying programme cutoff.', 'specific' if w>=10 else 'support',test='pilot')
             context.append('No qualifying FM cutoff was measured; the independent pilot contributes reduced weight.')
@@ -1292,11 +1294,16 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if c['test']=='rumble' and c['points']>0:
                 c['points']=min(c['points'],.15)
                 c['reason']+=' Reduced specificity after a musical timing fit was rejected.'
+    quiet_disc_specific=bool(quiet_disc_lead and not alignment_supported and not (dropout_transport and len(tape_families)>=2))
     if not disc_motion and not disc_resonance:
         for c in contributions[V]:
             if c['test']=='crackle' and c['points']>0:
-                c['points']=min(c['points']*.55,2.5)
-                c['reason']+=' Uncorroborated impulsive texture is not uniquely disc noise.'
+                if quiet_disc_specific:
+                    c['points']=min(c['points']*.85,5.5)
+                    c['reason']+=' Repeated irregular quiet-passage crackle strengthens the disc interpretation; other impulsive noise remains possible.'
+                else:
+                    c['points']=min(c['points']*.55,2.5)
+                    c['reason']+=' Uncorroborated impulsive texture is not uniquely disc noise.'
     # Hiss is shared by receivers, tape, records and electronic equipment.
     # Preserve useful hiss weighting when separately measured physical clues
     # corroborate it; otherwise cap the diagnostic contribution and do not
@@ -1360,7 +1367,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
         if name=='TV / Video signal': pct=min(pct,76 if tv_strong else 60)
-        if name=='FM radio' and not fm_verified: pct=min(pct,43)
+        if name=='FM radio' and not fm_verified: pct=min(pct,LIKELY_INDEX-1)
         if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if direct_pilot else 65)
         if name=='FM radio' and not fm_gate and not rds_real:pct=min(pct,72 if pilot.get('certainty') in CONFIRMED else 55)
         if name=='Cassette / Tape' and sum(v['positive']>0 for v in buckets[name].values())<2: pct=min(pct,60)
@@ -1399,7 +1406,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if stage=='FM radio':return pts>=1.5 and fm_independent
         if stage=='AM radio':return pts>=1.5 and am_independent
         if stage=='Digital source':return pts>=1.5 and distinct_stage_evidence(stage)
-        if stage=='Vinyl / Record':return pts>=.6 and (disc_motion or (disc_resonance and has(stage,('crackle',),.5)))
+        if stage=='Vinyl / Record':return pts>=.6 and (disc_motion or (disc_resonance and has(stage,('crackle',),.5)) or (quiet_disc_specific and has(stage,('crackle',),2.)))
         if stage=='Cassette / Tape':
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow'),.8) and pts<1.5:return False
             return pts>=.65 and (has(stage,('mechanical_rotation','alignment'),1.) or (has(stage,('mechanical_rotation','alignment','wow','treble','dropouts'),.5) and sum(v['positive']>0 for v in buckets[stage].values())>=2))
@@ -1473,8 +1480,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 contributions[T][-1].update(raw_points=1.,family='Tentative composite')
                 scores[T]=round(scores[T]+1.,2)
     if quiet_disc_lead and V in selected and not (disc_motion or disc_resonance):
-        tentative_only.add(V)
-        note='Repeated irregular crackle in quiet passages supports a tentative disc transfer; no independently validated rotation or groove resonance is required for this lead. RPM is unconfirmed.'
+        if not quiet_disc_specific or not eligible(V):tentative_only.add(V)
+        note='Repeated irregular crackle in quiet passages supports a disc transfer without independently validated rotation or groove resonance. RPM is unconfirmed.'
         evidence[V].append(note)
         origin_selection_notes.append(note)
     # Distinguish competing media from independent combined origins. Explain
@@ -1499,7 +1506,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if stage==TV:return 'Likely' if tv_strong else 'Tentative'
         specific=any(c['strength']=='specific' and c['points']>0 for c in contributions[stage])
         independent=sum(v['positive']>0 for v in buckets[stage].values())
-        return 'Clear' if confidence(stage)>=70 and (specific or independent>=2) and stage!='Digital source' else 'Likely' if confidence(stage)>=44 else 'Tentative'
+        clear_allowed=(stage!='Digital source' and not (stage==V and not (disc_motion or disc_resonance)) and not (stage==F and not fm_verified))
+        return 'Clear' if confidence(stage)>=CLEAR_INDEX and (specific or independent>=2) and clear_allowed else 'Likely' if confidence(stage)>=LIKELY_INDEX else 'Tentative'
     ranked_stages,groups=stage_groups(selected,scores,confidence,stage_certainty,evidence,metadata,power,response,broadcast)
     production=[c for c in contributions[D] if c['test'] in ('digital_lines','digital_rhythm','digital_repeats') and c['points']>0]
     if production:

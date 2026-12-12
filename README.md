@@ -1,3 +1,7 @@
+# v3.5.5 BETA — origin confidence calibration
+
+Likely threshold 36; Clear threshold 65. Qualified quiet-passage crackle can support Likely vinyl without validated RPM. Distinctive rotation, varying alignment, groove-compatible vertical resonance and verified FM pilot receive greater weight. Weak FM and nonspecific noise safeguards retained. See CALIBRATION_V355.md.
+
 # v3.5.4 BETA — disc and tape origin balance
 
 Repeated irregular quiet-passage crackle can qualify for a tentative disc lead without RPM. Generic interruptions carry limited tape weight without separate transport corroboration. Close scores and higher unselected candidates are explained. See CALIBRATION_V354.md. Upload-only, with the v3.5.3 hum changes retained.
