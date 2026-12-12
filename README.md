@@ -1,3 +1,7 @@
+# v3.6.3 BETA - stronger shifted FM confidence
+
+Corroborated shifted pilots can support Likely FM; deep persistent notch weighting and guarded digital-only deduction. See CALIBRATION_V363.md. Install all matching update files.
+
 # v3.6.2 BETA - full-recording surface evidence and corroborated tape
 
 Graded quiet-passage crackle, single-count surface scoring, stronger tape confidence, and broadcast-aware safeguards. See CALIBRATION_V362.md. Install all matching update files.

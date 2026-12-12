@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.2 BETA: measured origin evidence.
+"""AudioCheQ v3.6.3 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.2 BETA"
+ANALYZER_VERSION = "3.6.3 BETA"
 NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2743,7 +2743,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     shifted_support=(source.get('metrics') or {}).get('shifted_pilot_support') or {}
     if shifted_support:
         pilot['metrics']['shifted_origin_support']=shifted_support
-        pilot['detail']+=' Origin assessment retains this as tentative FM evidence with measured tape-compatible or separate timing support; not a verified pilot.'
+        pilot['detail']+=' Origin assessment supports '+('Likely' if source['metrics'].get('fm_shifted_likely') else 'Tentative')+' FM with measured tape-compatible or separate timing support; not a verified pilot.'
     timings['Origin fusion']=time.perf_counter()-score_started
     # Display the graded scan separately after rotation and origin fusion.
     surface_grade=(source.get('metrics') or {}).get('surface_scan_grade',0)

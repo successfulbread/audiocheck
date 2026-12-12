@@ -418,7 +418,7 @@ def balance_evidence(contributions):
 
 
 def shifted_pilot_support(pilot, speed, tape_compatible):
-    """A shifted line is a tentative lead, never verified multiplex evidence.
+    """A shifted line may support Likely FM with corroboration, never verified multiplex evidence.
 
     Do not use the consensus speed ratio itself: it includes the candidate
     pilot. Require a separate agreeing electrical reference or a physical
@@ -1036,7 +1036,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             reason+=f"Separate {ss['hum_reference']} timing agrees ({ss['hum_offset_percent']:+.3f}%, {ss['hum_sections']} excerpt(s)). "
         if ss['tape_compatible']:
             reason+='Measured tape-compatible alignment or flutter supports a mechanical transfer. '
-        reason+='Tentative FM evidence; the line is not decoded multiplex data or proof of reception.'
+        reason+='Shifted FM evidence; the line is not decoded multiplex data or proof of reception.'
         add('FM radio',ss['weight'],reason,test='pilot')
         context.append(reason)
     elif not fm_verified and pilot_found:
@@ -1174,7 +1174,11 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # The dedicated notch detector owns qualification. Rejected troughs
     # remain diagnostic only; never resurrect them through weak scoring.
     if notch_in_band and not rds_real and ndr_found and fm_gate and _number(notch_metrics.get('notch_depth_db'),0)>=4.5:
-        weak(F,'notch',.35,'A qualified repeated 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
+        depth=_number(notch_metrics.get('notch_depth_db'),0)
+        nc=_number(notch_metrics.get('notch_sections'),0); nt=_number(notch_metrics.get('notch_tested_sections'),0)
+        deep_repeated_notch=bool(depth>=10 and nc>=2 and nt>=2 and nc>=math.ceil(2*nt/3))
+        weak(F,'notch',1.0 if deep_repeated_notch and shifted_support else .35,
+             'Exceptionally deep persistent 10 kHz dip corroborates a shifted pilot; filtering alone is not diagnostic.' if deep_repeated_notch and shifted_support else 'A qualified repeated 10 kHz dip accompanies an FM-compatible edge; weak corroboration.')
     if not rds_real and fm_gate and not opposing and not polarity_suspected(phase) and _number(((bandwidth.get('fm_reception') or {}).get('metrics') or {}).get('candidate_excerpts'),0)>=1:
         weak(F,'fm_reception',.35,'Measured stereo-difference noise accompanies FM-like bandwidth.')
     if am_gate and not rds_real and any(v.get('nominal_hz') in (9000,10000) and (v.get('type')=='tone' or (v.get('type')=='notch' and (v.get('nominal_hz')==9000 or ndr_found))) and _number(v.get('frames'),0)>=2 and _number(v.get('persistence_percent'),0)>=45 and _number(v.get('prominence_db'),0)>=12 for v in features):
@@ -1437,6 +1441,23 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         why=f"{quiet_profile.get('qualifying_tails',0)} non-silent full-band quiet tails in separate excerpts with gradual entry, at least 50 dB below active programme.{measured} A clean or restored analogue transfer remains possible."
         if not (disc_specific or disc_resonance):add(V,-weight,why,test='conflict')
         if not (dropout_transport or alignment_supported):add(T,-weight,why,test='conflict')
+    # Strong shifted pilot plus repeated filtering: likely, not verified.
+    pm=pilot.get('metrics') or {}
+    shift_sections=_number(pm.get('strong_sections'),0)
+    shift_tested=_number(pm.get('sampled_sections'),shift_sections)
+    nc=_number(notch_metrics.get('notch_sections'),0); nt=_number(notch_metrics.get('notch_tested_sections'),0)
+    deep_notch=bool(ndr_found and notch_in_band and _number(notch_metrics.get('notch_depth_db'),0)>=10 and nc>=2 and nt>=2 and nc>=math.ceil(2*nt/3))
+    shifted_likely=bool(shifted_support and not fm_verified and fm_independent and fm_gate
+        and shift_sections>=2 and shift_sections>=math.ceil(2*shift_tested/3)
+        and _number(pm.get('prominence_db'),0)>=24 and _number(pm.get('relative_db'),-999)>=-85
+        and 14.5<=fm_cut<=16.0 and fm_drop>=45 and n_response>=2
+        and _number(response.get('sharp_sections'),0)==n_response
+        and fm_unverified_bandwidth_points>=1.5 and not response.get('sample_rate_limited')
+        and not fp.get('adaptive_codec_candidate')
+        and (fm_codec_category not in ('encoder_match','codec_band_match','codec_adaptive','ambiguous','earlier_filter_band_match') or deep_notch)
+        and not any(c['points']<0 for c in contributions[F]))
+    if shifted_likely:
+        context.append('Strong persistent shifted pilot and repeated FM-compatible filtering support Likely FM. Codec-shaped edges require a deep qualified notch. Not verified multiplex evidence; pilot-derived flutter is not a separate FM vote.')
     # Digital source means direct digital-only recording path, not musical
     # production or storage. One maximum contradiction, never a stack.
     digital_conflicts=[]
@@ -1448,6 +1469,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if wobble_good and not musical_wow and (alignment_supported or len(treble_events)>=2):
         digital_conflicts.append((3.,'Tracked technical pitch variation corroborated by separate transport measurements'))
     if fm_verified and (fm_gate or rds_real):digital_conflicts.append((3.,'Verified broadcast signature with compatible filtering or decoded RDS'))
+    elif shifted_likely and wobble_good and not musical_wow and not corroborated_wow:
+        digital_conflicts.append((1.5,'Strong shifted pilot with corroborating broadcast filtering and measured technical flutter'))
     if wobble_good and not musical_wow and hiss_found and hiss.get('certainty') in CONFIRMED and drops>=3:
         digital_conflicts.append((1.5,'Technical pitch variation, sustained broadband hiss and repeated interruptions'))
     if weak_tape_cluster:
@@ -1538,13 +1561,13 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # gates, not changes to detector thresholds or the evidence weights.
     def meaningful_families(stage):
         return sum(v['positive']>=.4 for v in buckets[stage].values())
-    fm_likely_corroborated=bool(fm_independent and fm_gate and not fm_verified
+    fm_likely_corroborated=bool((shifted_likely and scores[F]>=3.0 and meaningful_families(F)>=2) or (fm_independent and fm_gate and not fm_verified
         and scores[F]>=3.0 and meaningful_families(F)>=2
         and fm_unverified_bandwidth_points>=1.5
         and has(F,('pilot',),1.5) and not (residual_pilot or faint_trace or shifted_support)
         and pilot_tier not in ('unqualified_trace','persistent_faint_trace','full_scan','corroborated_shifted')
         and fm_codec_category not in ('encoder_match','codec_band_match','codec_adaptive')
-        and not any(c['points']<0 for c in contributions[F]))
+        and not any(c['points']<0 for c in contributions[F])))
     tv_metrics=broadcast.get('metrics') or {}
     tv_hz=_number(tv_metrics.get('measured_hz'))
     tv_likely=bool(tv_strong or (scores[TV]>=1.5 and tv_hz is not None
@@ -1798,4 +1821,4 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
     return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
