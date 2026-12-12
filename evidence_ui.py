@@ -566,6 +566,8 @@ def origins_html(item):
     for finding in findings:
         source='TV-related interference (not proof of a TV broadcast)' if finding.get('source')=='TV / Video signal' else str(finding.get('source'))
         rows.append('<li><strong>'+esc(source)+'</strong> — '+esc({'Possible':'Likely','Stronger evidence':'Clear','Strong equipment evidence':'Likely'}.get(finding.get('certainty'),finding.get('certainty') or 'Evidence estimate'))+'; '+esc(f(finding.get('score'),2))+' weighted points.</li>')
+    for finding in item.get('competing_origins') or []:
+        rows.append('<li><strong>'+esc(finding.get('source'))+'</strong> — Tentative alternative; '+esc(f(finding.get('score'),2))+' weighted points (not a separate stage).</li>')
     return '<div class="ac-origin-summary"><ul class="ac-origin-list">'+''.join(rows)+'</ul><p>Weighted points are not probabilities.</p></div>'
 
 
@@ -859,6 +861,8 @@ def origin_totals(item):
     rank=sorted(totals,key=lambda name:-totals[name]); winning=(item.get('metrics') or {}).get('source_rank') or (rank[0] if rank else 'Unresolved')
     stages=item.get('supported_stages') or []
     result='; '.join(f"{v['source']} ({v['score']:.2f} points; {v.get('certainty','estimate').lower()})" for v in stages) or ('Origin undetermined' if winning=='Unknown' else winning)
+    if item.get('competing_origins'):
+        result+=' or '+ ' or '.join(f"{v['source']} ({v['score']:.2f} points; tentative alternative)" for v in item['competing_origins'])
     # Explicitly surface score adjustments and fallback when active.
     adjustments=[]
     for name,entries in contrib.items():
@@ -881,7 +885,7 @@ def origin_totals(item):
                 cells.append(cell)
             rows_b.append((family,*cells))
         bucket_html=heading('Evidence-family balance','Applied positive points / family budget; deductions in parentheses. Strong FM fingerprints may exceed the ordinary 12-point total.',table(('Evidence family',*SHORT),rows_b))
-    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Multiple origins may coexist; tentative findings are not confirmed.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Leading qualifying interpretation: '+winning+'.')+'</p>')
+    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Near-tied medium interpretations are alternatives, not separate recording stages.' if item.get('competing_origins') else 'Multiple origins may coexist; each has its own confidence grade.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Leading qualifying interpretation: '+winning+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

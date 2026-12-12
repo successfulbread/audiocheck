@@ -1,3 +1,7 @@
+# v3.5.7 BETA — origin confidence and competing hypotheses
+
+Individual stage confidence, near-tied alternative media, and more decisive corroborated origin findings. See CALIBRATION_V357.md. Install all matching update files, including `origin_fusion.py` and `evidence_ui.py`.
+
 # v3.5.6 BETA — localized rotation recovery
 
 Fallback local click-train scan with waveform comparison, missing-turn handling, musical screening, measured timestamps and RPM evidence. Install all matching update files, including new `local_rotation.py`. See CALIBRATION_V356.md.

@@ -16,6 +16,8 @@ LABELS = ('Vinyl / Record', 'Cassette / Tape', 'FM radio', 'AM radio',
           'TV / Video signal', 'Digital source')
 LIKELY_INDEX = 36
 CLEAR_INDEX = 65
+TIE_MARGIN = .25
+LIKELY_POINTS = 1.8
 CONFIRMED = ('Strong', 'High')
 USABLE = CONFIRMED + ('Possible', 'Tentative')
 
@@ -1367,7 +1369,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         pct=round(35+62*dominance*completeness)
         if name=='AM radio': pct=min(pct,68 if am_sharp and mono and not low_bit else 59)
         if name=='TV / Video signal': pct=min(pct,76 if tv_strong else 60)
-        if name=='FM radio' and not fm_verified: pct=min(pct,LIKELY_INDEX-1)
+        if name=='FM radio' and not fm_verified: pct=min(pct,64 if fm_likely_corroborated else LIKELY_INDEX-1)
         if name=='FM radio' and not rds_real and (not pilot_found or pilot.get('certainty') not in CONFIRMED): pct=min(pct,72 if direct_pilot else 65)
         if name=='FM radio' and not fm_gate and not rds_real:pct=min(pct,72 if pilot.get('certainty') in CONFIRMED else 55)
         if name=='Cassette / Tape' and sum(v['positive']>0 for v in buckets[name].values())<2: pct=min(pct,60)
@@ -1400,16 +1402,63 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # hide a real physical finding, and TV equipment does not compete with FM.
     def has(stage, tests, minimum=0.):
         return any(c['test'] in tests and c['points']>=minimum and c['points']>0 for c in contributions[stage])
+    # A few genuinely independent observations are more valuable than a
+    # high total of correlated or nonspecific observations. These are policy
+    # gates, not changes to detector thresholds or the evidence weights.
+    def meaningful_families(stage):
+        return sum(v['positive']>=.4 for v in buckets[stage].values())
+    fm_likely_corroborated=bool(fm_independent and fm_gate and not fm_verified
+        and scores[F]>=3.0 and meaningful_families(F)>=2
+        and fm_unverified_bandwidth_points>=1.5
+        and has(F,('pilot',),1.5) and not (residual_pilot or faint_trace or shifted_support)
+        and pilot_tier not in ('unqualified_trace','persistent_faint_trace','full_scan','corroborated_shifted')
+        and fm_codec_category not in ('encoder_match','codec_band_match','codec_adaptive')
+        and not any(c['points']<0 for c in contributions[F]))
+    tv_metrics=broadcast.get('metrics') or {}
+    tv_hz=_number(tv_metrics.get('measured_hz'))
+    tv_likely=bool(tv_strong or (scores[TV]>=1.5 and tv_hz is not None
+        and min(abs(tv_hz-x) for x in (15625.,15734.26))<=4
+        and _number(tv_metrics.get('matching_sections'),0)>=2
+        and _number(tv_metrics.get('frequency_span_hz'),999)<=2
+        and _number(tv_metrics.get('prominence_db'),0)>=22
+        and tv_relative is not None and tv_relative>=-85))
+    def digital_path_support():
+        return has(D,('digital_highs','digital_filter','digital_floor','digital_stereo','digital_stability'),.65)
+    def likely_support(stage):
+        pts=scores[stage]; multi=meaningful_families(stage)>=2
+        if stage==TV:return tv_likely
+        if stage==F:return fm_verified or fm_likely_corroborated
+        if stage==A:return bool(am_independent and am_sharp and not low_bit and pts>=LIKELY_POINTS and multi)
+        if stage==V:return bool(pts>=LIKELY_POINTS and (disc_motion or quiet_disc_specific or (disc_resonance and multi and has(V,('crackle',),.5))))
+        if stage==T:
+            transport_families={c.get('family') for c in contributions[T] if c['points']>=.35 and c['test'] in ('alignment','wow','treble','mechanical_rotation','tape_corroboration')}
+            return bool(pts>=LIKELY_POINTS and ((multi and has(T,('alignment','wow','treble','tape_corroboration'),.65))
+                or (multi and len(transport_families)>=2)
+                or (variable>=2 and has(T,('alignment',),2.5))
+                or (multi and dropout_transport and has(T,('mechanical_rotation',),1.))))
+        if stage==D:return bool(pts>=LIKELY_POINTS and multi and distinct_stage_evidence(D) and digital_path_support())
+        return False
+    def weak_medium_lead(stage):
+        # Only near a genuinely supported weak competitor: bandwidth plus
+        # a separate tiny timing clue can be listed as an alternative, not a
+        # confirmed tape stage. No hiss-only or bandwidth-only promotion.
+        if scores[stage]<.6:return False
+        if stage==T:
+            return (sum(v['positive']>=.1 for v in buckets[T].values())>=2
+                and has(T,('mechanical_rotation','alignment','wow','treble','dropouts'),.12)
+                and not transport.get('tempo_related'))
+        if stage==D:return has(D,('digital_lines','digital_rhythm','digital_repeats'),.5)
+        return tentative_eligible(stage)
     def eligible(stage):
         pts=scores[stage]
         if stage==TV:return pts>=.5 and has(stage,('tv',),.5)
         if stage=='FM radio':return pts>=1.5 and fm_independent
         if stage=='AM radio':return pts>=1.5 and am_independent
         if stage=='Digital source':return pts>=1.5 and distinct_stage_evidence(stage)
-        if stage=='Vinyl / Record':return pts>=.6 and (disc_motion or (disc_resonance and has(stage,('crackle',),.5)) or (quiet_disc_specific and has(stage,('crackle',),2.)))
+        if stage=='Vinyl / Record':return likely_support(stage) or pts>=.6 and (disc_motion or (disc_resonance and has(stage,('crackle',),.5)) or (quiet_disc_specific and has(stage,('crackle',),2.)))
         if stage=='Cassette / Tape':
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow'),.8) and pts<1.5:return False
-            return pts>=.65 and (has(stage,('mechanical_rotation','alignment'),1.) or (has(stage,('mechanical_rotation','alignment','wow','treble','dropouts'),.5) and sum(v['positive']>0 for v in buckets[stage].values())>=2))
+            return likely_support(stage) or pts>=.65 and (has(stage,('mechanical_rotation','alignment'),1.) or (has(stage,('mechanical_rotation','alignment','wow','treble','dropouts'),.5) and sum(v['positive']>0 for v in buckets[stage].values())>=2))
         return False
     def tentative_eligible(stage):
         # A lower presentation threshold is not a new scoring or speed rule.
@@ -1449,7 +1498,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             leads=[x for x in leads if x!='Digital source' or eligible(x)]
             supported=[x for x in supported if x in leads]
         if not leads:continue
-        primary=leads[0] if category==MEDIUM or not supported else supported[0]
+        primary=next((x for x in supported if likely_support(x)),None) or (leads[0] if not supported else supported[0])
         selected.append(primary)
         if primary not in supported:tentative_only.add(primary)
         # A second medium/transmission needs independent, meaningful support;
@@ -1457,6 +1506,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         for x in supported:
             if x==primary:continue
             if scores[x]<1.5 or not distinct_stage_evidence(x):continue
+            if x==D and primary in media:continue
             if x in media and primary in media:
                 # Two analogue media need evidence not already explained by a single noisy transfer.
                 tape_specific=has('Cassette / Tape',('alignment','wow','treble'),1.5) and sum(v['positive']>0 for v in buckets['Cassette / Tape'].values())>=2
@@ -1479,6 +1529,23 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 buckets[T]['Tentative composite']={'budget':1.,'raw_positive':1.,'positive':1.,'negative':0.,'net':1.}
                 contributions[T][-1].update(raw_points=1.,family='Tentative composite')
                 scores[T]=round(scores[T]+1.,2)
+    competing_alternatives=[]
+    selected_media=[x for x in selected if x in MEDIUM]
+    if len(selected_media)==1:
+        lead=selected_media[0]
+        for other in sorted((x for x in MEDIUM if x!=lead),key=lambda x:-scores[x]):
+            if (abs(scores[lead]-scores[other])<=TIE_MARGIN+1e-9
+                and weak_medium_lead(other) and weak_medium_lead(lead)
+                and not (likely_support(lead) or likely_support(other))):
+                competing_alternatives.append(other)
+        if competing_alternatives:
+            all_competing=sorted([lead]+competing_alternatives,key=lambda x:-scores[x])
+            primary=all_competing[0]
+            if primary!=lead:
+                selected[selected.index(lead)]=primary
+                tentative_only.discard(lead);tentative_only.add(primary)
+            competing_alternatives=[x for x in all_competing if x!=primary]
+            origin_selection_notes.append('Competing tentative medium interpretations: '+' or '.join(f'{x} ({scores[x]:.2f} points)' for x in all_competing)+'. The scores are effectively tied; these are alternatives, not separate recording stages.')
     if quiet_disc_lead and V in selected and not (disc_motion or disc_resonance):
         if not quiet_disc_specific or not eligible(V):tentative_only.add(V)
         note='Repeated irregular crackle in quiet passages supports a disc transfer without independently validated rotation or groove resonance. RPM is unconfirmed.'
@@ -1492,23 +1559,35 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         lead=max(chosen,key=lambda x:scores[x])
         for other in sorted((x for x in category if x not in selected and scores[x]>0),key=lambda x:-scores[x]):
             delta=scores[lead]-scores[other]
-            if delta<0:
+            if other in competing_alternatives:continue
+            if delta<0 and other==D and lead in media:
+                origin_selection_notes.append(f'{other} has {scores[other]:.2f} points, but digital-compatible production clues do not establish a separate carrier; {lead} has stronger physical-medium support.')
+            elif delta<0:
                 origin_selection_notes.append(f'{other} scores {scores[other]:.2f} versus {scores[lead]:.2f} for {lead}, but does not qualify as a selected origin under the source-specific evidence rules. Review its measured clues; points alone do not establish origin.')
             elif scores[other]>=.5 and delta<=.75:
                 origin_selection_notes.append(f'Competing possibility: {other} ({scores[other]:.2f} points) is close to {lead} ({scores[lead]:.2f}). These weights do not establish separate recording stages.')
                 # An ambiguous medium comparison cannot become a decisive
                 # headline on score alone. Strong verified signatures keep
                 # their existing classification.
-                if category==MEDIUM and not (disc_motion or dropout_transport):tentative_only.add(lead)
+                if category==MEDIUM and delta<=TIE_MARGIN and eligible(other) and likely_support(other) and not (disc_motion or dropout_transport):tentative_only.add(lead)
+    if faint_trace and F not in selected:
+        origin_selection_notes.append('Weak additional FM clue: persistent faint near-19 kHz trace; reception unconfirmed.')
     context.extend(origin_selection_notes)
     def stage_certainty(stage):
         if stage in tentative_only:return 'Tentative'
-        if stage==TV:return 'Likely' if tv_strong else 'Tentative'
+        if stage==D and not digital_path_support():return 'Tentative'
+        if stage==TV:return 'Likely' if tv_likely else 'Tentative'
         specific=any(c['strength']=='specific' and c['points']>0 for c in contributions[stage])
         independent=sum(v['positive']>0 for v in buckets[stage].values())
         clear_allowed=(stage!='Digital source' and not (stage==V and not (disc_motion or disc_resonance)) and not (stage==F and not fm_verified))
-        return 'Clear' if confidence(stage)>=CLEAR_INDEX and (specific or independent>=2) and clear_allowed else 'Likely' if confidence(stage)>=LIKELY_INDEX else 'Tentative'
-    ranked_stages,groups=stage_groups(selected,scores,confidence,stage_certainty,evidence,metadata,power,response,broadcast)
+        return 'Clear' if confidence(stage)>=CLEAR_INDEX and (specific or independent>=2) and clear_allowed else 'Likely' if likely_support(stage) or (confidence(stage)>=LIKELY_INDEX and eligible(stage) and stage!=F) else 'Tentative'
+    def reported_confidence(stage):
+        grade=stage_certainty(stage); value=confidence(stage)
+        return min(value,LIKELY_INDEX-1) if grade=='Tentative' else max(LIKELY_INDEX,min(value,CLEAR_INDEX-1)) if grade=='Likely' else max(CLEAR_INDEX,value)
+    ranked_stages,groups=stage_groups(selected,scores,reported_confidence,stage_certainty,evidence,metadata,power,response,broadcast)
+    if competing_alternatives:
+        for group in groups:
+            if group['category']=='Recording medium':group['summary']='Competing tentative alternatives: '+', '.join(competing_alternatives)+'. Not separate recording stages.'
     production=[c for c in contributions[D] if c['test'] in ('digital_lines','digital_rhythm','digital_repeats') and c['points']>0]
     if production:
         groups.insert(0,{'category':'Production characteristics','findings':[],'summary':'Measured digital-compatible musical precision: '+' '.join(c['reason'] for c in production)+' This may survive an analogue transfer and does not identify the carrier.'})
@@ -1529,24 +1608,35 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if not selected:
         result='Origin undetermined';certainty='Unclear';winner='Unknown';percent=0;points=strongest;runner=max(LABELS,key=lambda x:scores[x]);independent=specific=0
     else:
-        winner=max(selected,key=lambda x:scores[x]);points=scores[winner];percent=confidence(winner)
+        grade_order={'Tentative':0,'Likely':1,'Clear':2}
+        winner=max(selected,key=lambda x:(grade_order[stage_certainty(x)],scores[x]));points=scores[winner];percent=reported_confidence(winner)
         runner=max((x for x in LABELS if x!=winner),key=lambda x:scores[x])
         specific=sum(c['strength']=='specific' and c['points']>0 for c in contributions[winner]);independent=sum(v['positive']>0 for v in buckets[winner].values())
-        if len(selected)>1:
-            result=('Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Likely')+' combined origin: '+' + '.join('TV-related interference' if x==TV else x for x in selected)
-            certainty='Tentative' if any(stage_certainty(x)=='Tentative' for x in selected) else 'Possible'
+        if competing_alternatives:
+            primary_medium=next(x for x in selected if x in MEDIUM)
+            result='Tentative '+ ' or '.join([primary_medium]+competing_alternatives)
+            others=[x for x in selected if x!=primary_medium]
+            if others:result+='; '+ '; '.join(stage_certainty(x)+' '+('TV-related interference' if x==TV else x) for x in others)
+            certainty={'Clear':'High','Likely':'Possible','Tentative':'Tentative'}[stage_certainty(winner)]
+        elif len(selected)>1:
+            # Keep each stage's grade: a weak extra clue must not turn a
+            # clear medium or reception finding into a tentative headline.
+            ordered=sorted(selected,key=lambda x:(grade_order[stage_certainty(x)],scores[x]),reverse=True)
+            result='; '.join(stage_certainty(x)+' '+('TV-related interference' if x==TV else x) for x in ordered)
+            certainty={'Clear':'High','Likely':'Possible','Tentative':'Tentative'}[stage_certainty(winner)]
         elif winner==TV:
-            result='TV-related interference; recording origin undetermined';certainty='Possible' if tv_strong else 'Tentative'
+            result=('Likely' if tv_likely else 'Tentative')+' TV-related interference; recording origin undetermined';certainty='Possible' if tv_likely else 'Tentative'
         else:
             certainty='High' if stage_certainty(winner)=='Clear' else 'Possible' if stage_certainty(winner)=='Likely' else 'Tentative'
             if winner in tentative_only:certainty='Tentative'
             if winner=='Digital source' and certainty=='High':certainty='Possible'
             result=('Clear finding: ' if certainty=='High' else 'Likely ' if certainty=='Possible' else 'Tentative ')+winner
     if tentative_only:context.insert(0,'Tentative leads retain weak measured evidence for review; they are not confirmed origins.')
-    if len(selected)>1:context.insert(0,'Independent origin and equipment findings may coexist; tentative findings are not confirmed.')
+    if len(selected)>1:context.insert(0,'Independent origin and equipment findings may coexist; each has its own confidence grade.')
+    if competing_alternatives:context.insert(0,'Near-tied medium clues are competing interpretations, not evidence of multiple transfers.')
     if TV in selected:context.insert(0,'A TV scan line may originate from nearby equipment; TV-related interference is not proof of a television broadcast.')
     if not selected:detail='Evidence remains insufficient to identify a recording medium or broadcast source. See individual measurements and weighted scores.'
-    else:detail=' '.join([v for x in selected for v in evidence[x]]+context[:4])
+    else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
-    return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
+    return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
             'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
