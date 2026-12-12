@@ -1,3 +1,7 @@
+# v3.6.0 BETA — balanced counter-evidence
+
+Measured quiet-tail checks, capped cross-medium deductions, bounded digital-only conflicts, moderated AM stereo scoring and additional tentative routes. See CALIBRATION_V360.md. Install all matching update files including counter_evidence.py.
+
 # v3.5.9 BETA — quiet disc texture and Origins layout
 
 Tentative vinyl lead from bounded quiet stereo-difference impulse texture and measured hiss; outcome indicators restored above Why. See CALIBRATION_V359.md. Install all matching update files.

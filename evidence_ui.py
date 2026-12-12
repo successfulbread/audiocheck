@@ -700,7 +700,7 @@ TESTS={
  'alignment':('Tape-head alignment','Coherent two-band L/R delay supports tape: 5.5–6 points for varying delay, 1.5–2.5 for fixed delay. Mixing and stereo processing can imitate fixed offsets.'),
  'rumble':('Rumble','Persistent 10–35 Hz energy relative to bass gives weak vinyl support (up to 2 provisional points for repeated subsonic stereo-difference energy); machinery and handling may cause it.'),
  'phase':('AM channel format','Mono with a persistent narrow edge earns at most one AM bandwidth point without independent reception evidence. With corroboration, a 3–5 kHz edge can earn up to five points. Distinct stereo channels count against ordinary AM when the bandwidth is AM-like; ordinary stereo delay and polarity are not scored.'),
- 'conflict':('Head alignment conflict adjustment','Corroborated tape-head alignment and transport defects deduct one vinyl point unless independent disc evidence is strong.'),
+ 'conflict':('Bounded medium counter-evidence','Measured clean quiet tails or corroborated competing transport signatures can reduce a medium score; independent physical evidence is protected.'),
  'tape_corroboration':('Corroborating tape defects','Two or three distinct mechanical evidence families add raw 2 or 3 points before family limits; similar dropout measurements are grouped.'),
  'am_stereo':('AM stereo identification candidates','Low-frequency stereo-difference lines are candidate clues, not sufficient confirmation of AM stereo.'),
  'am_whistle':('AM whistle / suppression notch','Persistent 9 or 10 kHz tones or two-sided notches weakly corroborate an AM-compatible path.'),
@@ -857,6 +857,8 @@ def origin_totals(item):
         if test in ('conflict','fallback','phase') and not any(pts.values()):continue
         rows.append((label,*[f'{pts.get(name,0):+.2f}' if pts.get(name,0) else '0' for name in SOURCES]))
     rows.sort(key=lambda row: (0 if any(v.startswith('+') for v in row[1:]) else 1 if any(v.startswith('-') for v in row[1:]) else 2, -sum(abs(float(v)) for v in row[1:])))
+    rows.append(('SUPPORT',*[f'{sum(e.get("points",0) for e in contrib.get(name,[]) if e.get("points",0)>0):+.2f}' for name in SOURCES]))
+    rows.append(('DEDUCTIONS',*[f'{sum(e.get("points",0) for e in contrib.get(name,[]) if e.get("points",0)<0):+.2f}' for name in SOURCES]))
     rows.append(('TOTAL',*[f'{totals.get(name,0):.2f}' for name in SOURCES]))
     rank=sorted(totals,key=lambda name:-totals[name]); winning=(item.get('metrics') or {}).get('source_rank') or (rank[0] if rank else 'Unresolved')
     stages=item.get('supported_stages') or []
@@ -867,7 +869,7 @@ def origin_totals(item):
     adjustments=[]
     for name,entries in contrib.items():
         for e in entries:
-            if e.get('test') in ('conflict','digital_conflict','fallback'):
+            if e.get('points',0)<0 or e.get('test')=='fallback':
                 adjustments.append((name,e.get('test'),f"{e['points']:+.2f}",e.get('reason','')))
     buckets=item.get('evidence_buckets') or {}
     bucket_html=''

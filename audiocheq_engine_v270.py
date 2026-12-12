@@ -1,4 +1,4 @@
-"""AudioCheQ v3.5.9 BETA: measured origin evidence.
+"""AudioCheQ v3.6.0 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -29,6 +29,7 @@ from file_history import inspect_file
 from metadata_inspector import inspect_metadata
 from rds_inspector import inspect_rds
 from observations import enrich_findings
+from counter_evidence import quiet_tail_window, summarize_quiet
 from origin_fusion import score_origin, mechanical_rotation_evidence
 from codec_fingerprints import compare_codec
 from fm_evidence import encoder_filter, stereo_reception_window, consolidate_reception, spectral_edge_stability
@@ -37,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.5.9 BETA"
+ANALYZER_VERSION = "3.6.0 BETA"
 NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2401,6 +2402,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile),[]),
             "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"],music_profile),{}),
             "analog":analog_window,"dropout_detail":drop_detail,
+            "quiet_tail":guarded("quiet-tail counter-evidence",lambda:quiet_tail_window(audio,SAMPLE_RATE),{}),
             "vinyl": guarded("vinyl rotation",lambda: _vinyl_window(audio,rotation_diagnostics,click_cache,music_profile),None),
             "surface":guarded("surface noise",lambda: _surface_noise_window(audio,click_cache),
                 {"quiet_frames":0,"crackly_frames":0,"frames":0,"clicks":0,
@@ -2494,6 +2496,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         metadata['file_history']['detail']+=' '+history['detail']
     stereo = _stereo_format(analyzed, metadata['channels'])
     analog_data=consolidate_analog(analyzed,analyzed_intervals)
+    analog_data["quiet_tail"]=summarize_quiet(analyzed,analyzed_intervals)
     # Save the actual fitted click positions, not hypothetical revolution ticks.
     click_matches=[]; candidate_rows=[]; trials=[]
     for w,(start,duration) in zip(analyzed,analyzed_intervals):
