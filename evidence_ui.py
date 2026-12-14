@@ -756,7 +756,7 @@ def origin_section(item,test,title,data,conclusion):
     else:
         interpretation=concise_text(conclusion,2,300) or 'No qualifying measurement.'
         finding='No additional points' if test=='pilot' and (item.get('metrics') or {}).get('rds_validated') else 'Neutral / insufficient evidence'
-    return ('<div class="ac-data-section ac-origin-'+('positive' if supported else 'negative' if opposed else 'nil')+'" data-origin-test="'+esc(test)+'"><div class="ac-measure-head">'+esc(title)+'</div>'+data+'<p><strong>Interpretation:</strong> '+esc(interpretation)+'</p><div class="ac-origin-score">'+esc(finding)+'</div><p class="ac-applied-weight"><strong>Applied weight: '+esc(applied)+'.</strong></p></div>')
+    return ('<div class="ac-data-section ac-origin-'+('positive' if supported else 'negative' if opposed else 'nil')+'" data-origin-test="'+esc(test)+'"><div class="ac-measure-head">'+esc(title)+'</div><p><strong>Interpretation:</strong> '+esc(interpretation)+'</p>'+data+'<div class="ac-origin-score">'+esc(finding)+'</div><p class="ac-applied-weight"><strong>Applied weight: '+esc(applied)+'.</strong></p></div>')
 
 
 def finding_data(item):
@@ -764,7 +764,7 @@ def finding_data(item):
     # Scalar readings not captured in the per-excerpt observations stay visible.
     metrics=item.get('metrics') or {}
     vals=[(k.replace('_',' '),f(v,3) if isinstance(v,(float,int)) and not isinstance(v,bool) else str(v)) for k,v in metrics.items() if isinstance(v,(str,int,float,bool)) and v is not None]
-    return table(('Measurement','Value'),vals)+table(('Measured observations',),[(n,) for n in notes])
+    return table(('Measurement','Value'),vals+[(f'Observation {i+1}',n) for i,n in enumerate(notes[:12])])
 
 def origin_group(title,content):
     return '<div class="ac-origin-group"><h4 class="ac-origin-group-title">'+esc(title)+'</h4>'+content+'</div>' if content else ''
@@ -952,3 +952,57 @@ def fingerprint_html(item,category='other'):
     if category=='other':
         extra=heading('Persistent low-frequency equipment candidates','Stable 16–90 Hz lines can come from electrical interference, motors, music or other equipment. These measurements do not identify a medium.',table(('Excerpt start','Frequency (Hz)','Frames','Prominence (dB)','Relative level (dB)','Mains-like'),[(timestamp(sec.get('start')),f(v.get('frequency_hz'),2),f"{v.get('frames')}/{v.get('tested_frames')}",f(v.get('prominence_db'),1),f(v.get('relative_db'),1),'Yes' if v.get('mains_like') else 'No') for sec in item.get('low_frequency_lines',[]) for v in sec.get('lines',[])])) if item.get('low_frequency_lines') else ''
     return heading(title,f"Scanned {m.get('scanned_seconds',0):.1f} seconds at {m.get('scan_rate_hz',0):,} Hz; {m.get('tested_frames',0)} usable spectral frames. Narrow features must recur across frames. Frequency matches are not verified station or device identities.",fingerprint_table(values) or '<p>No persistent features met the screening threshold.</p>')+extra
+
+
+def mains_comb_html(item):
+    m=item.get('metrics') or {}
+    if m.get('method')!='full-file harmonic comb':return ''
+    families=m.get('families') or []
+    rows=[]
+    for fam in families:
+        base=fam['base_hz']; n=fam.get('tested_blocks',0)
+        rows.append((f'{base} Hz family',f(fam.get('score'),2),f(fam.get('fundamental_hz'),3) if fam.get('score',0)>0 else 'Not established',fam.get('channel','Unavailable'),f"{fam.get('coherent_sections',0)}/{n}",f"{fam.get('strong_harmonics',0)} / {fam.get('recurring_harmonics',0)}"))
+    harmonic_rows=[]
+    for fam in families:
+        for h in fam.get('harmonics',[]):
+            harmonic_rows.append((f"{fam['base_hz']} Hz × {h['harmonic']}",f(h.get('frequency_hz'),3),f(h.get('comb_frequency_hz'),3),f(h.get('prominence_db'),1),f"{h['matching_blocks']}/{fam['tested_blocks']}",'Strong line' if h['strong'] else 'Weak candidate'))
+    msg=(f"Scanned {m.get('scanned_seconds',0):.2f} seconds in {m.get('block_count',0)} non-overlapping blocks ({m.get('block_seconds',0):.2f} s each; FFT bin spacing {m.get('fft_resolution_hz',0):.3f} Hz). "
+         'The comb score compares recurring narrow energy at a shared frequency spacing with nearby off-family spacings; it is an evidence index, not a probability. Shared 300/600 Hz harmonics are excluded. A fitted comb is not itself a measured fundamental.')
+    if any(a.get('internal_conflict') for a in families):msg+=' Competing roots within a family prevent confirmation.'
+    msg+=(' Qualified for the existing speed-reference check.' if m.get('speed_reference_eligible') else ' Not used as an electrical playback-speed reference.')
+    return heading('Whole-recording harmonic comparison',msg,table(('Family','Evidence index','Fitted root (Hz)','Channel','Coherent blocks','Strong / recurring lines'),rows)+table(('Harmonic','Measured peak (Hz)','Comb position (Hz)','Median prominence (dB)','Blocks ≥3 dB','Assessment'),harmonic_rows))
+
+
+def plain_finding_reason(key,item,default):
+    """Lead every Why with a short, file-specific interpretation, not a method lecture."""
+    m=item.get('metrics') or {}; detail=item.get('detail') or default
+    state=item.get('certainty'); positive=state in ('High','Strong','Possible','Tentative')
+    if key=='Likely audio source':
+        stages=item.get('supported_stages') or []
+        if not stages:return 'No origin has enough distinctive support to be selected. The measured positive and negative clues below may still help narrow the possibilities.'
+        descriptions={'rotation':'repeating disc-like timing','crackle':'surface impulses and crackle','pilot':'a pilot-like narrow tone','notch':'a narrow broadcast-compatible filter gap','bandwidth':'the measured frequency cutoff','alignment':'channel timing differences','mechanical_rotation':'repeating mechanical noise','hiss':'background noise','wow':'pitch instability','dropout':'brief signal losses','fm_reception':'stereo reception-like noise','rds':'decoded broadcast information','digital_rhythm':'precise musical timing','digital_filter':'filtering compatible with digital processing','tv':'a television scan-frequency tone','surface_scan':'distributed surface crackle','low_fidelity_composite':'combined recording defects'}
+        parts=[]
+        for a in stages[:3]:
+            source=a.get('source','Origin'); entries=sorted((e for e in (item.get('score_contributions') or {}).get(source,[]) if e.get('points',0)>0),key=lambda e:-e['points'])
+            phrases=list(dict.fromkeys(descriptions.get(e.get('test'),TESTS.get(e.get('test'),('measured signal evidence',))[0].lower()) for e in entries))[:2]
+            parts.append(f"{a.get('certainty','Tentative')} {source} is supported by "+' and '.join(phrases or ['the measured evidence']))
+        reason='; '.join(parts)+'.'
+        if item.get('competing_origins'):return reason+' Closely matched alternatives are not confirmed separate recording stages.'
+        return reason+(' Several recording stages may coexist.' if len(stages)>1 else ' The score is an evidence weight, not proof of the original medium.')
+    if key=='Likely power system':return concise_text(detail,2,390)
+    if key=='NDR-style 10 kHz dip':
+        hz=m.get('notch_median_hz') or m.get('notch_candidate_hz'); depth=m.get('notch_depth_db')
+        if hz is not None and depth is not None:return f"A narrow reduction in sound near {hz:,.0f} Hz measures {depth:.1f} dB below nearby frequencies. "+('It is consistent with a broadcast filter, but does not identify a station.' if positive else 'It did not meet the required persistence or depth checks.')
+        return 'No sufficiently repeatable narrow 10 kHz gap was established. Filtering or limited bandwidth can prevent this test.'
+    if key=='FM stereo pilot':
+        hz=m.get('measured_hz'); prom=m.get('prominence_db')
+        if hz is not None and positive:return f"A narrow tone near {hz:,.2f} Hz "+(f"stands {prom:.1f} dB above nearby frequencies. " if prom is not None else 'was measured. ')+('It is compatible with the FM stereo pilot, but is not verified.' if state=='Tentative' or 'shifted' in str(item.get('result','')).lower() else 'Its frequency and persistence support the FM pilot interpretation.')
+        return 'No qualified 19 kHz pilot was established. Receiver filtering or a later low-bandwidth copy can remove this tone.'
+    if key=='Audio bandwidth':
+        reach=m.get('estimated_cutoff_khz'); kind=m.get('response_kind')
+        return (f'The measured filter edge or usable frequency reach is approximately {reach:.2f} kHz. ' if isinstance(reach,(int,float)) else 'No reliable frequency edge was measured. ')+(f'{kind}; compare the encoder and broadcast clues below.' if kind else 'A cutoff alone cannot identify the recording medium.')
+    if key=='Analog wear / transport':return (f"The measured wear and transport clues give record {f(m.get('record_score'),2)} points and tape {f(m.get('tape_score'),2)} points. " if m.get('record_score') is not None and m.get('tape_score') is not None else '')+concise_text(detail,1,210)
+    if key=='Vinyl rotation':return concise_text(detail,2,360) or 'No reliable rotation pattern was measured.'
+    if key in ('Stereo / phase','Disc surface noise','Background hiss','Possible tape dropouts','Pitch / musical tuning','Radio / TV signals','Wow and flutter','Digital file history','Embedded metadata','RDS / RadioText'):
+        return concise_text(default,2,380)
+    return concise_text(detail,2,380) or 'No reliable measurement was available for this test.'

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.3 BETA: measured origin evidence.
+"""AudioCheQ v3.6.4 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.3 BETA"
+ANALYZER_VERSION = "3.6.4 BETA"
 NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2461,7 +2461,19 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             rotation=base_rotation
             rotation["detail"]+=" Strong standard-excerpt fit retained in deep analysis."
     surface = _consolidate_surface(analyzed)
-    electrical = _consolidate_electrical(analyzed)
+    excerpt_electrical = _consolidate_electrical(analyzed)
+    from mains_comb import scan_file as scan_mains
+    electrical = guarded('whole-file harmonic comb',lambda:scan_mains(path),None)
+    if electrical is None:
+        electrical = excerpt_electrical
+        electrical['detail'] += ' Full-recording scan unavailable; excerpt evidence only.'
+    else:
+        # A speed estimate needs the existing independently qualified technical
+        # reference gate as well; a new weak/competing comb never supplies it.
+        electrical['metrics']['excerpt_comparison'] = {'result':excerpt_electrical['result'],'families':excerpt_electrical['metrics']['families']}
+        if electrical['speed_reference_hz'] != excerpt_electrical['speed_reference_hz']:
+            electrical['speed_reference_hz'] = None
+        electrical['metrics']['speed_reference_eligible'] = electrical['speed_reference_hz'] is not None
     broadcast = _consolidate_broadcast(analyzed)
     ndr = _consolidate_ndr(analyzed)
     hiss = _consolidate_hiss(analyzed)
@@ -2802,7 +2814,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     if charts:
         def build_charts():
             from spectrograms import make_evidence_charts
-            return make_evidence_charts(plot_sections, rows, metadata["input_rate"])
+            result=make_evidence_charts(plot_sections, rows, metadata["input_rate"])
+            if electrical.get('metrics',{}).get('method')=='full-file harmonic comb':
+                from mains_comb import render_full_spectrogram
+                full=guarded('whole-file hum chart',lambda:render_full_spectrogram(path,electrical),None)
+                if full and len(full['image_base64'])<=400000:
+                    result.setdefault('Likely power system',[]).append(full)
+            return result
         metadata["spectrograms"] = guarded("evidence graphs", build_charts,{})
         if any(issue.startswith("evidence graphs:") for issue in optional_issues):
             metadata["graph_warning"] = "Some evidence graphs could not be drawn. Measurements are still available."

@@ -137,10 +137,10 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         frequencies = [(harm, hz) for x in tested for harm, hz in x.get('freqs', [])]
         freqs_text = ', '.join(f'{f:.2f} Hz (×{harm})' for harm, f in frequencies[:7]) or 'none passed persistence gates'
         add('Likely power system',
-            f'{base} Hz family: {accepted} accepted / {weak} weak distinct harmonic tests '
+            f'Excerpt-only comparison, {base} Hz family: {accepted} accepted / {weak} weak distinct harmonic tests '
             f'across {framecount} independent FFT blocks; measured candidate lines: {freqs_text}.')
     add('Likely power system', spans,
-        'Likely hum requires a coherent harmonic family in at least two separated excerpts. Within an excerpt, strong peaks require 12 dB prominence, 10 dB isolation, and a common implied fundamental in at least two independent blocks. Weak candidates only favour a family tentatively. The shared 300 Hz harmonic does not distinguish 50 from 60 Hz.',
+        'The older excerpt-based comparison is retained as a separate check. Within an excerpt, strong peaks require 12 dB prominence, 10 dB isolation, and a common implied fundamental in at least two independent blocks. The new whole-file harmonic comb, when available, determines the hum headline. Shared harmonics do not distinguish the two families.',
         sampled_sections=count)
 
     for name, target in [('525-line TV', 15734.26), ('625-line TV', 15625.0)]:

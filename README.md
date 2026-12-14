@@ -1,3 +1,7 @@
+# v3.6.4 BETA - whole-recording harmonic comb and readable evidence
+
+AudioCheQ by Successful-Bread. Electrical hum now compares harmonics through 600 Hz across the full recording in both modes, with confidence safeguards and a whole-file spectrogram. Why cards start with a concise reason; detailed origin measurements remain available. Install all matching update files, including mains_comb.py. See CALIBRATION_V364.md.
+
 # v3.6.3 BETA - stronger shifted FM confidence
 
 Corroborated shifted pilots can support Likely FM; deep persistent notch weighting and guarded digital-only deduction. See CALIBRATION_V363.md. Install all matching update files.

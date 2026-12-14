@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.3 BETA - upload-only interface; refined electrical hum evidence."""
+"""AudioCheQ v3.6.4 BETA - upload-only interface; refined electrical hum evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.6.3 BETA"
+APP_VERSION = "3.6.4 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -369,7 +369,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.3 BETA</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ by Successful-Bread is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.4 BETA</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -982,10 +982,9 @@ def card(label, item, key=None, evidence_plots=None):
     # Show the actual measurement notes across every card, including negative
     # tests. Keep the user-friendly explanation and numerical data together.
     numeric_notes=[str(x) for x in raw_notes if str(x).strip()]
-    if numeric_notes and key not in ('Analog wear / transport','Likely audio source','Playback speed','Vinyl rotation'):
-        detail_html += ('<div class="ac-measure-head">Measured data &amp; test context</div>'
-                        '<ul class="ac-measure-list">'+''.join(
-            '<li>'+html.escape(note[:320])+'</li>' for note in numeric_notes[:12])+'</ul>')
+    if key not in ('Analog wear / transport','Likely audio source','Playback speed','Vinyl rotation','Likely power system','Audio bandwidth','Embedded metadata','Spectral fingerprints','Broadcast fingerprints'):
+        from evidence_ui import finding_data
+        detail_html += finding_data(item)
     if key=='Analog wear / transport' and item.get('analog_measurements'):
         from evidence_ui import analog_html
         detail_html += analog_html(item)
@@ -1020,7 +1019,8 @@ def card(label, item, key=None, evidence_plots=None):
         data=item.get('spectral_fingerprints') or item
         detail_html += fingerprint_html(data,'electrical' if key=='Likely power system' else 'broadcast' if key=='Broadcast fingerprints' else 'other')
     if key=='Likely power system':
-        from evidence_ui import table
+        from evidence_ui import table, mains_comb_html
+        detail_html = mains_comb_html(item)+detail_html
         detail_html += ('<div class="ac-measure-head">Mains frequency by country / region</div>'
             +table(('Frequency','Country and regional examples'),[
                 ('50 Hz — Europe / Asia','United Kingdom, Ireland, France, Germany, Spain, Italy, Portugal, Netherlands, Belgium, Switzerland, Austria, Poland, Sweden, Norway, Finland, Russia, Ukraine; China, India, Pakistan, Vietnam, eastern Japan (Tokyo); Australia, New Zealand, South Africa, Egypt, Argentina, Chile.'),
@@ -1043,7 +1043,7 @@ def card(label, item, key=None, evidence_plots=None):
                         '<div class="ac-tag-fields">'+''.join(tagrows)+'</div>')
     graph_html=''
     if evidence_plots and key!='Vinyl rotation':
-        for entry in evidence_plots[:4 if key=='Likely audio source' else 2]:
+        for entry in evidence_plots[:4 if key=='Likely audio source' else 3 if key=='Likely power system' else 2]:
             img=entry.get('image_base64','')
             if not isinstance(img,str) or not re.fullmatch(r'[A-Za-z0-9+/=]{100,400000}',img):
                 continue
@@ -1061,7 +1061,7 @@ def card(label, item, key=None, evidence_plots=None):
         # Keep outcome indicators, the result and numerical scores above Why. Retain all
         # explanatory text and measurements inside the same disclosure.
         detail_html = origin_summary + quick_html + detail_html
-        detail_html += origin_details(item,frequency_graphs=graph_html)+origin_totals(item)
+        detail_html += origin_totals(item)+graph_html+'<details class="ac-origin-nil-group"><summary>Detailed measurements by test</summary>'+origin_details(item,frequency_graphs='')+'</details>'
         quick_html=''
         scores=m.get('clue_scores') or {}
         origin_summary=origin_score_chart(item)
@@ -1070,8 +1070,6 @@ def card(label, item, key=None, evidence_plots=None):
     if key!='Likely audio source':
         from evidence_ui import concise_text, finding_data
         # Show measurements before explanation, even when detector status is negative.
-        if not numeric_notes and key not in ('Vinyl rotation','Playback speed','Embedded metadata','Digital file history','Spectral fingerprints','Broadcast fingerprints','Likely power system'):
-            detail_html=finding_data({'metrics':m})+detail_html
         scored=item.get('_origin_test_scores') or []
         if scored:
             reasons=list(dict.fromkeys(concise_text(e.get('reason'),1,220) for e in sorted(scored,key=lambda e:-abs(e.get('points',0))) if e.get('points')))
@@ -1081,10 +1079,9 @@ def card(label, item, key=None, evidence_plots=None):
             score_line='; '.join(f'{name} {v:+.2f}' for name,v in totals.items() if v) or '0 points'
             if any(e.get('strength')=='weak' and e['points']>0 for e in scored) and not positive:
                 pill='Tentative clue';cls=cls.replace('none','maybe');result={'FM stereo pilot':'Tentative FM pilot clue','NDR-style 10 kHz dip':'Tentative 10 kHz dip','Radio / TV signals':'Tentative TV signal','Wow and flutter':'Tentative pitch instability'}.get(key,'Tentative clue — '+result)
-            detail_html+='<p><strong>Interpretation:</strong> '+html.escape(interpretation)+'</p><p><strong>Finding / applied weight:</strong> '+html.escape(score_line)+'.</p>'
+            detail_html+='<p><strong>Applied weight:</strong> '+html.escape(score_line)+'.</p>'
         elif key!='Vinyl rotation':
             interpretation=concise_text(item.get('detail') or item.get('result') or why(key,item),2,280)
-            detail_html+='<p><strong>Interpretation:</strong> '+html.escape(interpretation)+'</p>'
             if key in ('FM stereo pilot','NDR-style 10 kHz dip','Radio / TV signals','RDS / RadioText','Stereo / phase','Wow and flutter','Audio bandwidth'):
                 detail_html+='<p><strong>Applied weight:</strong> 0 points.</p>'
     if key=='Playback speed' and item.get('agreement_summary'):
@@ -1092,6 +1089,9 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Musical tempo' and item.get('main_note'):
         rpm_graph='<p>'+html.escape(item['main_note'])+'</p>'
         if m.get('rpm_tempo_relation'):rpm_graph+='<p>'+html.escape(m['rpm_tempo_relation'])+'; check for rhythmic interference.</p>'
+    from evidence_ui import plain_finding_reason
+    reason=plain_finding_reason(key,item,why(key,item))
+    detail_html='<p class="ac-why-reason"><strong>'+html.escape(reason)+'</strong></p>'+detail_html
     disclosure='Why?'
     origin_class=' ac-origin' if key=='Likely audio source' else ''
     return (f'<section class="ac-card {cls}{origin_class}">'
