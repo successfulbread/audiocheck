@@ -341,7 +341,7 @@ FAMILIES = {
     'Mechanical rotation': ('rotation','mechanical_rotation'),
     'Tape transport / pitch stability': ('wow','dropouts','treble','tape_corroboration','digital_stability','digital_lines'),
     'Surface / quiet noise': ('crackle','hiss','rumble','digital_floor'),
-    'Frequency response': ('bandwidth','digital_highs','digital_filter'),
+    'Frequency response': ('bandwidth','digital_highs','digital_filter','stationary_upper'),
     'Tentative composite': ('low_fidelity_composite',),
     'Broadcast fingerprints': ('pilot','rds','notch','pilot_notch','tv','am_whistle','am_stereo'),
     'Stereo / channel behaviour': ('alignment','phase','digital_stereo','fm_reception'),
@@ -1164,6 +1164,31 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if edge is not None and 14<=edge<=16.5 and edge_drop>=18 and sharp>=1 and n_response>=sharp and _number(response.get('nyquist_khz'),0)>=edge+1.5 and not response.get('sample_rate_limited') and not opposing:
         _,_,category=_fm_codec_weight(edge,response,metadata)
         weak(F,'bandwidth',.25 if category in ('encoder_match','codec_band_match') else .5 if category=='codec_adaptive' else .75 if sharp>=2 else .4,f'{edge:.2f} kHz edge, {edge_drop:.1f} dB decline in {int(sharp)}/{int(n_response)} excerpts; weak FM-compatible filtering.')
+    # Persistent noise and filter observations are a separate, tentative-only
+    # route, not a replacement for multiplex detection or ordinary FM gates.
+    # Require a steep repeated edge; do not treat the shelf as wideband music,
+    # waive existing contradictions, or award new points for a known encoder.
+    shelf=response.get('stationary_upper_screen') or {}
+    whole_notch=notch_metrics.get('whole_file_notch') or {}
+    strong_stationary=bool(shelf.get('qualified') and _number(shelf.get('level_spread_db'),999)<=1.0
+        and _number(shelf.get('flatness'),0)>=.9 and _number(shelf.get('matching_blocks'),0)>=.85*_number(shelf.get('usable_blocks'),999))
+    separate_filter=bool(fm_gate and edge is not None and 14.5<=edge<=16.5 and edge_drop>=45
+        and n_response>=2 and sharp==n_response and not opposing and not response.get('sample_rate_limited')
+        and not (response.get('codec_fingerprint') or {}).get('adaptive_codec_candidate')
+        and fm_codec_category not in ('encoder_match','codec_adaptive'))
+    persistent_dip=bool(ndr_found and notch_in_band and whole_notch.get('qualified'))
+    # For a codec-shaped cutoff, require the independently observed 10 kHz
+    # depression or exceptionally stationary shelf. Both remain ambiguous.
+    tentative_spectral_fm=bool(not fm_verified and not pilot_found and not rds_real and separate_filter
+        and not (valid_rotation or strong_disc or disc_crackle)
+        and (persistent_dip or strong_stationary or (shelf.get('qualified') and fm_codec_category in ('earlier_filter','earlier_filter_band_match','not_applicable'))))
+    if tentative_spectral_fm:
+        if persistent_dip:
+            weak(F,'notch',.25,'Persistent whole-recording 10 kHz depression accompanies a steep FM-compatible edge. The filters may share a cause; not station or reception proof.')
+        if shelf.get('qualified') and not any(c['test']=='fm_reception' and c['points']>0 for c in contributions[F]):
+            weak(F,'stationary_upper',.5 if not persistent_dip else .25,
+                f"A persistent noise-like 13–15 kHz shelf varies {shelf['level_spread_db']:.2f} dB in five-second blocks despite changing programme. The edge is broadcast-compatible, but tape hiss, equalization and lossy encoding can imitate these clues; tentative only.")
+        context.append('Tentative FM-compatible filter/noise combination; no reception-specific pilot or decoded RDS. A codec or other filtering/noise process can explain the measurements.')
     if not broad_am and not rds_real and (mono or near_mono) and cutoff is not None and 2<=cutoff<=10.5 and nyq>=cutoff+1.5 and not response.get('sample_rate_limited') and am_count>=1 and am_drop is not None and am_drop>=10:
         weak(A,'bandwidth',.4 if low_bit else .75,'A measured narrow-band edge in mono or near-mono audio; weak AM-compatible filtering.')
     # Near-miss technical fingerprints retain shape/persistence checks.
@@ -1652,7 +1677,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
             return pts>=.30 and (has(stage,('mechanical_rotation','alignment','wow','treble'),.3) or (not quiet_disc_lead and has(stage,('dropouts',),.4))) and not (transport.get('nonstandard') and not has(stage,('alignment','wow','treble','dropouts'),.3) and (has(stage,('mechanical_rotation',),.01) or texture.get('measured_rpm') or event.get('measured_rpm')))
         if stage=='FM radio':
-            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (pts>=1.5 and fm_combined_filter_lead) or (pts>=2.5 and fm_copy_filter_lead) or (faint_trace and fm_gate and pts>=1.5)
+            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (pts>=1.5 and fm_combined_filter_lead) or (pts>=2.5 and fm_copy_filter_lead) or (faint_trace and fm_gate and pts>=1.5) or (tentative_spectral_fm and pts>=.5)
         if stage=='AM radio':return (pts>=1.0 and am_independent) or (pts>=.75 and am_gate and am_sharp and count>=2 and am_count==count and am_drop>=35 and not low_bit and not fm_verified and not fm_independent and declared is None and not lossy and not response.get('sample_rate_limited') and not fp.get('adaptive_codec_candidate') and not fp.get('reference_matches'))
         if stage=='Digital source':
             if pts>=1.5 and meaningful_families(stage)>=2 and has(D,('digital_highs','digital_floor','digital_filter'),.65) and not digital_conflicts:return True
@@ -1836,4 +1861,4 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
     return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'subthreshold_tape_cluster':tiny_tape_cluster,'subthreshold_alignment_excerpts':tiny_delay_sections,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'tentative_spectral_fm':tentative_spectral_fm,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'subthreshold_tape_cluster':tiny_tape_cluster,'subthreshold_alignment_excerpts':tiny_delay_sections,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}

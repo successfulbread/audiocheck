@@ -599,7 +599,7 @@ def make_evidence_charts(sections, findings, original_rate):
             outcome=str(report.get('result',''))
             confidence=report.get('certainty') in ('Strong','High','Possible','Tentative')
             supported=bool(confidence and (kind!='tv' or any(x in outcome.upper() for x in ('NTSC','PAL','SECAM','TV'))))
-            if kind=='ndr' and ('no ' in outcome.lower() or 'not ' in outcome.lower()):
+            if kind=='ndr' and (('no ' in outcome.lower() or 'not ' in outcome.lower()) or (report.get('metrics') or {}).get('notch_tier')=='whole_file_tentative'):
                 supported=False
             target=(50 if '50 Hz' in outcome else 60) if kind=='mains' else (15625 if kind=='tv' and any(w in outcome for w in ('PAL','SECAM')) and 'NTSC' not in outcome else None)
             if kind=='fm':
@@ -668,7 +668,7 @@ def make_evidence_charts(sections, findings, original_rate):
         elif kind=='ndr':
             target=(report.get('metrics') or {}).get('notch_median_hz')
             bw={'notch_width_hz':(report.get('metrics') or {}).get('notch_width_hz')}
-            supported=supported and 'detected' in str(report.get('result','')).lower()
+            supported=supported and 'detected' in str(report.get('result','')).lower() and (report.get('metrics') or {}).get('notch_tier')!='whole_file_tentative'
         else:
             target=50 if '50 Hz' in str(report.get('result','')) else 60
             supported=supported and any(x in str(report.get('result','')) for x in ('50 Hz','60 Hz'))

@@ -166,6 +166,12 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
         'The standard screen searches ±180 Hz of 19,000; the residual screen also tests stable two-second frames, isolation from neighbouring lines and cross-excerpt agreement.',
         sampled_sections=count, pilot_hits=len(passed), pilot_possible=len(maybe))
 
+    whole = (metadata.get('extended_spectral_screen') or {}).get('notch') or {}
+    if whole.get('frequency_hz') is not None:
+        add('NDR-style 10 kHz dip', f"Whole-recording power-spectrum screen: {whole['frequency_hz']:,.1f} Hz, {whole['depth_db']:.2f} dB deep, {whole['matching_blocks']}/{whole['usable_blocks']} usable five-second blocks matched; {'qualified tentative observation' if whole.get('qualified') else 'did not qualify'}. Sampled excerpts below use the older independent detector.")
+    shelf=(metadata.get('extended_spectral_screen') or {}).get('stationary_upper') or {}
+    if shelf.get('level_spread_db') is not None:
+        add('Audio bandwidth',f"Whole-recording 13–15 kHz shelf: {shelf['level_spread_db']:.2f} dB level spread, flatness {shelf['flatness']:.3f}, {shelf['matching_blocks']}/{shelf['usable_blocks']} usable blocks; mid-band spread {shelf['mid_spread_db']:.2f} dB. {'Stationary noise-like shelf' if shelf.get('qualified') else 'No qualifying stationary shelf'}. Not a measured musical bandwidth or reception-specific signature.")
     dips = [w.get('ndr') for w in windows if w.get('ndr') and w['ndr'].get('freq') is not None]
     detected = [d for d in dips if d.get('supported') or d.get('possible')]
     if dips:

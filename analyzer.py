@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.5 BETA: measured origin evidence.
+"""AudioCheQ v3.6.6 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,8 +38,8 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.5 BETA"
-NOTCH_DETECTOR_VERSION = "2.8-stricter-two-shoulders-consensus"
+ANALYZER_VERSION = "3.6.6 BETA"
+NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
 MAX_SECONDS = 300.0
@@ -2476,6 +2476,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         electrical['metrics']['speed_reference_eligible'] = electrical['speed_reference_hz'] is not None
     broadcast = _consolidate_broadcast(analyzed)
     ndr = _consolidate_ndr(analyzed)
+    from extended_spectral import scan_recording, apply_notch_screen
+    extended = guarded("whole-file spectral persistence", lambda: scan_recording(path, metadata, _decode_window, _ndr_depth_curve), {})
+    ndr = apply_notch_screen(ndr, extended)
+    metadata["extended_spectral_screen"] = extended
     hiss = _consolidate_hiss(analyzed)
     pilot = _consolidate_fm_pilot(analyzed,metadata['input_rate'])
     if pilot.get('certainty') not in ('High','Possible') and (pilot.get('metrics') or {}).get('pilot_tier') in ('unqualified_trace','residual'):
@@ -2746,6 +2750,11 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
                 observed=float(np.median([v['freq'] for v in cluster]));bm.update(fm_edge_khz=round(observed,3),speed_adjusted_fm_edge_khz=round(observed/ratio,3),fm_edge_drop_db=float(np.median([v['drop'] for v in cluster])),sharp_sections=len(cluster))
     reception = consolidate_reception(analyzed)
     bandwidth["fm_reception"] = reception
+    stationary = extended.get("stationary_upper") or {}
+    if stationary:
+        bandwidth.setdefault("metrics", {})["stationary_upper_screen"] = stationary
+        if stationary.get("qualified"):
+            bandwidth["detail"] += (f" A persistent noise-like 13–15 kHz shelf varies by only {stationary['level_spread_db']:.2f} dB across five-second blocks; this energy is not demonstrated musical bandwidth. The shelf alone cannot identify radio, tape or digital processing.")
     score_started=time.perf_counter()
     source = score_origin(rotation=rotation, surface=surface, broadcast=broadcast,
                          pilot=pilot, ndr=ndr, dropout=dropout, bandwidth=bandwidth,

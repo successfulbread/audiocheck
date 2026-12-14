@@ -1,3 +1,7 @@
+# v3.6.6 BETA - persistent spectral clues
+
+Adds a bounded full-recording 10 kHz dip and stationary 13–15 kHz noise screen. Weak broadcast-compatible combinations remain tentative, with existing codec, disc, RPM and strong FM safeguards. See CALIBRATION_V366.md. Install all matching files including extended_spectral.py.
+
 # v3.6.5 BETA - corroborated weak tape evidence
 
 Repeated very small two-band channel delays can support Tentative Cassette / Tape when recurring diffuse noise corroborates them. Author credit is beside the version line. Existing hum, RPM and chart features retained. See CALIBRATION_V365.md.

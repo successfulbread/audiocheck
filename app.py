@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.5 BETA - upload-only interface; refined electrical hum evidence."""
+"""AudioCheQ v3.6.6 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.6.5 BETA"
+APP_VERSION = "3.6.6 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -369,7 +369,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.5 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.6 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -454,6 +454,8 @@ def display_result(key, item):
     if key == 'NDR-style 10 kHz dip':
         if meaningful(item):
             center = metrics.get('notch_median_hz')
+            if item.get('certainty')=='Tentative':
+                return f'Tentative dip near {center:,.0f} Hz' if isinstance(center,(int,float)) else 'Tentative 10 kHz dip'
             return f'Dip detected near {center:,.0f} Hz' if isinstance(center, (int, float)) else '10 kHz dip detected'
         if item.get('certainty') == 'Not measurable':
             return 'Cannot assess 10 kHz'
@@ -851,7 +853,7 @@ def card(label, item, key=None, evidence_plots=None):
         if isinstance(depth,(int,float)):
             info=f'{depth:.2f} dB'
             if isinstance(repeats,int) and isinstance(total,int) and total:
-                info+=f' · {repeats}/{total} sections'
+                info+=f' · {repeats}/{total} '+('five-second blocks' if m.get('notch_tier')=='whole_file_tentative' else 'sections')
             add_metric('Dip depth / persistence',info)
     elif key == 'Background hiss':
         if m.get('quiet_hiss_dbfs') is not None:
@@ -862,6 +864,9 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('FM edge decline',m.get('fm_edge_drop_db'),'{:.1f} dB')
         add_metric('AM edge decline',m.get('am_edge_drop_db'),'{:.1f} dB')
         add_metric('Raw spectral reach',m.get('raw_reach_khz'),'{:.2f} kHz')
+        sh=m.get('stationary_upper_screen') or {}
+        if sh.get('qualified'):
+            add_metric('13–15 kHz noise-like shelf',sh.get('level_spread_db'),'{:.2f} dB variation')
         cf=m.get('codec_fingerprint') or {}
         if cf.get('sfb21_aligned'):add_metric('Codec clue','MP3 upper scalefactor band')
         elif cf.get('adaptive_codec_candidate'):add_metric('Codec clue','Adaptive spectral gaps / edges')
@@ -1051,7 +1056,7 @@ def card(label, item, key=None, evidence_plots=None):
             if key == 'Stereo / phase':
                 measured_caption='Example excerpt (the card values are medians across sampled sections). ' + measured_caption
             elif key == 'NDR-style 10 kHz dip':
-                measured_caption='Strongest excerpt shown; the centre above summarizes all qualifying excerpts. ' + measured_caption
+                measured_caption=('Example sampled excerpt; full-file result uses independent five-second blocks. ' if m.get('notch_tier')=='whole_file_tentative' else 'Strongest excerpt shown; the centre above summarizes all qualifying excerpts. ') + measured_caption
             caption=html.escape(measured_caption)
             graph_html += ('<figure class="ac-evidence"><img loading="lazy" '
                             'alt="Measured evidence from the uploaded file" '
@@ -1116,7 +1121,7 @@ def summary(found):
     notch=found.get('NDR-style 10 kHz dip') or {}
     if meaningful(notch):
         center=(notch.get('metrics') or {}).get('notch_median_hz')
-        statements.append(f'10 kHz-band dip detected near {center:,.0f} Hz' if isinstance(center,(int,float)) else '10 kHz-band dip detected')
+        statements.append(f'Tentative 10 kHz dip near {center:,.0f} Hz' if notch.get('certainty')=='Tentative' and isinstance(center,(int,float)) else f'10 kHz-band dip detected near {center:,.0f} Hz' if isinstance(center,(int,float)) else '10 kHz-band dip detected')
     return ' · '.join(statements)
 
 
@@ -1421,6 +1426,15 @@ if report:
             st.markdown('**10 kHz notch screening (independent excerpts)**')
             st.caption('These are measured candidates; qualifying indicates the dip passed the repeatability and comparison-band checks. A notch alone does not prove NDR origin.')
             st.dataframe(scan, hide_index=True, width="stretch")
+        whole = (meta.get('extended_spectral_screen') or {}).get('notch') or {}
+        if whole:
+            st.markdown('**Whole-recording 10 kHz persistence screen**')
+            st.dataframe([whole], hide_index=True, width="stretch")
+        shelf = (meta.get('extended_spectral_screen') or {}).get('stationary_upper') or {}
+        if shelf:
+            st.markdown('**Upper-band stationary noise screen (13–15 kHz)**')
+            st.caption('A noise-like shelf is not proof of broadcast reception or magnetic hiss.')
+            st.dataframe([shelf], hide_index=True, width="stretch")
         rds = meta.get('rds') or {}
         found_rds = rds.get('decoded') or {}
         if found_rds:

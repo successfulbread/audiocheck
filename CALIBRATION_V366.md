@@ -1,0 +1,23 @@
+# AudioCheQ v3.6.6 BETA — persistent spectral clues
+
+## Changes
+- Added a bounded whole-recording scan (complete five-second blocks, up to 300 seconds; 30-second decodes). The separate power-spectrum measurement avoids phase cancellation from mixing channels. Stronger existing notch checks are unchanged. The additional tentative route requires a >=2.75 dB dip, >=1.5 dB on both shoulders, >=1.25 dB advantage over comparison dips, >=85% usable blocks, >=6 usable blocks covering >=65% of scheduled blocks, and <=100 Hz 10th–90th-percentile centre spread. No station identification is claimed.
+- Stationary 13–15 kHz noise screening compares spectral flatness, upper-band level variation, sub-band balance and mid-band programme variation. It is not dependent on stereo channel correlation. A shelf is descriptive unless separately corroborated by a steep, persistent FM-compatible edge; it is neither proven tape hiss nor a measured musical-bandwidth limit. The raw contribution is at most 0.5 points, shared with the existing frequency-response budget; if the persistent notch also contributes 0.25 points, the shelf contribution is limited to 0.25 points. The new route is tentative only, rejects strong disc signatures and incompatible bandwidth, and respects declared encoder/adaptive codec exclusions. Codec-compatible filtering and hiss remain plausible alternatives. No new digital penalties or changes to RPM, strong FM, mains or tape thresholds.
+- Display measured centre, depth and usable block persistence in the notch card, and disclose whole-recording noise and filter readings separately from excerpt readings. Excerpt plots do not claim to visualize the whole-recording-only result. Both engine files and app version synchronized. New module: extended_spectral.py. No new dependencies.
+
+## Actual Standard-mode audio checks (charts disabled)
+| Recording | Origin v3.6.5 (where rerun) | v3.6.6 observed origin | Whole-recording dip (centre; depth; matching usable blocks) | Stationary upper noise |
+|---|---|---|---|---|
+| 02.04. Today | Clear Vinyl / Record | Clear Vinyl / Record; 33 1/3 RPM | None | No |
+| The Love of Life (1967 radio copy) | Undetermined | Tentative FM radio; no reliable RPM | None | 0.51 dB spread; qualifies |
+| TMS Check It Out | Likely Cassette / Tape; Tentative FM | Likely Cassette / Tape; Tentative FM | 10,206.74 Hz; 3.69 dB; 33/35 (94.3%) | 2.35 dB; qualifies |
+| N01 TMS | Likely Cassette / Tape | Likely Cassette / Tape; Tentative FM | 9,926.81 Hz; 4.06 dB; 37/40 (92.5%) | 4.77 dB; not qualified |
+| TMS Compilation A | Tentative Cassette / Tape | Tentative FM; Tentative Cassette / Tape | 10,298.25 Hz; 3.18 dB; 31/34 (91.2%) | 1.60 dB; qualifies |
+| VF Jack and the Bean Stalk | Prior clear vinyl reference | Clear Vinyl / Record; 45 RPM | None | Not qualified |
+| Old Memories | Prior tentative digital reference | Tentative Digital source | No confirmed dip (short recording) | Extended screen not run (short recording) |
+| Dedheart | Prior tentative FM reference | Tentative FM | Existing excerpt notch remains tentative; new full-file criterion not met | Not qualified |
+
+All three NDR examples qualify via the additional tentative whole-recording pathway. The two Today/Love recordings and VF reference do not. HQ vinyl and VF retain scores 11.00 and 9.20. Love of Life retains its 50 Hz signature, codec-compatible 16.25 kHz cutoff and no reliable RPM; new FM score 0.75, unverified. Compilation A: FM 1.25, tape 0.90. N01: FM 3.75, tape 2.35. Check It Out: FM 4.00, tape 2.20. The source hypotheses remain heuristic, not calibrated probabilities. Some audio runs were performed before final diagnostic naming and display-only refinements; the stationary contribution was then assigned to the frequency-response family, with the same scores for these cases (family cap not exceeded). 
+
+## Validation
+34 targeted automated tests passed, including new persistence, scoring reconciliation, strong disc and verified FM guards, codec gates, negative controls and previous tape/FM/startup tests. Engine modules compile and match byte-for-byte. No live Streamlit deployment, full legacy suite, Deep-mode retest, browser chart rendering, or independent blind validation. This is a conservative additional clue pathway, not validated station identification. The stationary shelf is nonspecific; broaden controls before increasing its weight. For audio over 300 seconds the new full-file scan covers the first 300 seconds, consistent with the existing limit; files shorter than 30 seconds use the previous notch route. Install all update files together.
