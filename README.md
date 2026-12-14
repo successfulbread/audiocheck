@@ -1,3 +1,7 @@
+# v3.6.5 BETA - corroborated weak tape evidence
+
+Repeated very small two-band channel delays can support Tentative Cassette / Tape when recurring diffuse noise corroborates them. Author credit is beside the version line. Existing hum, RPM and chart features retained. See CALIBRATION_V365.md.
+
 # v3.6.4 BETA - whole-recording harmonic comb and readable evidence
 
 AudioCheQ by Successful-Bread. Electrical hum now compares harmonics through 600 Hz across the full recording in both modes, with confidence safeguards and a whole-file spectrogram. Why cards start with a concise reason; detailed origin measurements remain available. Install all matching update files, including mains_comb.py. See CALIBRATION_V364.md.

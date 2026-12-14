@@ -1387,7 +1387,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     # Repeated small coherent two-band delays can fall below the formal
     # azimuth gate. Count channel behaviour and diffuse noise once each,
     # never as a verified tape defect or as a confirmed mechanical speed.
-    from low_fidelity import assess, tentative_leads
+    from low_fidelity import assess, tentative_leads, subthreshold_alignment
     fidelity=assess(response,analog,phase)
     micro_repeated=[v for v in al.get('sections',[]) if v.get('small_delay_stable')
         and _number(v.get('accepted'),0)>=6 and _number(v.get('accepted'),0)>=.4*_number(v.get('tested'),999)
@@ -1405,6 +1405,20 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             add(T,2.4,f'Repeated small coherent two-band channel delays in {len(micro_values)} excerpts ({min(micro_values):+.3f} to {max(micro_values):+.3f} ms). Diffuse noise and separate repeating texture corroborate a possible tape copy; stereo processing remains possible.',test='alignment')
         if not any(c['test']=='hiss' and c['points']>0 for c in contributions[T]):
             add(T,1.25,f'Repeated diffuse inter-partial noise in {fidelity["noise_excerpts"]} excerpts corroborates the small channel delays and noise timing; not confirmed magnetic hiss.',test='hiss')
+    # A separate low-weight route for subthreshold but repeatable two-band
+    # offsets plus diffuse noise. Do not double count existing alignment/hiss,
+    # infer a mechanical speed, or use this weak clue to penalize digital.
+    tiny_delay_sections=subthreshold_alignment(al)
+    tiny_tape_cluster=bool(tiny_delay_sections and fidelity['diffuse_noise']
+        and not (weak_tape_cluster or alignment_supported or sparse_alignment or valid_rotation or strong_disc or quiet_disc_specific or disc_resonance or surface_grade>=2)
+        and not any(c['test']=='alignment' and c['points']>0 for c in contributions[T])
+        and not any(c['test'] in ('digital_highs','digital_floor','digital_stereo','digital_stability') and c['points']>=1.5 for c in contributions[D]))
+    if tiny_tape_cluster:
+        values=[v['median_ms'] for v in tiny_delay_sections]
+        n_frames=sum(v['matching_frames'] for v in tiny_delay_sections)
+        add(T,.9,f'Very small, same-direction channel delays recur in {len(values)} independent excerpts ({min(values):+.4f} to {max(values):+.4f} ms; {n_frames} qualifying half-second frames). Alignment improves agreement in two bands. Weak tape-compatible clue; mixing or stereo processing can imitate it.','weak',test='alignment')
+        if not any(c['test']=='hiss' and c['points']>0 for c in contributions[T]):
+            add(T,.75,f'Diffuse inter-partial noise recurs in {fidelity["noise_excerpts"]} excerpts and corroborates the small channel delays. This is not verified magnetic hiss.','weak',test='hiss')
     # A steep earlier FM-range filter may still be codec-shaped. Preserve
     # the tentative broadcast lead alongside separate medium evidence, not
     # as proof of FM reception or a technical speed reference.
@@ -1656,7 +1670,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         supported=sorted((x for x in category if eligible(x)),key=lambda x:scores[x],reverse=True)
         leads=sorted((x for x in category if eligible(x) or tentative_eligible(x)),key=lambda x:scores[x],reverse=True)
         if category==MEDIUM and (eligible('AM radio') or eligible('FM radio') or (tentative_eligible('FM radio') and fm_independent)):
-            leads=[x for x in leads if x!='Cassette / Tape' or weak_tape_cluster or likely_support(x) or (meaningful_families(x)>=2 and has(x,('alignment','wow','treble'),.35)) or has(x,('alignment','wow','treble','tape_corroboration'),.75) or (has(x,('mechanical_rotation',),1.5) and sum(v['positive']>0 for v in buckets[x].values())>=2)]
+            leads=[x for x in leads if x!='Cassette / Tape' or weak_tape_cluster or tiny_tape_cluster or likely_support(x) or (meaningful_families(x)>=2 and has(x,('alignment','wow','treble'),.35)) or has(x,('alignment','wow','treble','tape_corroboration'),.75) or (has(x,('mechanical_rotation',),1.5) and sum(v['positive']>0 for v in buckets[x].values())>=2)]
             supported=[x for x in supported if x in leads]
         if category==MEDIUM and (fm_filter_lead or fm_independent):
             # Weak digital-compatible musical precision is a production clue,
@@ -1688,7 +1702,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         if stage not in selected and not any(x in selected for x in category):
             selected.append(stage);tentative_only.add(stage)
             evidence[stage].append(new_leads[stage])
-            if stage==T and not weak_tape_cluster:
+            if stage==T and not (weak_tape_cluster or tiny_tape_cluster):
                 # One capped composite point, not separate votes for each
                 # overlapping weak measurement. It never upgrades certainty.
                 add(T,1.,new_leads[stage],'weak',test='low_fidelity_composite')
@@ -1756,6 +1770,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     context.extend(origin_selection_notes)
     def stage_certainty(stage):
         if stage in tentative_only:return 'Tentative'
+        if stage==T and tiny_tape_cluster and not likely_support(T):return 'Tentative'
         if stage==T and tape_clear:return 'Clear'
         if stage==D and not digital_path_support():return 'Tentative'
         if stage==TV:return 'Likely' if tv_likely else 'Tentative'
@@ -1821,4 +1836,4 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
     return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'subthreshold_tape_cluster':tiny_tape_cluster,'subthreshold_alignment_excerpts':tiny_delay_sections,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}

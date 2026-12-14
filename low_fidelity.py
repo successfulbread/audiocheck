@@ -26,6 +26,40 @@ def assess(response, analog, phase=None):
     stereo_loss=sum(v.get('Mid') is not None and v.get('High') is not None and number(v['Mid'])-number(v['High'])>=.25 and max(number(v.get('Bass')),number(v['Mid']))>=.35 for v in bands)
     return {'stereo_loss_excerpts':stereo_loss,'stereo_loss':stereo_loss>=need,'tested_excerpts':n,'pre_edge_decay_db':slopes,'dull_excerpts':dull,'narrow_excerpts':narrow,'noise_excerpts':len(noise),'delay_excerpts':delay,'dull':dull>=need,'narrow':narrow>=need,'diffuse_noise':len(noise)>=need,'delay':delay>=need}
 
+def subthreshold_alignment(alignment):
+    """Repeated sub-sample channel offsets, measured in two frequency bands.
+
+    Requires actual frame-level correlation improvement, not only a median
+    reported by the excerpt. Stereo mixing or processing can imitate this.
+    Never a verified tape-head measurement or independent transport signature.
+    """
+    matches=[]; last_end=-float('inf')
+    for section in sorted(alignment.get('sections',[]),key=lambda s:number(s.get('start'),-1)):
+        start=number(section.get('start'),-1); tested=number(section.get('tested'))
+        accepted=number(section.get('accepted')); dt=number(section.get('frame_s'),.5)
+        median=number(section.get('median_ms')); span=number(section.get('span_ms'),999)
+        if start<0 or dt<=0 or tested<10 or accepted<8 or accepted<.4*tested or not .012<=abs(median)<.065 or span>.035:continue
+        end=start+tested*dt
+        if start<last_end-.01:continue
+        good=[]
+        for frame in alignment.get('frames',[]):
+            if not start<=number(frame.get('time'),-1)<end:continue
+            delay=number(frame.get('delay_ms'))
+            mid=number(frame.get('mid_delay_ms'),999); high=number(frame.get('high_delay_ms'),-999)
+            if (.012<=abs(delay)<.065 and delay*median>0 and abs(mid-high)<=.012
+                and number(frame.get('mid_corr'))>=.85 and number(frame.get('high_corr'))>=.85
+                and frame.get('high_zero_corr') is not None
+                and number(frame.get('high_corr'))-number(frame.get('high_zero_corr'))>=.025):good.append(delay)
+        if len(good)>=max(6,ceil(.4*accepted)):
+            matches.append({'start':start,'median_ms':median,'matching_frames':len(good),'accepted_frames':int(accepted)})
+            last_end=end
+    # Require at least two independent excerpts with same-sign offsets.
+    for sign in (1,-1):
+        group=[s for s in matches if s['median_ms']*sign>0]
+        if len(group)>=2 and max(s['median_ms'] for s in group)-min(s['median_ms'] for s in group)<=.035:return group
+    return []
+
+
 def tentative_leads(scores, contributions, profile, *, disc_specific=False, fm_verified=False, fm_independent=False, fm_filter_lead=False, am_independent=False, fm_edge=False, inner_shoulder=False, rhythm_related=False):
     """Return reasons, not probability estimates. Never upgrade strong tier."""
     t='Cassette / Tape'; f='FM radio'; d='Digital source'
