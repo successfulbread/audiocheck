@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.6 BETA: measured origin evidence.
+"""AudioCheQ v3.6.7 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.6 BETA"
+ANALYZER_VERSION = "3.6.7 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1607,7 +1607,7 @@ def _combine_rotation_evidence(rotation):
 
 
 def _finish_rpm_guess(rotation,source):
-    vinyl=any(s.get('source')=='Vinyl / Record' for s in source.get('supported_stages',[]))
+    vinyl=any(s.get('source')=='Vinyl / Record' for s in source.get('supported_stages',[])) and not ((source.get('metrics') or {}).get('source_rank')=='Vinyl / Record' and (source.get('metrics') or {}).get('score_leader_only'))
     trials=rotation.get('speed_trials') or []
     if rotation.get('nominal_rpm') is None and vinyl and trials and not rotation.get('rotation_validation') and not (rotation.get('rotation_agreement') or {}).get('measurements'):
         # Prefer qualified trials; pool evidence across excerpts, do not assume
@@ -2548,7 +2548,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         for trial in (diagnostics.get('speed_trials',[])+diagnostics.get('tentative_trials',[])):
             trials.append({**export_fit(trial),'ambiguous':bool(diagnostics.get('ambiguous'))})
         for ch in diagnostics.get('channels',[]):
-            candidate_rows.append({'start_seconds':round(start,3),'channel':ch['channel'],
+            candidate_rows.append({'start_seconds':round(start,3),'duration_seconds':round(duration,3),'channel':ch['channel'],
                 'click_times_s':[round(start+t,4) for t in ch['click_times_s']]})
     rotation['click_matches']=click_matches
     rotation['click_candidates_by_excerpt']=candidate_rows
@@ -2776,6 +2776,10 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     if not blocks_physical_timing(rotation):_finish_rpm_guess(rotation,source)
     if not had_click_fit and rotation.get('click_matches'):_combine_rotation_evidence(rotation)
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
+    from click_chance import click_chance
+    rotation['click_chance']=guarded('click random timing screen',lambda:click_chance(rotation),{'status':'unavailable','reason':'Statistical screen did not complete.'})
+    if rotation.get('local_click_scan'):
+        rotation['local_click_scan'].pop('candidate_rows',None)
     # Finalization adds display metrics only; the validated speed reference is unchanged.
     from forensics import shared_tuning
     tuning_summary=shared_tuning(analyzed,tuning_summary)

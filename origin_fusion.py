@@ -1771,25 +1771,35 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         note='Repeated irregular crackle in quiet passages supports a disc transfer without independently validated rotation or groove resonance. RPM is unconfirmed.'
         evidence[V].append(note)
         origin_selection_notes.append(note)
-    # Distinguish competing media from independent combined origins. Explain
-    # why a numerically higher candidate is excluded by its eligibility gate.
-    for category in (MEDIUM,BROADCAST,(TV,)):
-        chosen=[x for x in selected if x in category]
-        if not chosen:continue
-        lead=max(chosen,key=lambda x:scores[x])
-        for other in sorted((x for x in category if x not in selected and scores[x]>0),key=lambda x:-scores[x]):
-            delta=scores[lead]-scores[other]
-            if other in competing_alternatives:continue
-            if delta<0 and other==D and lead in media:
-                origin_selection_notes.append(f'{other} has {scores[other]:.2f} points, but digital-compatible production clues do not establish a separate carrier; {lead} has stronger physical-medium support.')
-            elif delta<0:
-                origin_selection_notes.append(f'{other} scores {scores[other]:.2f} versus {scores[lead]:.2f} for {lead}, but does not qualify as a selected origin under the source-specific evidence rules. Review its measured clues; points alone do not establish origin.')
-            elif scores[other]>=.5 and delta<=.75:
-                origin_selection_notes.append(f'Competing possibility: {other} ({scores[other]:.2f} points) is close to {lead} ({scores[lead]:.2f}). These weights do not establish separate recording stages.')
-                # An ambiguous medium comparison cannot become a decisive
-                # headline on score alone. Strong verified signatures keep
-                # their existing classification.
-                if category==MEDIUM and delta<=TIE_MARGIN and eligible(other) and likely_support(other) and not (disc_motion or dropout_transport):tentative_only.add(lead)
+    # Rank by the final displayed net weights, not the eligibility grade.
+    # A category that failed its physical gate is a tentative score leader,
+    # not a newly verified stage. Preserve other independent findings.
+    strongest=max(scores.values())
+    score_leader=max(LABELS,key=lambda x:scores[x]) if strongest>0 else None
+    score_leader_only=bool(score_leader and score_leader not in selected)
+    if score_leader is None:
+        selected=[];competing_alternatives=[];tentative_only.clear()
+    elif score_leader not in selected:
+        category=MEDIUM if score_leader in MEDIUM else BROADCAST if score_leader in BROADCAST else (TV,)
+        replaced=[x for x in selected if x in category]
+        selected=[x for x in selected if x not in category]
+        selected.insert(0,score_leader)
+        tentative_only.add(score_leader)
+        if score_leader in MEDIUM:
+            competing_alternatives=list(dict.fromkeys([x for x in competing_alternatives+replaced if x!=score_leader]))
+        elif replaced:
+            origin_selection_notes.append('Other broadcast evidence: '+', '.join(f'{x} ({scores[x]:.2f} points)' for x in replaced)+'. Competing interpretation, not a verified second transmission.')
+        origin_selection_notes.append(f'{score_leader} has the highest net score ({scores[score_leader]:.2f} points). It is tentative because the source-specific evidence rules did not establish it as a supported origin.')
+    if score_leader:
+        selected.sort(key=lambda x:(-scores[x],LABELS.index(x)))
+        competing_alternatives=[x for x in competing_alternatives if x not in selected and scores[x]>0]
+        # The original near-tie message may name a prior ordering; use the
+        # final ranked scores and retain lower-ranked interpretations only.
+        origin_selection_notes=[n for n in origin_selection_notes if not n.startswith('Competing tentative medium interpretations:')]
+        if competing_alternatives:
+            origin_selection_notes.append('Competing medium interpretations: '+', '.join(f'{x} ({scores[x]:.2f} points)' for x in competing_alternatives)+'. These are alternatives, not separate recording stages.')
+        if len(selected)>1:
+            origin_selection_notes.append('Headline order follows net score; confidence is assessed separately for each finding.')
     if faint_trace and F not in selected:
         origin_selection_notes.append('Weak additional FM clue: persistent faint near-19 kHz trace; reception unconfirmed.')
     context.extend(origin_selection_notes)
@@ -1830,35 +1840,25 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if not selected:
         result='Origin undetermined';certainty='Unclear';winner='Unknown';percent=0;points=strongest;runner=max(LABELS,key=lambda x:scores[x]);independent=specific=0
     else:
-        grade_order={'Tentative':0,'Likely':1,'Clear':2}
-        winner=max(selected,key=lambda x:(grade_order[stage_certainty(x)],scores[x]));points=scores[winner];percent=reported_confidence(winner)
+        winner=selected[0];points=scores[winner];percent=reported_confidence(winner)
         runner=max((x for x in LABELS if x!=winner),key=lambda x:scores[x])
         specific=sum(c['strength']=='specific' and c['points']>0 for c in contributions[winner]);independent=sum(v['positive']>0 for v in buckets[winner].values())
-        if competing_alternatives:
-            primary_medium=next(x for x in selected if x in MEDIUM)
-            result='Tentative '+ ' or '.join([primary_medium]+competing_alternatives)
-            others=[x for x in selected if x!=primary_medium]
-            if others:result+='; '+ '; '.join(stage_certainty(x)+' '+('TV-related interference' if x==TV else x) for x in others)
-            certainty={'Clear':'High','Likely':'Possible','Tentative':'Tentative'}[stage_certainty(winner)]
-        elif len(selected)>1:
-            # Keep each stage's grade: a weak extra clue must not turn a
-            # clear medium or reception finding into a tentative headline.
-            ordered=sorted(selected,key=lambda x:(grade_order[stage_certainty(x)],scores[x]),reverse=True)
-            result='; '.join(stage_certainty(x)+' '+('TV-related interference' if x==TV else x) for x in ordered)
+        if len(selected)>1:
+            result='; '.join(stage_certainty(x)+' '+('TV-related interference' if x==TV else x) for x in selected)
             certainty={'Clear':'High','Likely':'Possible','Tentative':'Tentative'}[stage_certainty(winner)]
         elif winner==TV:
-            result=('Likely' if tv_likely else 'Tentative')+' TV-related interference; recording origin undetermined';certainty='Possible' if tv_likely else 'Tentative'
+            result=stage_certainty(winner)+' TV-related interference; recording origin undetermined';certainty={'Clear':'High','Likely':'Possible','Tentative':'Tentative'}[stage_certainty(winner)]
         else:
             certainty='High' if stage_certainty(winner)=='Clear' else 'Possible' if stage_certainty(winner)=='Likely' else 'Tentative'
             if winner in tentative_only:certainty='Tentative'
             if winner=='Digital source' and certainty=='High':certainty='Possible'
             result=('Clear finding: ' if certainty=='High' else 'Likely ' if certainty=='Possible' else 'Tentative ')+winner
     if tentative_only:context.insert(0,'Tentative leads retain weak measured evidence for review; they are not confirmed origins.')
-    if len(selected)>1:context.insert(0,'Independent origin and equipment findings may coexist; each has its own confidence grade.')
-    if competing_alternatives:context.insert(0,'Near-tied medium clues are competing interpretations, not evidence of multiple transfers.')
+    if len(selected)>1:context.insert(0,'Additional supported origin and equipment clues may coexist; each has its own confidence grade.')
+    if competing_alternatives:context.insert(0,'Competing medium clues are alternative interpretations, not evidence of multiple transfers.')
     if TV in selected:context.insert(0,'A TV scan line may originate from nearby equipment; TV-related interference is not proof of a television broadcast.')
     if not selected:detail='Evidence remains insufficient to identify a recording medium or broadcast source. See individual measurements and weighted scores.'
     else:detail=' '.join([v for x in selected+competing_alternatives for v in evidence[x]]+context[:4])
     detail+=' Scores are heuristic evidence weights, not calibrated probabilities or a reconstruction of the original master.'
     return {'result':result,'certainty':certainty,'detail':detail,'evidence':evidence.get(winner,[]),'supported_stages':ranked_stages,'competing_origins':[{'source':x,'score':scores[x],'certainty':'Tentative','evidence':evidence[x]} for x in competing_alternatives],'stage_assessments':groups,'context':context,'score_contributions':contributions,'evidence_buckets':buckets,'alternative':runner,'guess_percent':int(percent),'fallback_guess':False,'low_fidelity':fidelity,'tentative_lead_reasons':new_leads,'origin_selection_notes':origin_selection_notes,'digital_evidence':digital_report,
-            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'tentative_spectral_fm':tentative_spectral_fm,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'subthreshold_tape_cluster':tiny_tape_cluster,'subthreshold_alignment_excerpts':tiny_delay_sections,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}
+            'metrics':{'clue_scores':dict(sorted(scores.items(),key=lambda x:-x[1])),'leading_score':round(points,2),'runner_up_score':round(scores[runner],2),'score_margin':round(points-scores[runner],2),'independent_supports':independent,'specific_supports':specific,'confidence_percent':int(percent),'source_rank':winner,'score_leader_only':score_leader_only,'fm_cutoff_qualifies':fm_gate,'fm_origin_verified':fm_verified,'fm_independent_support':fm_independent,'fm_filter_lead':fm_filter_lead,'tentative_spectral_fm':tentative_spectral_fm,'fm_combined_filter_lead':fm_combined_filter_lead,'fm_copy_filter_lead':fm_copy_filter_lead,'weak_tape_cluster':weak_tape_cluster,'subthreshold_tape_cluster':tiny_tape_cluster,'subthreshold_alignment_excerpts':tiny_delay_sections,'surface_scan_grade':surface_grade,'tape_physical_groups':tape_groups,'tape_corroborated':tape_corroborated,'fm_filter_unconfirmed':fm_filter_unconfirmed,'shifted_pilot_support':shifted_support,'fm_shifted_likely':shifted_likely,'fm_likely_corroborated':fm_likely_corroborated,'fm_unverified_bandwidth_points':fm_unverified_bandwidth_points,'fm_codec_status':fm_codec_status,'fm_codec_category':fm_codec_category,'rds_validated':rds_real,'fm_cutoff_khz':round(fm_cut,2) if fm_cut else None,'am_cutoff_qualifies':am_gate,'am_independent_support':am_independent,'am_cutoff_khz':round(cutoff,2) if am_gate else None,'broad_high_sections':int(_number(bm.get('broad_high_sections'),0)),'broad_above_12_sections':int(_number(bm.get('broad_above_12_sections'),0)),'am_broadband_exclusion':broad_am and not rds_real}}

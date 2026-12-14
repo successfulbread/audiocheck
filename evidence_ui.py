@@ -395,6 +395,15 @@ def rotation_html(item, compact=False, show_graph=True):
     texture=item.get('surface_rotation') or {}
     nominal,selected=_selected_rotation_fits(item)
     output=''
+    chance=item.get('click_chance') or {}
+    if chance.get('status')=='measured':
+        p=chance['random_match_upper_percent']; strength=chance['timing_significance_percent']
+        p_text='<0.01%' if p<.01 else '100% (inconclusive bound)' if p>=100 else f'{p:.2f}%'
+        strength_text='>99.99%' if strength>99.99 else 'Inconclusive' if p>=100 else f'{strength:.2f}%'
+        text=(f"{chance['matched_clicks']} clicks in the strongest single phase track, from {chance['candidate_clicks']} screened candidates ({chance.get('scope','measured intervals')}); {chance['measured_rpm']:.3f} RPM; RMS deviation {chance['rms_ms']:.2f} ms; maximum deviation {chance['max_error_ms']:.2f} ms. Random-match upper bound: {p_text}; timing significance (1 minus bound): {strength_text}. The test accounts for searches over speed, phase, tolerance and measured excerpts/channels, conditional on observed counts within short sampled time blocks. It is not the probability of actual physical RPM. Musical rhythm and other periodic interference can also be non-random."+(' Musical tempo or a subdivision is close to this rate; physical interpretation remains uncertain.' if chance.get('tempo_related') else ''))
+        output+='<div class="ac-data-section"><div class="ac-measure-head">Click timing: random-match test</div><p>'+esc(text)+'</p></div>' 
+    elif chance:
+        output+=heading('Click timing: random-match test',chance.get('reason','Not measurable.'))
     local=item.get('local_click_scan') or {}
     if local:
         entries=[(f(q['rpm'],3),f(r['times'][0],3),f(r['times'][-1],3),str(len(r['times'])),f(r['error_ms'],2),f(r['correlation'],2),str(r['cycles'][-1]+1-len(r['times'])),', '.join(f(t,3) for t in r['times'])) for q in local.get('clusters',[]) for r in q['runs']]
@@ -924,7 +933,7 @@ def origin_totals(item):
                 cells.append(cell)
             rows_b.append((family,*cells))
         bucket_html=heading('Evidence-family balance','Applied positive points / family budget; deductions in parentheses. Strong FM fingerprints may exceed the ordinary 12-point total.',table(('Evidence family',*SHORT),rows_b))
-    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Near-tied medium interpretations are alternatives, not separate recording stages.' if item.get('competing_origins') else 'Multiple origins may coexist; each has its own confidence grade.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Leading qualifying interpretation: '+winning+'.')+'</p>')
+    return heading('Final weightings and conclusion','Positive supports, negative opposes, zero is neutral.',bucket_html+table(('Test',*SHORT),rows)+table(('Source','Adjustment','Points','Reason'),adjustments)+'<p><strong>Conclusion:</strong> '+esc(result)+'. '+esc('Competing medium interpretations are alternatives, not separate recording stages.' if item.get('competing_origins') else 'Multiple origins may coexist; each has its own confidence grade.' if len(stages)>1 else 'No origin is established.' if winning=='Unknown' else 'Highest-scoring interpretation: '+winning+'.')+'</p>')
 
 def speed_html(item):
     tests=item.get('speed_tests') or []

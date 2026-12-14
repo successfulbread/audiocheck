@@ -1,3 +1,7 @@
+# v3.6.7 BETA - score-first origins and click chance screen
+
+The highest positive net score leads; source-specific confidence gates still apply, and weaker conflicting media remain alternatives. Click timing now has a conservative random-match upper bound and its complement (timing significance), not a physical-RPM probability. See CALIBRATION_V367.md. Install all matching update files, including click_chance.py and local_rotation.py.
+
 # v3.6.6 BETA - persistent spectral clues
 
 Adds a bounded full-recording 10 kHz dip and stationary 13–15 kHz noise screen. Weak broadcast-compatible combinations remain tentative, with existing codec, disc, RPM and strong FM safeguards. See CALIBRATION_V366.md. Install all matching files including extended_spectral.py.

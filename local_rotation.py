@@ -73,8 +73,11 @@ def train_candidates(times, shapes, fs):
     return rows
 
 
-def scan_block(audio, fs=44100, start=0.):
-    t,shapes=impulses(audio,fs); rows=train_candidates(t,shapes,fs)
+def scan_block(audio, fs=44100, start=0., candidate_rows=None):
+    t,shapes=impulses(audio,fs)
+    if candidate_rows is not None:
+        candidate_rows.append(dict(start_seconds=float(start),duration_seconds=len(audio)/fs,click_times_s=[float(start+x) for x in t]))
+    rows=train_candidates(t,shapes,fs)
     if not rows:return []
     profile=onset_profile(audio,fs); out=[]
     for r in rows:
@@ -119,13 +122,13 @@ def summarize(rows):
 
 
 def scan_file(path,duration,decode):
-    rows=[]; tested=0
+    rows=[]; tested=0; candidate_rows=[]
     for start in np.arange(0,min(float(duration),300.),18.):
         seconds=min(36.,duration-start)
         if seconds<8:continue
         audio=decode(path,float(start),float(seconds));tested+=1
-        rows.extend(scan_block(audio,44100,float(start)))
-    return {**summarize(rows),'tested_blocks':tested}
+        rows.extend(scan_block(audio,44100,float(start),candidate_rows))
+    return {**summarize(rows),'tested_blocks':tested,'candidate_rows':candidate_rows}
 
 
 def apply_local(rotation, result, surface, precision=None):

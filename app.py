@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.6 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.6.7 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.6.6 BETA"
+APP_VERSION = "3.6.7 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -369,7 +369,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.6 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.7 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -741,8 +741,8 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import rotation_assessment, displayed_cassette_candidate
         rpm_view=rotation_assessment(item)
         cassette_view=displayed_cassette_candidate(item)
-        cls={'High':'strong','Tentative':'maybe','Not detected':'none'}.get(rpm_view['certainty'],'none')
-        pill={'strong':'Clear timing finding','maybe':'Tentative','none':'Not confirmed'}[cls]
+        cls={'High':'strong','Possible':'good','Tentative':'maybe','Not detected':'none'}.get(rpm_view['certainty'],'none')
+        pill={'strong':'Clear timing finding','good':'Likely timing finding','maybe':'Tentative','none':'Not confirmed'}[cls]
     if evidence_plots:
         cls += ' has-spectrogram'  # semantic marker; does NOT force a full-width card
     if key in ('Likely audio source','Analog wear / transport'):
@@ -820,7 +820,7 @@ def card(label, item, key=None, evidence_plots=None):
     selected_choices={choice}
     if key=='Likely audio source' and item.get('supported_stages'):
         mapping={'Vinyl / Record':'Vinyl / Record','Cassette / Tape':'Cassette / Tape','FM radio':'FM','AM radio':'AM','TV / Video signal':'TV-related interference','Digital source':'Digital'}
-        selected_choices={mapping.get(x.get('source'),'Unclear') for x in item['supported_stages']+(item.get('competing_origins') or [])}
+        selected_choices={mapping.get(m.get('source_rank'),'Unclear')} if m.get('source_rank') else {mapping.get(x.get('source'),'Unclear') for x in item['supported_stages']}
     options_html = ('<div class="ac-choices" role="group" aria-label="Possible outcomes">'
         + ''.join('<span class="ac-choice '+('ac-chosen' if opt in selected_choices else 'ac-muted')+'" '
                   + ('aria-current="true"' if opt in selected_choices else 'aria-current="false"')+'>'
@@ -883,6 +883,11 @@ def card(label, item, key=None, evidence_plots=None):
         if positive:
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
+        chance=item.get('click_chance') or {}
+        if chance.get('status')=='measured':
+            p=chance['random_match_upper_percent']; sig=chance['timing_significance_percent']
+            add_metric('Random-match upper bound','<0.01%' if p<.01 else '100% (inconclusive)' if p>=100 else f'{p:.2f}%')
+            add_metric('Timing significance (not physical RPM probability)','>99.99%' if sig>99.99 else 'Inconclusive' if p>=100 else f'{sig:.2f}%')
         add_metric('Repeat rate (RPM equivalent)' if rpm_view.get('clock_like') else 'Preferred measured RPM' if rpm_view.get('harmonic_preference') else 'Primary measured RPM',rpm_view['rpm'],'{:.2f} RPM')
         if rpm_view.get('harmonic_preference'):
             add_metric('Related measured RPM',rpm_view['harmonic_preference']['anchor']['rpm'],'{:.2f} RPM')
@@ -953,13 +958,13 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Likely audio source':
         supports=[str(s).strip().rstrip('.') for s in (item.get('evidence') or []) if str(s).strip()]
         if item.get('competing_origins'):
-            origin_summary='<div class="ac-origin-summary"><strong>Competing medium possibilities:</strong> near-tied evidence does not establish multiple recording stages.</div>'
+            origin_summary='<div class="ac-origin-summary"><strong>Competing medium possibilities:</strong> the highest net score leads; alternatives do not establish multiple recording stages.</div>'
         elif len(item.get('supported_stages') or [])>1:
             origin_summary=('<div class="ac-origin-summary"><strong>Combined origin assessment:</strong> '
-                'Each finding has its own confidence level.</div>')
+                'Highest net score first. Each finding has its own confidence level.</div>')
         elif supports:
             origin_summary=('<div class="ac-origin-summary"><strong>Leading finding:</strong> '
-                +html.escape(str(m.get('source_rank') or item.get('result')))+' has the strongest selected evidence. See the measurements below.</div>')
+                +html.escape(str(m.get('source_rank') or item.get('result')))+' has the highest net score. The confidence grade reflects source-specific evidence.</div>')
         else:
             origin_summary='<div class="ac-origin-summary">No source-specific evidence is sufficient to identify an origin.</div>'
     if key=='Likely audio source' and item.get('tentative_lead_reasons'):
@@ -998,6 +1003,7 @@ def card(label, item, key=None, evidence_plots=None):
         rpm_graph=rotation_graph_html(item)
         if rpm_view['rpm']:
             note='Measured using '+rpm_view['method'].lower()+'. '
+            if (item.get('click_chance') or {}).get('tempo_related'):note+='Musical tempo is close to the click rate; non-random does not mean mechanical. '
             if rpm_view.get('clock_like'):note+='Strong local timing; physical origin remains unconfirmed. Percussion cannot be excluded. '
             if rpm_view.get('harmonic_preference'):note+='Matching burst and texture rates favour this measured harmonic; the related rate remains a plausible alternative. '
             elif cassette_view and cassette_view.get('harmonic_alternative'):note+='The primary and cassette candidate rates are harmonically related; a disc is not established. '
