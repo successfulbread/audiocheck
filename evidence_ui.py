@@ -401,6 +401,13 @@ def rotation_html(item, compact=False, show_graph=True):
         p_text='<0.01%' if p<.01 else '100% (inconclusive bound)' if p>=100 else f'{p:.2f}%'
         strength_text='>99.99%' if strength>99.99 else 'Inconclusive' if p>=100 else f'{strength:.2f}%'
         text=(f"{chance['matched_clicks']} clicks in the strongest single phase track, from {chance['candidate_clicks']} screened candidates ({chance.get('scope','measured intervals')}); {chance['measured_rpm']:.3f} RPM; RMS deviation {chance['rms_ms']:.2f} ms; maximum deviation {chance['max_error_ms']:.2f} ms. Random-match upper bound: {p_text}; timing significance (1 minus bound): {strength_text}. The test accounts for searches over speed, phase, tolerance and measured excerpts/channels, conditional on observed counts within short sampled time blocks. It is not the probability of actual physical RPM. Musical rhythm and other periodic interference can also be non-random."+(' Musical tempo or a subdivision is close to this rate; physical interpretation remains uncertain.' if chance.get('tempo_related') else ''))
+        if chance.get('local_window_seconds'):
+            a,b=chance['local_window_seconds'];text+=f" Local window {a:.1f}–{b:.1f}s selected with correction for {chance['local_window_choices']} possible windows; {chance['total_screened_clicks']} candidates across the complete scope."
+        if chance.get('music_checked_events') and chance.get('music_onset_fraction') is not None:
+            text+=f" {chance['music_onset_fraction']*100:.0f}% of {chance['music_checked_events']} waveform-screened clicks coincide with musical onsets. This comparison is diagnostic, not a probability of mechanical origin."
+        pred=chance.get('prediction') or {}
+        if pred:
+            text+=f" Extrapolating from the first {pred['training_clicks']} matched clicks predicts {pred['later_track_hits']}/{pred['later_track_clicks']} subsequent track clicks ({pred['later_rms_ms']:.2f} ms RMS). In other measured intervals {pred['outside_hits']}/{pred['outside_predicted_turns']} predicted turns match candidate clicks. Exploratory only: the original fit was selected using the recording."
         output+='<div class="ac-data-section"><div class="ac-measure-head">Click timing: random-match test</div><p>'+esc(text)+'</p></div>' 
     elif chance:
         output+=heading('Click timing: random-match test',chance.get('reason','Not measurable.'))

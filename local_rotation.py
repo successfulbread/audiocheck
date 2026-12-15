@@ -1,4 +1,5 @@
 """Localized click train recovery; no filename or presumed disc speed input."""
+import bisect
 import numpy as np
 from scipy import signal, ndimage
 from rhythm_screen import onset_profile, event_features, beat_match
@@ -36,19 +37,21 @@ def train_candidates(times, shapes, fs):
     """Seed by measured adjacent periods; allow missing turns and refit."""
     t=np.asarray(times); n=len(t); out={};
     if n<5:return []
+    lo_idx=np.searchsorted(t,t+.6); hi_idx=np.searchsorted(t,t+2.4)
     for i in range(n):
-        for j in range(np.searchsorted(t,t[i]+.6),np.searchsorted(t,t[i]+2.4)):
+        for j in range(lo_idx[i],hi_idx[i]):
             p=t[j]-t[i]; ids=[i,j]; cycles=[0,1]; misses=0
             for k in range(2,24):
                 target=t[i]+k*p
                 if target>t[-1]+.02:break
-                ix=np.searchsorted(t,target); opts=[q for q in (ix-1,ix) if j<q<n and q>ids[-1]]
+                ix=bisect.bisect_left(t,target); opts=[q for q in (ix-1,ix) if j<q<n and q>ids[-1]]
                 q=min(opts,key=lambda q:abs(t[q]-target),default=-1)
                 if q>=0 and abs(t[q]-target)<=.010+min(.022,k*.002):
                     ids.append(q);cycles.append(k);misses=0
-                    if len(ids)>=3:p=float(np.polyfit(cycles,t[ids],1)[0])
+                    if len(ids)>=3:
+                        pp,bb=np.polyfit(cycles,t[ids],1); p=float(pp)
                     if len(ids)>=5:
-                        pp,bb=np.polyfit(cycles,t[ids],1); ee=float(np.sqrt(np.mean((t[ids]-(bb+pp*np.array(cycles)))**2))*1000); cc=len(ids)/(cycles[-1]+1); nn=sum(np.diff(cycles)==1)
+                        ee=float(np.sqrt(np.mean((t[ids]-(bb+pp*np.array(cycles)))**2))*1000); cc=len(ids)/(cycles[-1]+1); nn=sum(np.diff(cycles)==1)
                         if ee<=5 and cc>=.6 and nn>=3:out[tuple(ids)]=(pp,ee,cc,nn,list(cycles))
                 else:
                     misses+=1
@@ -63,12 +66,14 @@ def train_candidates(times, shapes, fs):
     # Compare shapes only for the best timing trains. A low-correlation train
     # needs much stronger isolation than a repeating defect with matching shape.
     ranked=sorted(out.items(),key=lambda q:len(q[0])*q[1][2]/(1+q[1][1]/4),reverse=True)[:300]
-    rows=[]; shift=round(.0006*fs)
+    rows=[]; shift=round(.0006*fs); cor_cache={}
     for ids,(p,err,cov,consecutive,cycles) in ranked:
         cor=[]
         for i,j in zip(ids,ids[1:]):
-            a,b=shapes[i],shapes[j]; c=signal.correlate(a,b,mode='full',method='fft'); mid=len(a)-1
-            cor.append(float(np.max(abs(c[mid-shift:mid+shift+1]))))
+            if (i,j) not in cor_cache:
+                a,b=shapes[i],shapes[j]; c=signal.correlate(a,b,mode='full',method='fft'); mid=len(a)-1
+                cor_cache[i,j]=float(np.max(abs(c[mid-shift:mid+shift+1])))
+            cor.append(cor_cache[i,j])
         rows.append(dict(period=float(p),error_ms=err,coverage=cov,consecutive=int(consecutive),cycles=list(cycles),times=t[list(ids)].tolist(),correlation=float(np.median(cor)),min_correlation=float(min(cor)),density=n/max(t[-1]-t[0],1)))
     return rows
 

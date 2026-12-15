@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.7 BETA: measured origin evidence.
+"""AudioCheQ v3.6.8 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.7 BETA"
+ANALYZER_VERSION = "3.6.8 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1825,7 +1825,7 @@ def _consolidate_ndr(windows):
         best = max(available, key=lambda r: r.get('depth_db', 0.), default=None)
         if best:
             return {
-                'result': 'No confirmed NDR-style 10 kHz dip',
+                'result': 'No confirmed persistent 10 kHz dip',
                 'certainty': 'Not detected',
                 'detail': (f'The strongest candidate around {best["freq"]:,.0f} Hz '
                            f'was {best["depth_db"]:.2f} dB deep, but did not meet '
@@ -1850,7 +1850,7 @@ def _consolidate_ndr(windows):
     confirmed = len(strong) >= 2 and len(possible) >= 2
     certainty = 'High' if confirmed else 'Possible' if strong else 'Tentative'
     return {
-        'result': 'NDR-style 10 kHz dip detected',
+        'result': 'Persistent 10 kHz dip detected (NDR-compatible)',
         'certainty': certainty,
         'detail': (f'A repeated dip near {median_center:,.0f} Hz measures '
                    f'{float(np.median(depths)):.2f} dB below nearby frequencies '

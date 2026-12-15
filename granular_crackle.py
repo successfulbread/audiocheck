@@ -42,11 +42,11 @@ def measure_crackle(audio, original_rate, profile=None, fs=44100, bandwidth=None
         counts=np.bincount((peaks/rate*2).astype(int),minlength=int(np.ceil(n/rate*2)))
         quiet_counts=np.bincount((peaks[quiet[peaks]]/rate*2).astype(int),minlength=len(counts))
         frames=int(np.sum(counts>=3)); qframes=int(np.sum(quiet_counts>=2))
-        e=np.zeros(n); e[peaks]=np.minimum(np.log1p(strength[peaks,ch]),5)
-        step=10; erate=rate/step; env=ndimage.gaussian_filter1d(e[:len(e)//step*step].reshape(-1,step).sum(axis=1),erate*.012); env-=env.mean()
-        c=signal.correlate(env,env,method='fft')[len(env)-1:];c/=max(c[0],1e-12)
         rotation=[]
         if rotation_search and len(peaks)>=18 and n/rate>=12:
+            e=np.zeros(n); e[peaks]=np.minimum(np.log1p(strength[peaks,ch]),5)
+            step=10; erate=rate/step; env=ndimage.gaussian_filter1d(e[:len(e)//step*step].reshape(-1,step).sum(axis=1),erate*.012); env-=env.mean()
+            c=signal.correlate(env,env,method='fft')[len(env)-1:];c/=max(c[0],1e-12)
             from rhythm_screen import beat_match
             for nominal in (100/3,45,78,80,90,100):
                 k0=round(erate*60/nominal); radius=max(2,round(k0*.02)); k=k0-radius+int(np.argmax(c[k0-radius:k0+radius+1]));

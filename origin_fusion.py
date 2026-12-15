@@ -1020,7 +1020,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
                 (2. if very_steep else 1.) if fm_codec_category=='ambiguous' else
                 (3.5 if very_steep else 2.) if fm_codec_category in ('earlier_filter','earlier_filter_band_match') else
                 (3. if very_steep else 1.5))
-            fm_codec_status+=f'; +{fm_unverified_bandwidth_points:g} tentative FM bandwidth points without multiplex confirmation'
+            fm_codec_status+=f'; preliminary +{fm_unverified_bandwidth_points:g} tentative FM bandwidth points without multiplex confirmation'
             add('FM radio',fm_unverified_bandwidth_points,
                 f'A steep FM-compatible edge at {fm_cut:.2f} kHz drops {fm_drop:.1f} dB in {int(sharp)}/{int(count)} excerpts. '
                 +fm_codec_status+'. Bandwidth is supporting evidence only; filtering or encoding can imitate it.',test='bandwidth')
@@ -1517,6 +1517,51 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     if digital_conflicts:
         weight,reason=max(digital_conflicts,key=lambda v:v[0])
         add(D,-weight,reason+' weighs against a direct digital-only path; earlier digital production, later digitization and combined stages remain possible.',test='digital_conflict')
+    # v3.6.8: weights should describe specificity, not simply the ability to
+    # measure a noise floor or an encoder edge. Preserve the raw measurements
+    # and explicit reasons, including when a clue receives zero origin points.
+    def cap_positive(stage, tests, limit, reason):
+        entries=[c for c in contributions[stage] if c['test'] in tests and c['points']>0]
+        total=sum(c['points'] for c in entries)
+        if total>limit:
+            for c in entries:
+                c['points']=round(c['points']*limit/total,2)
+                c['reason']+=' '+reason
+    disc_anchor=bool(disc_motion or strong_disc or disc_resonance or quiet_disc_specific or scanned_disc or quiet_side_lead)
+    # Weak quiet-passage impulses remain a tentative clue; unsupported hiss,
+    # ordinary low bass and impulsive texture are observations, not carriers.
+    if not disc_anchor:
+        cap_positive(V,('hiss',),0.,'Shared broadband noise is not independent disc evidence; measurement retained.')
+        cap_positive(V,('crackle',),2.5 if surface_grade==2 and not precision.get('music_dominated_clicks') else .45 if quiet_imp>=2 and not precision.get('music_dominated_clicks') else 0.,'Only separately measured quiet-passage impulses receive weak disc credit without groove evidence.')
+        cap_positive(V,('rumble',),.15 if quiet_imp>=2 else 0.,'Ordinary low-frequency energy is not specific to a disc.')
+        if not (valid_rotation or event_valid or texture_valid):
+            cap_positive(V,('rotation',),.25,'Unvalidated timing alone receives limited disc weight.')
+    else:
+        cap_positive(V,('hiss',),.65,'Hiss is shared across media; only limited corroboration of separate physical disc evidence.')
+    # Repeated modest high-band losses are more relevant than a lone one;
+    # they do not prove tape. Count separated events only, with no duplicate
+    # contribution when the stronger loss detector already qualifies.
+    weak_losses=sorted([v for v in tr.get('weak_events',[]) if _number(v.get('loss_db'),0)>=9 and v.get('start') is not None],key=lambda v:v['start'])
+    isolated=[]
+    for v in weak_losses:
+        if not isolated or v['start']-isolated[-1]['start']>=1.:isolated.append(v)
+    if len(isolated)>=2 and not treble_events and not disc_anchor:
+        prior=sum(c['points'] for c in contributions[T] if c['test']=='treble' and c['points']>0)
+        if prior<1.:add(T,1.-prior,f'{len(isolated)} separated modest high-band losses with lower-band programme retained; tentative tape-contact evidence, not proof of tape.','weak',test='treble')
+    tape_anchor=bool(tape_physical_lead or weak_tape_cluster or tiny_tape_cluster or len(isolated)>=2 or alignment_supported)
+    cap_positive(T,('hiss',),1.5 if tape_anchor else 0.,'Broadband noise is not unique to tape; independent transport or channel behaviour is needed for corroborating weight.')
+    # Edge, shelf and notch can arise from one filter. A measured dip is not
+    # a station identification. Retain independent pilot, RDS and genuine
+    # reception evidence, including guarded shifted-pilot support.
+    if not (fm_verified or fm_independent or shifted_support or rds_real or pilot_found):
+        codec_shaped=fm_codec_category in ('encoder_match','codec_band_match','codec_adaptive','ambiguous')
+        edge_cap=.25 if codec_shaped else .5
+        cap_positive(F,('bandwidth',),edge_cap,'Without independent reception evidence this is ambiguous filtering, not proof of FM.')
+        cap_positive(F,('notch',),.25,'A measured 10 kHz depression is not station- or reception-specific.')
+        cap_positive(F,('bandwidth','notch','stationary_upper','pilot_notch','fm_reception'),1.0,'Related filter and noise observations share a limited tentative FM budget.')
+    # Uncorroborated impulsive noise cannot penalize a clean digital path.
+    if not disc_anchor:
+        contributions[D]=[c for c in contributions[D] if not (c['test']=='digital_conflict' and c['points']<0 and c['reason'].startswith('Measured disc-like crackle'))]
     buckets=balance_evidence(contributions)
     # Limit soft cross-medium deductions after family scaling and caps.
     # Reserve at least 60% of actual applied support, if any exists.
@@ -1538,6 +1583,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
     evidence={name:[e['reason'] for e in entries if e['points']>0] for name,entries in contributions.items()}
     if not fm_verified:
         fm_unverified_bandwidth_points=round(sum(e['points'] for e in contributions['FM radio'] if e['test']=='bandwidth' and e['points']>0),2)
+        fm_codec_status+=f'; final applied FM-bandwidth contribution {fm_unverified_bandwidth_points:.2f} points'
         if fm_unverified_bandwidth_points and not fm_gate:fm_codec_status='Weak measured FM-compatible edge'
         elif fm_unverified_bandwidth_points and 'insufficient standalone' in fm_codec_status:fm_codec_status=fm_codec_status.split('; insufficient standalone')[0]+'; weak measured edge'
     # Count independent positive families, not the number of detector messages.
@@ -1677,7 +1723,7 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             if transport.get('tempo_related') and not has(stage,('alignment','dropouts','treble','wow','hiss'),.35):return False
             return pts>=.30 and (has(stage,('mechanical_rotation','alignment','wow','treble'),.3) or (not quiet_disc_lead and has(stage,('dropouts',),.4))) and not (transport.get('nonstandard') and not has(stage,('alignment','wow','treble','dropouts'),.3) and (has(stage,('mechanical_rotation',),.01) or texture.get('measured_rpm') or event.get('measured_rpm')))
         if stage=='FM radio':
-            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (pts>=1.5 and fm_combined_filter_lead) or (pts>=2.5 and fm_copy_filter_lead) or (faint_trace and fm_gate and pts>=1.5) or (tentative_spectral_fm and pts>=.5)
+            return (pts>=.75 and fm_independent) or (pts>=2.5 and fm_filter_lead) or (pts>=.5 and fm_combined_filter_lead) or (pts>=.5 and fm_copy_filter_lead) or (faint_trace and fm_gate and pts>=1.5) or (tentative_spectral_fm and pts>=.5)
         if stage=='AM radio':return (pts>=1.0 and am_independent) or (pts>=.75 and am_gate and am_sharp and count>=2 and am_count==count and am_drop>=35 and not low_bit and not fm_verified and not fm_independent and declared is None and not lossy and not response.get('sample_rate_limited') and not fp.get('adaptive_codec_candidate') and not fp.get('reference_matches'))
         if stage=='Digital source':
             if pts>=1.5 and meaningful_families(stage)>=2 and has(D,('digital_highs','digital_floor','digital_filter'),.65) and not digital_conflicts:return True

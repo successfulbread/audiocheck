@@ -274,9 +274,12 @@ def analog_card(data,source,surface,hiss,wow,dropout):
         result='Mostly record-like wear clues' if vinyl>tape else 'Mostly tape-like wear clues'
         certainty='Possible' if top>=3 else 'Tentative'
     hm=hiss.get('metrics') or {}; wm=wow.get('metrics') or {}; al=data['alignment']; tr=data['treble']
+    pm=[v['programme_modulation'] for v in (data.get('noise_modulation') or {}).get('sections',[]) if v.get('programme_modulation')]
+    mod_sections=sum(bool(v.get('candidate')) for v in pm)
+    diagnostic={'tested_excerpts':len(pm),'qualified_excerpts':mod_sections,'sections':pm,'interpretation':'Programme-dependent changes in two diffuse upper-band noise measurements; tape modulation noise, music, compression or processing may explain them. Not a standalone tape indicator.'}
     return {'result':result,'certainty':certainty,
         'detail':'Measured analog wear and transport clues, interpreted together. The scores are the same vinyl and cassette scores used in the origin ranking, not independent probabilities. A tape copy of a record may have both kinds of evidence.',
-        'metrics':{'record_score':vinyl,'tape_score':tape,'dropouts':len(data['dropouts']['events']),
+        'metrics':{'programme_noise_modulation':diagnostic,'record_score':vinyl,'tape_score':tape,'dropouts':len(data['dropouts']['events']),
                    'treble_dropouts':len(tr['events']),'hiss_level_dbfs':hm.get('quiet_hiss_dbfs'),
                    'wobble_cents':wm.get('rms_cents'),'wobble_rate_hz':wm.get('rate_hz'),
                    'alignment_frames':len(al['frames']),'alignment_variable_sections':al['variable_sections'],

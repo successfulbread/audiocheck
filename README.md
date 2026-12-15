@@ -1,3 +1,7 @@
+# v3.6.8 BETA - specific evidence and efficient rotation screening
+
+Origin scoring now discounts shared hiss and ambiguous filtering, preserves corroborated disc and broadcast evidence, and supports repeated high-band loss as weak tape evidence. Click chance screening includes search-adjusted local windows, exploratory later-click predictions and music comparisons. Two exact calculation optimizations reduce redundant rotation and crackle work. No reduction in audio coverage. Install all matching update files. See CALIBRATION_V368.md for measured tests, limitations and outstanding cases.
+
 # v3.6.7 BETA - score-first origins and click chance screen
 
 The highest positive net score leads; source-specific confidence gates still apply, and weaker conflicting media remain alternatives. Click timing now has a conservative random-match upper bound and its complement (timing significance), not a physical-RPM probability. See CALIBRATION_V367.md. Install all matching update files, including click_chance.py and local_rotation.py.
