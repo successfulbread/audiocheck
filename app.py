@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.8 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.6.9 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.6.8 BETA"
+APP_VERSION = "3.6.9 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -181,6 +181,13 @@ html, body, .stApp{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-ser
 .ac-rotation-bar-track{height:8px;background:#e5eaf0;border-radius:4px;overflow:hidden;}
 .ac-rotation-bar-track i{display:block;height:100%;background:#1265bf;border-radius:4px;}
 .ac-rpm-plot{border:1px solid #B7C5CF;border-radius:10px;padding:12px;margin:10px 0;font-size:.78rem;line-height:1.45;}
+.ac-timing-gauge{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border:1px solid var(--ac-line);border-radius:12px;padding:13px;margin:12px 0;background:#202C3C;}
+.ac-timing-ring{flex:0 0 126px;width:126px;margin:0 auto;}
+.ac-timing-ring svg{display:block;width:100%;height:auto;}
+.ac-timing-copy{flex:1 1 160px;min-width:0;font-size:.8rem;line-height:1.45;}
+.ac-timing-copy strong{font-size:.94rem;}
+.ac-timing-copy p{margin:5px 0;}
+.ac-timing-copy .ac-timing-warning{border-left:3px solid #FFC45A;padding-left:8px;margin-top:8px;}
 .ac-rpm-title{font-size:.9rem;font-weight:800;margin-bottom:5px;}
 .ac-rpm-description{font-size:.77rem;margin:7px 0;}
 .ac-rpm-legend{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0;}
@@ -369,7 +376,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.8 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.9 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -883,11 +890,6 @@ def card(label, item, key=None, evidence_plots=None):
         if positive:
             add_metric('Short interruptions',next((int(v) for v in re.findall(r'\d+',str(item.get('result','')))[:1]),None))
     elif key == 'Vinyl rotation':
-        chance=item.get('click_chance') or {}
-        if chance.get('status')=='measured':
-            p=chance['random_match_upper_percent']; sig=chance['timing_significance_percent']
-            add_metric('Random-match upper bound','<0.01%' if p<.01 else '100% (inconclusive)' if p>=100 else f'{p:.2f}%')
-            add_metric('Timing significance (not physical RPM probability)','>99.99%' if sig>99.99 else 'Inconclusive' if p>=100 else f'{sig:.2f}%')
         add_metric('Repeat rate (RPM equivalent)' if rpm_view.get('clock_like') else 'Preferred measured RPM' if rpm_view.get('harmonic_preference') else 'Primary measured RPM',rpm_view['rpm'],'{:.2f} RPM')
         if rpm_view.get('harmonic_preference'):
             add_metric('Related measured RPM',rpm_view['harmonic_preference']['anchor']['rpm'],'{:.2f} RPM')
@@ -999,7 +1001,7 @@ def card(label, item, key=None, evidence_plots=None):
         from evidence_ui import analog_html
         detail_html += analog_html(item)
     if key=='Vinyl rotation':
-        from evidence_ui import rotation_html, rotation_graph_html, cassette_mechanism_html, prefer_record_diagram, cassette_alternatives_html
+        from evidence_ui import rotation_html, rotation_graph_html, cassette_mechanism_html, prefer_record_diagram, cassette_alternatives_html, click_timing_gauge
         rpm_graph=rotation_graph_html(item)
         if rpm_view['rpm']:
             note='Measured using '+rpm_view['method'].lower()+'. '
@@ -1021,6 +1023,7 @@ def card(label, item, key=None, evidence_plots=None):
             if not rpm_view.get('noise_rpm'):note+='No corroborating continuous-noise autocorrelation pattern. '
             from evidence_ui import concise_text
             rpm_graph=cassette_alternatives_html(item)+cassette_mechanism_html(item)+rpm_graph+'<p>'+html.escape(concise_text(note,2,280))+'</p>'
+        rpm_graph=click_timing_gauge(item,rpm_view)+rpm_graph
         detail_html += rotation_html(item,show_graph=False)
     if key=='Audio bandwidth':
         from evidence_ui import bandwidth_html

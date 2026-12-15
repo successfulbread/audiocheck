@@ -386,6 +386,51 @@ def rotation_evidence_details(item):
     return ''
 
 
+def click_timing_gauge(item, view=None):
+    """One conservative, presentation-only timing score for the tested click fit."""
+    chance=item.get('click_chance') or {}
+    view=view if view is not None else rotation_assessment(item)
+    bound=chance.get('random_match_upper_percent')
+    rate=chance.get('measured_rpm')
+    valid=lambda n: isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n)
+    measured=(chance.get('status')=='measured' and valid(bound) and 0<=bound<=100
+              and valid(rate) and rate>0)
+    informative=measured and bound<100
+    strength=max(0.,100-bound) if informative else 0.
+    # Do not round a finite statistical bound into a claim of absolute certainty.
+    shown='>99.99%' if strength>99.99 else '<0.01%' if 0<strength<.01 else f'{math.floor(strength*100+1e-9)/100:.2f}%' if informative else '—'
+    # SVG paths use only the existing public-report allowlist. No CSS injection,
+    # javascript, custom SVG attributes or additional image dependencies.
+    track='M60 9 A51 51 0 1 1 60 111 A51 51 0 1 1 60 9'
+    progress=''
+    if informative:
+        theta=2*math.pi*min(strength,99.9999)/100
+        x=60+51*math.sin(theta); y=60-51*math.cos(theta)
+        color='#45D3A0' if strength>=95 else '#79B9F5'
+        progress=f'<path d="M60 9 A51 51 0 {int(theta>math.pi)} 1 {x:.5f} {y:.5f}" fill="none" stroke="{color}" stroke-width="9"/>'
+    status=shown if informative else 'Inconclusive' if measured else 'Not measurable'
+    svg=('<svg viewBox="0 0 120 120" width="100%" role="img" aria-label="'+esc('Evidence against random timing: '+status)+'">'
+         +f'<path d="{track}" fill="none" stroke="#66758A" stroke-width="9"/>'+progress
+         +'<text x="60" y="64" text-anchor="middle" font-size="20" fill="currentColor">'+esc(shown)+'</text>'
+         +'<text x="60" y="79" text-anchor="middle" font-size="9" fill="currentColor">'+('Timing evidence' if informative else 'No estimate')+'</text></svg>')
+    heading_text='Evidence against random timing' if informative else 'Random timing test: '+status
+    if measured:
+        context=f"Click fit: {rate:.3f} RPM. {chance.get('matched_clicks','—')} of {chance.get('candidate_clicks','—')} candidate clicks; RMS timing error {f(chance.get('rms_ms'),2)} ms."
+        primary=view.get('rpm')
+        if valid(primary) and abs(primary-rate)>.005:
+            context+=' This score applies to the click fit, not the separately displayed RPM estimate.'
+    else:
+        context='No reliable percentage can be calculated from the available click evidence.'
+    explanation=('Higher values mean a random click alignment of this strength is less plausible under the statistical model. '
+                 'Not the probability that the RPM is physically correct.') if informative else ('The chance test could not rule out a random alignment.' if measured else 'Noise-only RPM estimates do not have click-based timing statistics.')
+    rhythm=chance.get('music_onset_fraction')
+    warning=''
+    if chance.get('tempo_related') or (valid(rhythm) and rhythm>=.5):
+        warning='<p class="ac-timing-warning">Musical rhythm may account for the periodic clicks; physical rotation remains unconfirmed.</p>'
+    return ('<div class="ac-timing-gauge"><div class="ac-timing-ring">'+svg+'</div><div class="ac-timing-copy">'
+            +'<strong>'+esc(heading_text)+'</strong><p>'+esc(context)+'</p><p>'+esc(explanation)+'</p>'+warning+'</div></div>')
+
+
 def rotation_html(item, compact=False, show_graph=True):
     """Explain RPM, graph the strongest click sequence, and collapse raw data."""
     matches=item.get('click_matches') or []
@@ -397,10 +442,7 @@ def rotation_html(item, compact=False, show_graph=True):
     output=''
     chance=item.get('click_chance') or {}
     if chance.get('status')=='measured':
-        p=chance['random_match_upper_percent']; strength=chance['timing_significance_percent']
-        p_text='<0.01%' if p<.01 else '100% (inconclusive bound)' if p>=100 else f'{p:.2f}%'
-        strength_text='>99.99%' if strength>99.99 else 'Inconclusive' if p>=100 else f'{strength:.2f}%'
-        text=(f"{chance['matched_clicks']} clicks in the strongest single phase track, from {chance['candidate_clicks']} screened candidates ({chance.get('scope','measured intervals')}); {chance['measured_rpm']:.3f} RPM; RMS deviation {chance['rms_ms']:.2f} ms; maximum deviation {chance['max_error_ms']:.2f} ms. Random-match upper bound: {p_text}; timing significance (1 minus bound): {strength_text}. The test accounts for searches over speed, phase, tolerance and measured excerpts/channels, conditional on observed counts within short sampled time blocks. It is not the probability of actual physical RPM. Musical rhythm and other periodic interference can also be non-random."+(' Musical tempo or a subdivision is close to this rate; physical interpretation remains uncertain.' if chance.get('tempo_related') else ''))
+        text=(f"{chance['matched_clicks']} clicks in the strongest single phase track, from {chance['candidate_clicks']} screened candidates ({chance.get('scope','measured intervals')}); {chance['measured_rpm']:.3f} RPM; RMS deviation {chance['rms_ms']:.2f} ms; maximum deviation {chance['max_error_ms']:.2f} ms. The ring above shows 100 minus the search-adjusted random-match upper bound. The test accounts for searches over speed, phase, tolerance and measured excerpts/channels, conditional on observed counts within short sampled time blocks. It is not the probability of actual physical RPM. Musical rhythm and other periodic interference can also be non-random."+(' Musical tempo or a subdivision is close to this rate; physical interpretation remains uncertain.' if chance.get('tempo_related') else ''))
         if chance.get('local_window_seconds'):
             a,b=chance['local_window_seconds'];text+=f" Local window {a:.1f}–{b:.1f}s selected with correction for {chance['local_window_choices']} possible windows; {chance['total_screened_clicks']} candidates across the complete scope."
         if chance.get('music_checked_events') and chance.get('music_onset_fraction') is not None:

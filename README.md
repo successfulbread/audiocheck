@@ -1,3 +1,7 @@
+# v3.6.9 BETA - click timing evidence gauge
+
+RPM results show one circular timing evidence percentage (100 minus the existing search-adjusted random-match upper bound). It is not a probability of physical RPM. Inconclusive or unavailable tests show no numeric percentage; warnings for rhythm and differences between the tested click fit and the headline remain visible. No detector or scoring changes. Update all matching files together.
+
 # v3.6.8 BETA - specific evidence and efficient rotation screening
 
 Origin scoring now discounts shared hiss and ambiguous filtering, preserves corroborated disc and broadcast evidence, and supports repeated high-band loss as weak tape evidence. Click chance screening includes search-adjusted local windows, exploratory later-click predictions and music comparisons. Two exact calculation optimizations reduce redundant rotation and crackle work. No reduction in audio coverage. Install all matching update files. See CALIBRATION_V368.md for measured tests, limitations and outstanding cases.
