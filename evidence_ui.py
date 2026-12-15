@@ -709,7 +709,24 @@ def frequency_conclusion(m,gates,result=None):
     return '. '.join(parts)
 
 
-def bandwidth_html(item,source=None,compact=False):
+def frequency_guide_html():
+    """Shared, visible reference guide for interpreting the measured spectrum."""
+    guide=table(('Effective upper range','Typical interpretation'),[
+        ('Below 3 kHz','Very narrow AM, telephone or poor recording; weakly diagnostic'),
+        ('3–5 kHz','Common consumer AM bandwidth; stronger with mono and a sharp edge'),
+        ('5–8 kHz','AM, restricted tape or older recording'),
+        ('8–10.5 kHz','Wideband AM or limited analog equipment'),
+        ('10.5–13 kHz','Restricted recording or filtering; not typical AM'),
+        ('13–14.5 kHz','Possible FM or tape'),
+        ('14.5–17 kHz','FM programme audio typically ends near 15 kHz; a steep repeatable cutoff is compatible'),
+        ('17–18 kHz','Broad content weighs against ordinary FM'),
+        ('18–20 kHz','Broad energy weighs against ordinary FM; vinyl, tape and digital overlap'),
+        ('Above 20 kHz','Can occur in analog or high-resolution digital; beyond this bandwidth scan')])
+    reference='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>Typical ranges overlap; the cutoff is the filter edge, not the last detectable noise.</p>'
+    return reference
+
+
+def bandwidth_html(item,source=None,compact=False,include_guide=True):
     m=item.get('metrics') or {}; rows=[]
     for i,v in enumerate(m.get('excerpt_measurements') or [],1):
         rows.append((str(i)+' / '+timestamp(v.get('start_seconds')),f(v.get('range_khz'),2),f(v.get('raw_reach_khz'),2),f(v.get('fm_edge_khz'),2),f(v.get('fm_edge_drop_db'),1),f(v.get('am_edge_khz'),2),f(v.get('am_edge_drop_db'),1),f(v.get('upper_band_db_relative'),1),'Yes' if v.get('broad_high_content') else 'No'))
@@ -742,18 +759,7 @@ def bandwidth_html(item,source=None,compact=False):
     if m.get('speed_reference_ratio'):
         measurements.extend(('Speed-adjusted',label,value) for label,value in [('Corroborated speed ratio',f(m.get('speed_reference_ratio'),5)),('FM edge corrected (kHz)',f(m.get('speed_adjusted_fm_edge_khz'),3)),('AM edge corrected (kHz)',f(m.get('speed_adjusted_am_edge_khz'),3))])
     data=table(('Scope','Measurement','Result'),measurements)
-    guide=table(('Effective upper range','Typical interpretation'),[
-        ('Below 3 kHz','Very narrow AM, telephone or poor recording; weakly diagnostic'),
-        ('3–5 kHz','Common consumer AM bandwidth; stronger with mono and a sharp edge'),
-        ('5–8 kHz','AM, restricted tape or older recording'),
-        ('8–10.5 kHz','Wideband AM or limited analog equipment'),
-        ('10.5–13 kHz','Restricted recording or filtering; not typical AM'),
-        ('13–14.5 kHz','Possible FM or tape'),
-        ('14.5–17 kHz','FM programme audio typically ends near 15 kHz; a steep repeatable cutoff is compatible'),
-        ('17–18 kHz','Broad content weighs against ordinary FM'),
-        ('18–20 kHz','Broad energy weighs against ordinary FM; vinyl, tape and digital overlap'),
-        ('Above 20 kHz','Can occur in analog or high-resolution digital; beyond this bandwidth scan')])
-    reference='<div class="ac-measure-head">Frequency interpretation guide</div>'+guide+'<p>Typical ranges overlap; the cutoff is the filter edge, not the last detectable noise.</p>'
+    reference=frequency_guide_html() if include_guide else ''
     conclusion=frequency_conclusion(m,gates,item.get('result'))
     if compact:
         return reference+origin_section(source,'bandwidth','Measured frequency response and broadcast assessment',data,conclusion)
@@ -844,7 +850,7 @@ def origin_group(title,content):
     return '<div class="ac-origin-group"><h4 class="ac-origin-group-title">'+esc(title)+'</h4>'+content+'</div>' if content else ''
 
 
-def origin_details(item, frequency_graphs=""):
+def origin_details(item, frequency_graphs="", *, nested=False):
     findings=item.get('test_findings') or {}
     def measured_section(test,key):
         measured=findings.get(key) or {}
@@ -859,7 +865,7 @@ def origin_details(item, frequency_graphs=""):
     sections=[]
     def add(test,group,markup):
         if markup:sections.append((test,group,markup))
-    add('bandwidth','Frequency response — FM, AM and tape',frequency_graphs+bandwidth_html(item.get('frequency_clue') or {},source=item,compact=True))
+    add('bandwidth','Frequency response — FM, AM and tape',frequency_graphs+bandwidth_html(item.get('frequency_clue') or {},source=item,compact=True,include_guide=not nested))
     shelf=((item.get('frequency_clue') or {}).get('metrics') or {}).get('stationary_upper_screen') or {}
     if shelf:
         sd=table(('Measurement','Value'),[("Tested five-second blocks",shelf.get('tested_blocks')),('Usable blocks',shelf.get('usable_blocks')),('Matching blocks',shelf.get('matching_blocks')),('13–15 kHz spectral flatness',f(shelf.get('flatness'),3)),('Level spread (dB, 90th–10th percentile)',f(shelf.get('level_spread_db'),2)),('500–3000 Hz programme spread (dB)',f(shelf.get('mid_spread_db'),2)),('Upper/mid-band correlation',f(shelf.get('mid_correlation'),3))])
@@ -918,7 +924,16 @@ def origin_details(item, frequency_graphs=""):
         if not entries:continue
         entries.sort(key=lambda v:-sum(max(0,p) if index==0 else abs(min(0,p)) for p in test_points(item,v[0]).values()))
         content=''.join('<div class="ac-origin-test-group">'+esc(g)+'</div>'+m for t,g,m in entries)
-        if index==2:
+        if nested:
+            # Each test appears once, even when its points support one source and
+            # oppose another. The collapsed label exposes the actual net weight.
+            tests=[]
+            for test,group,markup in entries:
+                label=TESTS.get(test,(test,))[0]
+                scores='; '.join(f'{name} {v:+.2f}' for name,v in test_points(item,test).items() if v) or '0 points'
+                tests.append('<details class="ac-origin-test"><summary>'+esc(label)+' — '+esc(scores)+'</summary><div class="ac-origin-test-group">'+esc(group)+'</div>'+markup+'</details>')
+            out+='<details class="ac-origin-evidence-group"><summary>'+esc(title)+f' ({len(entries)})</summary>'+''.join(tests)+'</details>'
+        elif index==2:
             out+='<details class="ac-origin-nil-group"><summary>'+esc(title)+f' ({len(entries)})</summary>'+content+'</details>'
         else:out+=origin_group(title,content)
 
@@ -929,7 +944,8 @@ def origin_details(item, frequency_graphs=""):
             ('Near-full-scale samples',f(m.get('near_full_scale_percent'),4)+' %' if m.get('near_full_scale_percent') is not None else 'Unavailable'),
             ('Exact decoded silence',f(m.get('exact_silence_seconds'),2)+' s' if m.get('exact_silence_seconds') is not None else 'Unavailable'),
             ('Bass side / mid (40–150 Hz)',f(m.get('bass_side_mid_db'),1)+' dB' if m.get('bass_side_mid_db') is not None else 'Unavailable')])
-        out+=origin_group('Additional signal checks',data+'<p>'+esc(quality.get('detail') or quality.get('result') or '')+'</p><p>Descriptive measurements only; no additional origin points.</p>')
+        quality_body=data+'<p>'+esc(quality.get('detail') or quality.get('result') or '')+'</p><p>Descriptive measurements only; no additional origin points.</p>'
+        out+=('<details class="ac-origin-evidence-group"><summary>Additional signal checks (no points)</summary>'+quality_body+'</details>') if nested else origin_group('Additional signal checks',quality_body)
     return out
 
 def origin_score_chart(item):

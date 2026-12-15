@@ -1,3 +1,7 @@
+# v3.7.2 BETA - streamlined Origins evidence
+
+The Origins result and scores remain visible. Open Why? for the spectrogram, measured frequency interpretation and guide, followed by nested positive, contrary and zero-point evidence and the full score breakdown. New public snapshots retain this layout and all file details. Removed two introductory upload captions; upload limits and warnings are unchanged. No detection or RDS changes. See CALIBRATION_V372.md.
+
 # v3.7.1 BETA - complete saved reports and clearer controls
 
 New public snapshots preserve the same visible cards, readable embedded text tags, digital file history, decoded station text, detailed screening tables, timing and optional-check diagnostics as live results. Publication requires explicit consent to share these details; audio is not stored. Older snapshots cannot recover previously omitted information. Origins spectrograms appear above Why. Save/share controls have explicit contrasting text and backgrounds; invalid uploads show a prominent warning. The adaptive analysis and scoring are unchanged apart from the version identifier. See CALIBRATION_V371.md.

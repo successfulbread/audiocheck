@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.1 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.7.2 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.7.1 BETA"
+APP_VERSION = "3.7.2 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -163,6 +163,12 @@ html, body, .stApp{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-ser
 .ac-origin-nil-group{margin:20px 0;padding:10px 12px;border:1px solid #B7C5CF;border-radius:9px;}
 .ac-origin-nil-group>summary{font-weight:800;cursor:pointer;}
 .ac-origin-test-group{font-size:.78rem;font-weight:700;margin-top:16px;}
+.ac-card details.ac-origin-evidence-group{border:1px solid var(--ac-line,#B7C5CF);border-radius:10px;padding:11px 13px;margin:9px 0;}
+.ac-card details.ac-origin-test{border-top:1px solid var(--ac-line,#B7C5CF);margin-top:9px;padding:9px 0 0;}
+.ac-card details.ac-origin-test>summary{font-size:.84rem;font-weight:700;overflow-wrap:anywhere;}
+.ac-card details.ac-origin-evidence-group>summary{overflow-wrap:anywhere;}
+.ac-spectrum-interpretation{overflow-wrap:anywhere;}
+
 .ac-origin-score{font-size:.88rem;font-weight:800;margin:6px 0 9px;font-variant-numeric:tabular-nums;}
 .ac-data-scroll{overflow:auto;max-height:310px;margin:9px 0 12px;border:1px solid #B7C5CF;border-radius:8px;}
 .ac-data-table{border-collapse:collapse;width:100%;font-size:.78rem;line-height:1.4;}
@@ -395,7 +401,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.1 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.2 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1090,14 +1096,20 @@ def card(label, item, key=None, evidence_plots=None):
                             'alt="Measured evidence from the uploaded file" '
                             f'src="data:image/png;base64,{img}" /><figcaption>{caption}</figcaption></figure>')
     if key=='Likely audio source':
-        from evidence_ui import origin_details, origin_totals, origin_score_chart
-        # Keep outcome indicators, the result and numerical scores above Why. Retain all
-        # explanatory text and measurements inside the same disclosure.
+        from evidence_ui import origin_details, origin_totals, origin_score_chart, frequency_guide_html, frequency_conclusion
+        # Compact headline; frequency evidence is immediately visible inside Why.
+        freq_item=item.get('frequency_clue') or {}
+        freq_metrics=freq_item.get('metrics') or {}
+        spectrum=('<div class="ac-measure-head">Spectrogram &amp; frequency interpretation</div>'
+                  +(graph_html or '<p>No spectrogram is available for this analysis.</p>')
+                  +'<p class="ac-spectrum-interpretation"><strong>Measured frequency response:</strong> '
+                  +html.escape(frequency_conclusion(freq_metrics,m,freq_item.get('result')))+'.</p>'
+                  +frequency_guide_html())
         detail_html = origin_summary + quick_html + detail_html
-        detail_html += origin_totals(item)+'<details class="ac-origin-nil-group"><summary>Detailed measurements by test</summary>'+origin_details(item,frequency_graphs='')+'</details>'
+        detail_html += '<div class="ac-measure-head">Evidence by result</div>'+origin_details(item,nested=True)
+        detail_html += '<details class="ac-origin-evidence-group"><summary>Complete scoring breakdown &amp; conclusion</summary>'+origin_totals(item)+'</details>'
         quick_html=''
-        scores=m.get('clue_scores') or {}
-        origin_summary=origin_score_chart(item)+graph_html
+        origin_summary=origin_score_chart(item)
     else:
         detail_html += graph_html
     if key!='Likely audio source':
@@ -1125,6 +1137,8 @@ def card(label, item, key=None, evidence_plots=None):
     from evidence_ui import plain_finding_reason
     reason=plain_finding_reason(key,item,why(key,item))
     detail_html='<p class="ac-why-reason"><strong>'+html.escape(reason)+'</strong></p>'+detail_html
+    if key=='Likely audio source':
+        detail_html=spectrum+detail_html
     disclosure='Why?'
     origin_class=' ac-origin' if key=='Likely audio source' else ''
     return (f'<section class="ac-card {cls}{origin_class}">'
@@ -1379,8 +1393,6 @@ if shared_id is not None:
 st.markdown('<div class="ac-heading">Analyze a recording</div>', unsafe_allow_html=True)
 file_tab = st.container()
 with file_tab:
-    st.caption("Select an audio recording from your device (maximum 12 MB and five minutes). Obtain any online audio separately before uploading.")
-    st.caption("Adaptive analysis automatically checks additional sections when timing or source evidence needs verification.")
     if st.session_state.report_error:
         st.markdown(upload_error_html(st.session_state.report_error), unsafe_allow_html=True)
     mobile_status = st.session_state.get("mobile_upload_status")
