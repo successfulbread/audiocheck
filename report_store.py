@@ -1,6 +1,6 @@
 """Optional temporary public reports on the Streamlit server.
 
-Only rendered measurement cards are stored, never audio or raw metadata.
+Only rendered analysis sections are stored, including consented readable metadata; never audio.
 The process-wide store is shared across browser sessions, not session_state.
 """
 from __future__ import annotations
@@ -118,7 +118,7 @@ def encode_snapshot(report):
 # web pages. Restrict them to the actual measurement markup, as well as using
 # Streamlit's HTML sanitizer and disabling JavaScript when displaying them.
 class _ReportMarkup(HTMLParser):
-    tags = set('div section span strong b em p details summary h4 table thead tr th tbody td figure img figcaption ul ol li i svg path text br'.split())
+    tags = set('div section span strong b em small p details summary h4 table thead tr th tbody td figure img figcaption ul ol li i svg path text br'.split())
     attrs = set('class role aria-label aria-current data-origin-test style loading alt src viewbox width d fill stroke stroke-width x y font-size text-anchor'.split())
     styles = {'max-width:550px;margin:8px 0 12px','display:inline-block;width:18px;border-bottom:3px solid #187554','color:#000;background:#fff'}
 

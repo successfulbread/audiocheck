@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.0 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.7.1 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.7.0 BETA"
+APP_VERSION = "3.7.1 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -324,6 +324,25 @@ html,body,.stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"] {ba
 
 .ac-cassette-shell .ac-cassette-label {color:#17212B!important;}
 .stApp [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child > div {background:#101827!important;}
+
+/* Save/share controls, including Streamlit anchor-based link buttons and nested labels. */
+.stApp [data-testid="stExpander"] summary :is(p,span,div,svg),
+.stApp [data-testid="stExpander"] [data-testid="stExpanderDetails"],
+.stApp [data-testid="stForm"] :is(label,p,span,small,legend) {color:#F1F5F9!important;opacity:1!important;}
+.stApp [data-testid="stForm"] {background:#1B2738!important;border-color:#668DBB!important;}
+.stApp [data-testid="stExpander"] [data-testid="stCaptionContainer"] p {color:#C0CDDC!important;}
+.stApp [data-testid="stLinkButton"] a,.stApp [data-testid="stLinkButton"] a:visited {display:inline-flex;align-items:center;justify-content:center;background:#29466A!important;color:#F1F5F9!important;border:1px solid #83AADD!important;border-radius:9px;padding:9px 14px;min-height:44px;text-decoration:none!important;}
+.stApp [data-testid="stLinkButton"] a :is(p,span,div,svg) {color:#F1F5F9!important;opacity:1!important;}
+.stApp [data-testid="stLinkButton"] a:hover {background:#3B5E88!important;color:#F1F5F9!important;}
+.stApp [data-testid="stFormSubmitButton"] button,.stApp [data-testid="stFormSubmitButton"] button * {color:#F1F5F9!important;opacity:1!important;}
+.stApp [data-testid="stForm"] [data-testid="stCheckbox"] label[data-baseweb="checkbox"] > div:first-child {border-color:#9CC7FF!important;background:#1B2738!important;}
+.stApp [data-testid="stForm"] [data-testid="stCheckbox"] label[data-baseweb="checkbox"]:has(input:checked) > div:first-child {background:#70B5FF!important;border-color:#70B5FF!important;color:#101827!important;}
+.stApp [data-testid="stForm"] [data-testid="stCheckbox"] label[data-baseweb="checkbox"]:has(input:checked) svg {color:#101827!important;fill:#101827!important;}
+.ac-upload-error {background:#542739!important;border:2px solid #FF91AC;border-left:7px solid #FF91AC;border-radius:12px;padding:15px 16px;margin:10px 0;color:#FFE1E7!important;overflow-wrap:anywhere;}
+.ac-upload-error * {color:#FFE1E7!important;}
+.ac-upload-error strong {font-size:1.08rem;display:block;}
+.ac-upload-error p {margin:7px 0 0;line-height:1.45;}
+.ac-data-table td {overflow-wrap:anywhere;white-space:normal;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -376,7 +395,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.0 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.1 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1045,12 +1064,12 @@ def card(label, item, key=None, evidence_plots=None):
         detail_html += speed_html(item)
     if key=='Embedded metadata' and isinstance(item.get('tags'),list) and item['tags']:
         tagrows=[]
-        for entry in item['tags'][:90]:
+        for entry in item['tags']:
             if not isinstance(entry,dict):
                 continue
-            field=html.escape(str(entry.get('field','(unlabelled)'))[:105])
-            value=html.escape(str(entry.get('value',''))[:340])
-            source=html.escape(str(entry.get('source',''))[:105])
+            field=html.escape(str(entry.get('field','(unlabelled)')))
+            value=html.escape(str(entry.get('value','')))
+            source=html.escape(str(entry.get('source','')))
             tagrows.append('<div class="ac-tag-field"><strong>'+field+'</strong>'
                            +'<span>'+value+'</span><small>'+source+'</small></div>')
         detail_html += ('<div class="ac-measure-head">Embedded text fields</div>'
@@ -1075,10 +1094,10 @@ def card(label, item, key=None, evidence_plots=None):
         # Keep outcome indicators, the result and numerical scores above Why. Retain all
         # explanatory text and measurements inside the same disclosure.
         detail_html = origin_summary + quick_html + detail_html
-        detail_html += origin_totals(item)+graph_html+'<details class="ac-origin-nil-group"><summary>Detailed measurements by test</summary>'+origin_details(item,frequency_graphs='')+'</details>'
+        detail_html += origin_totals(item)+'<details class="ac-origin-nil-group"><summary>Detailed measurements by test</summary>'+origin_details(item,frequency_graphs='')+'</details>'
         quick_html=''
         scores=m.get('clue_scores') or {}
-        origin_summary=origin_score_chart(item)
+        origin_summary=origin_score_chart(item)+graph_html
     else:
         detail_html += graph_html
     if key!='Likely audio source':
@@ -1195,26 +1214,20 @@ def sorted_findings(rows):
     return [(key,items.get(key,{'certainty':'Unclear','result':'Unclear'})) for key in sorted(order,key=rank)]
 
 
-# A frozen report uses the same measured cards as the live view, without
-# embedded file tags, history tags, station text or raw audio.
-RESULT_GROUPS = [('Origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Wow and flutter']),('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints']),('Digital file history',['Digital file history','Embedded metadata'])]
+# Complete frozen reports and live reports use identical measured cards.
+RESULT_GROUPS = [('Origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Wow and flutter']),('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints','Signal quality checks']),('Digital file history',['Digital file history','Embedded metadata'])]
 
 
 def result_sections(report, *, public=False):
     lookup=dict(sorted_findings(report.get('rows', [])))
-    plots=report.get('meta',{}).get('spectrograms',{})
-    if public:
-        # RDS contributes to origin scoring, but raw station/text/tag data are
-        # not required to verify the count. Do not include raw tag text.
-        origin=dict(lookup.get('Likely audio source') or {})
-        findings=dict(origin.get('test_findings') or {})
-        rds=findings.get('RDS / RadioText') or {}
-        rm={k:v for k,v in (rds.get('metrics') or {}).items() if k in ('rds_groups','subcarrier_hz','prominence_db','sample_rate','nyquist_hz')}
-        findings['RDS / RadioText']={'metrics':rm,'certainty':rds.get('certainty','Unclear'),'decoded':bool(rds.get('decoded')),'result':'RDS groups measured' if rds.get('decoded') else 'No validated RDS groups decoded'}
-        origin['test_findings']=findings
-        lookup['Likely audio source']=origin
-        # Show only numeric RDS measurements, not RadioText or station names.
-        lookup['RDS / RadioText']={'metrics':rm,'certainty':rds.get('certainty','Unclear'),'result':'Validated RDS groups' if rds.get('decoded') else 'RDS not decoded','detail':'Station text and file tags are omitted from public reports.'}
+    meta=report.get('meta',{})
+    plots=meta.get('spectrograms') or {}
+    if isinstance(meta.get('embedded_metadata'),dict):
+        lookup['Embedded metadata']=meta['embedded_metadata']
+    if isinstance(meta.get('file_history'),dict):
+        lookup['Digital file history']=meta['file_history']
+    if isinstance(meta.get('rds'),dict):
+        lookup['RDS / RadioText']=meta['rds']
     source=lookup.get('Likely audio source') or {}
     tests_by_key={'Vinyl rotation':('rotation','mechanical_rotation'), 'FM stereo pilot':('pilot',), 'NDR-style 10 kHz dip':('notch',), 'Radio / TV signals':('tv',), 'RDS / RadioText':('rds',), 'Stereo / phase':('phase','alignment','digital_stereo'), 'Wow and flutter':('wow','digital_stability'), 'Audio bandwidth':('bandwidth','digital_highs','digital_filter'), 'Broadcast fingerprints':('pilot_notch','am_stereo','am_whistle','fm_reception')}
     for key,tests in tests_by_key.items():
@@ -1222,14 +1235,66 @@ def result_sections(report, *, public=False):
         lookup[key]={**lookup[key],'_origin_test_scores':[dict(e,source=name) for name,entries in (source.get('score_contributions') or {}).items() for e in entries if e.get('test') in tests and e.get('points')]}
     sections=[]
     for title,keys in RESULT_GROUPS:
-        if public and title=='Digital file history':continue
         markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
         sections.append({'title':title,'html':markup})
-    if public:
-        meta=report.get('meta',{})
-        vals=[('Codec',meta.get('codec')),('Sample rate (Hz)',meta.get('input_rate')),('Channels',meta.get('channels')),('Size (bytes)',meta.get('file_size_bytes')),('Duration analyzed (s)',meta.get('analyzed_seconds')),('Analysis mode',meta.get('analysis_mode')),('Fingerprint coverage (s)',meta.get('full_scan_seconds'))]
-        from evidence_ui import table
-        sections.append({'title':'File characteristics (without embedded tags)','html':'<div class="ac-grid"><section class="ac-card">'+table(('Measurement','Value'),vals)+'</section></div>'})
+    sections.extend(report_detail_sections(report))
+    return sections
+
+
+def report_detail_sections(report):
+    """The same complete, escaped diagnostic disclosures for live and saved views."""
+    from evidence_ui import table, echo_diagnostics_html
+    meta=report.get('meta',{})
+    raw=dict(report.get('rows',[]))
+    info=(meta.get('file_history') or {}).get('facts') or {}
+    tags=meta.get('embedded_metadata') or raw.get('Embedded metadata') or {}
+    rds=meta.get('rds') or raw.get('RDS / RadioText') or {}
+    def val(k):
+        v=meta.get(k)
+        return 'Unavailable' if v is None or v=='' else v
+    def section(title, body):
+        return {'title':title,'html':'<div class="ac-grid"><section class="ac-card ac-feature">'+body+'</section></div>'}
+    def subsection(title,body):
+        return '<div class="ac-measure-head">'+html.escape(title)+'</div>'+body
+    def fields(data):
+        return table(('Field','Value'),list(data.items())) if isinstance(data,dict) else ''
+    def records(data):
+        if not data:return ''
+        if isinstance(data,dict):return fields(data)
+        if isinstance(data,list) and all(isinstance(row,dict) for row in data):
+            keys=list(dict.fromkeys(k for row in data for k in row))
+            return table(keys,[[row.get(k,'') for k in keys] for row in data])
+        return '<ul>'+''.join('<li>'+html.escape(str(row))+'</li>' for row in data)+'</ul>'
+    detail=table(('Measurement','Value'),[
+        ('Codec',val('codec')),('Bitrate (kbps)',info.get('bitrate_kbps','Unavailable')),
+        ('Sample rate (Hz)',val('input_rate')),('Channels',val('channels')),
+        ('Container',val('container')),('Sample type',val('sample_fmt')),
+        ('Stored bit depth',val('bits_per_sample')),('Size (bytes)',val('file_size_bytes')),
+        ('Recording duration (s)',val('duration')),('Analysis mode',val('analysis_mode')),
+        ('Detailed coverage (s)',val('analyzed_seconds')),('Rotation coverage (s)',meta.get('rotation_coverage_seconds',meta.get('analyzed_seconds','Unavailable'))),
+        ('Fingerprint coverage (s)',val('full_scan_seconds'))])
+    notes=(raw.get('Likely audio source') or {}).get('observations') or []
+    detail+=''.join('<p>'+html.escape(str(note))+'</p>' for note in notes[:3])
+    detail+=echo_diagnostics_html(raw.get('Analog wear / transport') or {})
+    entries=tags.get('tags') or []
+    detail+=subsection('Embedded fields: '+str(len(entries)), '<p>Editable file tags, not authenticated song identifications. All extracted readable text fields are shown; binary artwork is not included. The metadata parser limits the number and length of readable fields.</p>'+ (table(('Field','Value','Source'),[(e.get('field',''),e.get('value',''),e.get('source','')) for e in entries if isinstance(e,dict)]) if entries else '<p>No readable embedded text fields found.</p>'))
+    if tags.get('truncated'):detail+='<p>Metadata extraction reached its field limit; additional fields were omitted by the parser.</p>'
+    if meta.get('ndr_screening'):detail+=subsection('10 kHz notch screening (independent excerpts)','<p>A notch alone does not prove NDR origin.</p>'+records(meta['ndr_screening']))
+    spectral=meta.get('extended_spectral_screen') or {}
+    if spectral.get('notch'):detail+=subsection('Whole-recording 10 kHz persistence screen',fields(spectral['notch']))
+    if spectral.get('stationary_upper'):detail+=subsection('Upper-band stationary noise screen (13–15 kHz)','<p>A noise-like shelf is not proof of broadcast reception or magnetic hiss.</p>'+fields(spectral['stationary_upper']))
+    detail+=subsection('Decoded over-the-air RDS',fields(rds.get('decoded')) if isinstance(rds.get('decoded'),dict) and rds['decoded'] else '<p>No on-air RadioText, station name or RT+ artist/title was decoded.</p>')
+    if meta.get('sampled_intervals'):detail+=subsection('Detailed analysis intervals',records(meta['sampled_intervals']))
+    sections=[section('File details & all embedded tags','<details><summary>File characteristics, tags and detailed diagnostics</summary>'+detail+'</details>')]
+    timing=meta.get('analysis_timing') or {}
+    issues=meta.get('nonfatal_issues') or []
+    if timing or issues or meta.get('graph_warning'):
+        body=''
+        if timing:
+            body+=subsection('Analysis timing (server)','<p>Total: '+html.escape(str(timing.get('total_seconds','Unavailable')))+' seconds. Upload and browser rendering are not included.</p>'+records(timing.get('stages')))
+        if meta.get('graph_warning'):body+='<p><strong>Graph warning:</strong> '+html.escape(str(meta['graph_warning']))+'</p>'
+        if issues:body+=subsection('Optional check diagnostics',records(issues))
+        sections.append(section('Analysis timing & diagnostics','<details><summary>Server timing and optional check diagnostics</summary>'+body+'</details>'))
     return sections
 
 
@@ -1254,10 +1319,10 @@ def render_shared_report(config, report_id):
     except ReportError as exc:
         st.error(str(exc));return
     st.markdown('<div class="ac-heading">'+html.escape(report['name'])+'</div>',unsafe_allow_html=True)
-    st.caption('Saved analysis · Engine '+report['analyzer_version']+' · Published '+report['published_at'])
+    st.caption('Saved analysis · Engine '+report['analyzer_version']+' · Published '+report['published_at']+(f" · Duration: {report['duration']:.1f} s" if isinstance(report.get('duration'),(int,float)) else ''))
     if report.get('source_url'):
         st.link_button('Open public audio source',report['source_url'])
-    st.caption('This is a temporary saved snapshot, not a new analysis. It may disappear after a restart or storage cleanup. No audio or private embedded tags are stored. Heuristic evidence scores are not measured probabilities.')
+    st.caption('This is a temporary saved snapshot, not a new analysis. It may disappear after a restart or storage cleanup. Audio is not stored. New reports include readable embedded file tags and decoded station text; older reports may omit them. Heuristic evidence scores are not measured probabilities.')
     for sec in report['sections']:
         st.markdown('<div class="ac-heading">'+html.escape('Origins' if sec['title']=='Recording origins' else sec['title'])+'</div>',unsafe_allow_html=True)
         # st.html sanitizes stored HTML and does not run JavaScript. Never
@@ -1277,11 +1342,11 @@ def publish_controls(report, config):
             st.link_button(existing['name'],existing['url'])
             st.code(existing['url'],language=None)
             return
-        st.caption('Saving is optional. The public filename, measurements and graphs are stored temporarily on this app server. Audio, embedded file tags and RadioText are not saved. Anyone with the link can view or copy the report. Links can stop working after a restart, redeployment or storage cleanup.')
+        st.caption('Saving is optional. The public filename, measurements, graphs, readable embedded file tags (including comments and identifiers), and decoded RadioText are stored temporarily on this app server. The audio itself is not saved. Anyone with the link can view or copy all these details. Review File details & all embedded tags before publishing; do not publish if any information is private. Links can stop working after a restart, redeployment or storage cleanup.')
         with st.form('publish_analysis_report'):
             name=st.text_input('Public recording / audio filename',value=str(report.get('name','Recording')).replace(chr(92),'/').rsplit('/',1)[-1][:240])
             source_url=st.text_input('Public audio source URL (optional)',placeholder='https://...')
-            consent=st.checkbox('I agree to publish this recording name and analysis publicly, including the optional source link.')
+            consent=st.checkbox('I agree to publish the recording name, all analysis results, embedded file tags, decoded station text and optional source link publicly.')
             submitted=st.form_submit_button('Publish public results')
         if submitted:
             if not consent:
@@ -1300,6 +1365,11 @@ def publish_controls(report, config):
                 st.error('The report could not be published. Your analysis is still available.')
 
 
+def upload_error_html(message):
+    text=html.escape(str(message))
+    return ('<div class="ac-upload-error" role="alert"><strong>Upload or analysis could not be completed</strong><p>'+text+'</p><p>Choose a supported audio file no larger than 12 MB and no longer than five minutes, then try again.</p></div>')
+
+
 publishing_config=report_config()
 shared_id=getattr(st,'query_params',{}).get('report')
 if shared_id is not None:
@@ -1311,6 +1381,8 @@ file_tab = st.container()
 with file_tab:
     st.caption("Select an audio recording from your device (maximum 12 MB and five minutes). Obtain any online audio separately before uploading.")
     st.caption("Adaptive analysis automatically checks additional sections when timing or source evidence needs verification.")
+    if st.session_state.report_error:
+        st.markdown(upload_error_html(st.session_state.report_error), unsafe_allow_html=True)
     mobile_status = st.session_state.get("mobile_upload_status")
     if mobile_status:
         st.markdown('<div class="ac-status" role="status"><span class="ac-status-icon" aria-hidden="true">&#10003;</span><span>' + html.escape(str(mobile_status)) + '</span></div>', unsafe_allow_html=True)
@@ -1366,9 +1438,6 @@ with file_tab:
         log_memory("mobile transfer cleared; resetting picker")
         st.rerun()
 
-if st.session_state.report_error:
-    st.error(st.session_state.report_error)
-
 report = st.session_state.report
 if report:
     meta = report.get("meta", {})
@@ -1397,60 +1466,5 @@ if report:
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)
         st.markdown(sec['html'],unsafe_allow_html=True)
-    if timing.get('stages'):
-        with st.expander('Analysis timing (server)'):
-            st.caption('Elapsed time for the analysis stages, including chart generation. Upload and browser rendering are not included.')
-            st.dataframe([{'Stage':str(v['stage']).capitalize(),'Seconds':v['seconds']} for v in timing['stages']],hide_index=True,width='stretch')
-    with st.expander("File details & all embedded tags"):
-        info = meta.get("file_history", {}).get("facts", {})
-        bits = info.get("bitrate_kbps")
-        rate_text = f" · {bits} kbps" if bits else ""
-        st.caption(f'Codec: {meta.get("codec", "unknown")}{rate_text} · '
-                   f'Sample rate: {meta.get("input_rate", "?")} Hz · '
-                   f'Channels: {meta.get("channels", "?")} · '
-                   f'Container: {meta.get("container", "unknown")} · '
-                   f'Sample type: {meta.get("sample_fmt") or "unknown"} · '
-                   f'Stored bit depth: {meta.get("bits_per_sample") or "unknown"} · '
-                   f'Size: {meta.get("file_size_bytes", 0):,} bytes · '
-                   f'Mode: {meta.get("analysis_mode", "unknown").title()} · Analyzed: {meta.get("analyzed_seconds", 0):.1f} s')
-        # These measurements remain available but are not recording-origin evidence.
-        raw_items=dict(report.get('rows', []))
-        origin_notes=(raw_items.get('Likely audio source') or {}).get('observations') or []
-        for note in origin_notes[:3]:
-            st.caption(str(note))
-        from evidence_ui import echo_diagnostics_html
-        echo_html=echo_diagnostics_html(raw_items.get('Analog wear / transport') or {})
-        if echo_html:
-            st.markdown(echo_html, unsafe_allow_html=True)
-        tags = meta.get('embedded_metadata') or {}
-        entries = tags.get('tags', []) if isinstance(tags, dict) else []
-        st.markdown(f'**Embedded fields:** {len(entries)} (artwork is not displayed).'
-                 ' These are editable file tags, not authenticated song identifications.')
-        if entries:
-            st.dataframe(entries, hide_index=True, width="stretch")
-        else:
-            st.caption('No readable track / station / encoder text fields were found in this file.')
-        scan = meta.get('ndr_screening') or []
-        if scan:
-            st.markdown('**10 kHz notch screening (independent excerpts)**')
-            st.caption('These are measured candidates; qualifying indicates the dip passed the repeatability and comparison-band checks. A notch alone does not prove NDR origin.')
-            st.dataframe(scan, hide_index=True, width="stretch")
-        whole = (meta.get('extended_spectral_screen') or {}).get('notch') or {}
-        if whole:
-            st.markdown('**Whole-recording 10 kHz persistence screen**')
-            st.dataframe([whole], hide_index=True, width="stretch")
-        shelf = (meta.get('extended_spectral_screen') or {}).get('stationary_upper') or {}
-        if shelf:
-            st.markdown('**Upper-band stationary noise screen (13–15 kHz)**')
-            st.caption('A noise-like shelf is not proof of broadcast reception or magnetic hiss.')
-            st.dataframe([shelf], hide_index=True, width="stretch")
-        rds = meta.get('rds') or {}
-        found_rds = rds.get('decoded') or {}
-        if found_rds:
-            st.markdown('**Decoded over-the-air RDS**')
-            st.dataframe([{'field': k, 'value': v} for k, v in found_rds.items()],
-                         hide_index=True, width="stretch")
-        else:
-            st.caption('No on-air RadioText, station name or RT+ artist/title was decoded.')
     st.markdown('<div class="ac-foot">Source assessments are estimates based on measured audio properties. Multiple origins may be supported; evidence weights are not probabilities.</div>',
                 unsafe_allow_html=True)
