@@ -1,3 +1,7 @@
+# v3.7.0 BETA - single adaptive analysis
+
+The website now has one automatic analysis. The initial excerpts and whole-file screens are retained. If the initial click fit is not strong, the engine screens additional disjoint 12–25-second rotation excerpts within the existing 100-second window budget. Pilot-free degraded recordings can receive an additional detailed excerpt, retaining its complete planned length rather than fragmenting it. Initial texture candidates not reproduced in the extended screen remain in the diagnostic cross-check rather than the RPM headline. Noise-only results require independent disc support for a standard record-speed label. The experimental two-scale noise timing gauge is separate from click chance and never changes origin scores. See CALIBRATION_V370.md. Install the new adaptive_noise.py and all matching update files. The legacy mode arguments are retained for offline regression comparisons only.
+
 # v3.6.9 BETA - click timing evidence gauge
 
 RPM results show one circular timing evidence percentage (100 minus the existing search-adjusted random-match upper bound). It is not a probability of physical RPM. Inconclusive or unavailable tests show no numeric percentage; warnings for rhythm and differences between the tested click fit and the headline remain visible. No detector or scoring changes. Update all matching files together.

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.9 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.7.0 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.6.9 BETA"
+APP_VERSION = "3.7.0 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -376,7 +376,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.6.9 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.0 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1310,7 +1310,7 @@ st.markdown('<div class="ac-heading">Analyze a recording</div>', unsafe_allow_ht
 file_tab = st.container()
 with file_tab:
     st.caption("Select an audio recording from your device (maximum 12 MB and five minutes). Obtain any online audio separately before uploading.")
-    analysis_mode = st.radio("Analysis depth", ["Standard", "Deep"], horizontal=True)
+    st.caption("Adaptive analysis automatically checks additional sections when timing or source evidence needs verification.")
     mobile_status = st.session_state.get("mobile_upload_status")
     if mobile_status:
         st.markdown('<div class="ac-status" role="status"><span class="ac-status-icon" aria-hidden="true">&#10003;</span><span>' + html.escape(str(mobile_status)) + '</span></div>', unsafe_allow_html=True)
@@ -1343,7 +1343,7 @@ with file_tab:
                     payload = None
                     st.markdown('<div class="ac-status ac-status--info" role="status">File received by the server. Audio analysis has started.</div>', unsafe_allow_html=True)
                     with st.spinner("Analyzing recording..."):
-                        rows, meta = analyze_path(path, name, charts=True, mode=analysis_mode.lower())
+                        rows, meta = analyze_path(path, name, charts=True, mode="adaptive")
                     store_report(rows, meta, name, "Mobile compatibility upload")
                     del rows, meta
                 st.session_state.mobile_upload_status = "Analysis completed. Results are below."
@@ -1392,7 +1392,7 @@ if report:
     if report_version != ANALYZER_VERSION:
         st.warning(f'This report was created by an older or unverified analyzer. Please upload the recording again using engine v{ANALYZER_VERSION}.')
     if meta.get("analysis_mode"):
-        st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
+        st.caption(f'{meta["analysis_mode"].title()} analysis · {meta.get("analyzed_seconds",0):.1f} s detailed coverage · {meta.get("rotation_coverage_seconds",meta.get("analyzed_seconds",0)):.1f} s rotation coverage · {meta.get("full_scan_seconds",0):.1f} s fingerprint screening')
     publish_controls(report,publishing_config)
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)

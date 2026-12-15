@@ -132,7 +132,7 @@ def rotation_assessment(item):
     if not isinstance(noise_rpm,(int,float)) or not math.isfinite(noise_rpm) or noise_rpm<=0:noise_rpm=None
     event=item.get('event_rotation') or {}
     event_rpm=event.get('measured_rpm')
-    conflict=bool(click_rpm and noise_rpm and abs(click_rpm/noise_rpm-1)>.02) or bool(event_rpm and ((noise_rpm and abs(event_rpm/noise_rpm-1)>.02) or (click_rpm and abs(event_rpm/click_rpm-1)>.02))) or bool(event.get('ambiguous'))
+    conflict=bool(click_rpm and noise_rpm and abs(click_rpm/noise_rpm-1)>.02) or bool(event_rpm and ((noise_rpm and abs(event_rpm/noise_rpm-1)>.02) or (click_rpm and abs(event_rpm/click_rpm-1)>.02))) or bool(event.get('ambiguous')) or bool(texture.get('ambiguous'))
     competing=any(v.get('rpm')!=nominal and v.get('period_s',0)>0 for v in item.get('click_matches',[]) if nominal is not None) or bool(click_rpm and any(abs((v.get('measured_rpm') or 60/v['period_s'])/click_rpm-1)>.02 for v in fits))
     # Weak or ambiguous fits cannot become a strong finding merely by rounding.
     weak_click=bool(best and (item.get('display_only_guess') or item.get('certainty')=='Tentative' or best.get('rhythm_like') or best.get('tentative_fit')))
@@ -158,6 +158,8 @@ def rotation_assessment(item):
     if method=='Matched clicks' and nominal and abs(rpm/nominal-1)<=.12:
         ref,label=nominal,('33⅓' if abs(nominal-100/3)<.2 else f'{nominal:g}')
     near=record_speed_nominal(rpm) is not None and (abs(rpm/ref-1)<=.03+1e-9 or (ref==80 and 76<=rpm<=84))
+    if item.get('adaptive_noise_record_support') is False and method in ('Repeating surface noise','Matched noise bursts'):
+        near=False
     far_from_standard=not near
     uncertain=conflict or competing or weak_click or not strong or far_from_standard
     certainty='Tentative' if uncertain else 'High'
@@ -170,6 +172,8 @@ def rotation_assessment(item):
         headline=f'Tentative {label} RPM ({rpm:.1f} measured)' if near else f'Tentative timing candidate: {rpm:.1f} RPM';certainty='Tentative'
     if best and not clean and method=='Matched clicks':
         headline=f'Musical rhythm suspected ({rpm:.1f} RPM timing match)';certainty='Tentative';near=False
+    if item.get('adaptive_noise_record_support') is False and method in ('Repeating surface noise','Matched noise bursts'):
+        headline=f'Tentative noise repetition at {rpm:.2f} RPM equivalent — mechanism unconfirmed'
     if harmonic:
         headline=f'Tentative mechanical repetition: {rpm:.2f} RPM'
     elif burst:
@@ -387,9 +391,13 @@ def rotation_evidence_details(item):
 
 
 def click_timing_gauge(item, view=None):
-    """One conservative, presentation-only timing score for the tested click fit."""
+    """One timing evidence percentage for the tested click or surface-texture fit."""
     chance=item.get('click_chance') or {}
     view=view if view is not None else rotation_assessment(item)
+    # Use the separate texture model only for the displayed texture rate.
+    texture=item.get('texture_chance') or {}
+    noise_model=(view.get('method')=='Repeating surface noise' and texture.get('status')=='measured' and isinstance(view.get('rpm'),(int,float)) and isinstance(texture.get('measured_rpm'),(int,float)) and abs(view['rpm']-texture['measured_rpm'])<.005)
+    if noise_model:chance=texture
     bound=chance.get('random_match_upper_percent')
     rate=chance.get('measured_rpm')
     valid=lambda n: isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n)
@@ -413,8 +421,10 @@ def click_timing_gauge(item, view=None):
          +f'<path d="{track}" fill="none" stroke="#66758A" stroke-width="9"/>'+progress
          +'<text x="60" y="64" text-anchor="middle" font-size="20" fill="currentColor">'+esc(shown)+'</text>'
          +'<text x="60" y="79" text-anchor="middle" font-size="9" fill="currentColor">'+('Timing evidence' if informative else 'No estimate')+'</text></svg>')
-    heading_text='Evidence against random timing' if informative else 'Random timing test: '+status
-    if measured:
+    heading_text=('Surface-noise timing evidence (experimental)' if noise_model else 'Evidence against random timing') if informative else 'Random timing test: '+status
+    if measured and noise_model:
+        context=f"Surface texture: {rate:.2f} RPM in {chance.get('matched_sections')} of {chance.get('tested_sections')} independent sections."
+    elif measured:
         context=f"Click fit: {rate:.3f} RPM. {chance.get('matched_clicks','—')} of {chance.get('candidate_clicks','—')} candidate clicks; RMS timing error {f(chance.get('rms_ms'),2)} ms."
         primary=view.get('rpm')
         if valid(primary) and abs(primary-rate)>.005:
@@ -423,6 +433,8 @@ def click_timing_gauge(item, view=None):
         context='No reliable percentage can be calculated from the available click evidence.'
     explanation=('Higher values mean a random click alignment of this strength is less plausible under the statistical model. '
                  'Not the probability that the RPM is physically correct.') if informative else ('The chance test could not rule out a random alignment.' if measured else 'Noise-only RPM estimates do not have click-based timing statistics.')
+    if noise_model:
+        explanation=('Experimental block-permutation test of repeated surface texture, including the range of lags and sections searched. Musical structure can violate this model. Not the probability that the RPM is physically correct.')
     rhythm=chance.get('music_onset_fraction')
     warning=''
     if chance.get('tempo_related') or (valid(rhythm) and rhythm>=.5):
@@ -452,7 +464,10 @@ def rotation_html(item, compact=False, show_graph=True):
             text+=f" Extrapolating from the first {pred['training_clicks']} matched clicks predicts {pred['later_track_hits']}/{pred['later_track_clicks']} subsequent track clicks ({pred['later_rms_ms']:.2f} ms RMS). In other measured intervals {pred['outside_hits']}/{pred['outside_predicted_turns']} predicted turns match candidate clicks. Exploratory only: the original fit was selected using the recording."
         output+='<div class="ac-data-section"><div class="ac-measure-head">Click timing: random-match test</div><p>'+esc(text)+'</p></div>' 
     elif chance:
-        output+=heading('Click timing: random-match test',chance.get('reason','Not measurable.'))
+        output+=heading('Click timing: random-match test', 'No reliable click-based percentage; the separate surface-texture test is described below.' if (item.get('texture_chance') or {}).get('status')=='measured' else chance.get('reason','Not measurable.'))
+    texture_test=item.get('texture_chance') or {}
+    if texture_test.get('status')=='measured':
+        output+=heading('Surface texture: experimental random-timing test',f"The measured {texture_test['measured_rpm']:.2f} RPM texture was checked against {texture_test['trials']} joint block permutations at each of two block lengths (0.5 and 1 second). The timing percentage uses the more conservative estimate, adjusted for simulation uncertainty and searches across periods and sections. Not a calibrated physical-rotation probability; musical structure can violate the random-block model.")
     local=item.get('local_click_scan') or {}
     if local:
         entries=[(f(q['rpm'],3),f(r['times'][0],3),f(r['times'][-1],3),str(len(r['times'])),f(r['error_ms'],2),f(r['correlation'],2),str(r['cycles'][-1]+1-len(r['times'])),', '.join(f(t,3) for t in r['times'])) for q in local.get('clusters',[]) for r in q['runs']]
@@ -499,7 +514,7 @@ def rotation_html(item, compact=False, show_graph=True):
     if item.get('standard_texture_check'):
         base=item['standard_texture_check']
         related=any(v['method']=='Standard noise cross-check' for v in family.get('related_rates',[]))
-        output+=heading('Standard-excerpt noise cross-check',f"{base['measured_rpm']:.2f} RPM in {base['matched_sections']}/{base['tested_sections']} standard excerpts. "+('Related to the observed click rate; not a separate physical speed.' if related else 'Additional excerpts suggest a competing interval; neither is confirmed.' if item.get('standard_texture_conflict') else 'The same excerpts are included in deep analysis, not counted again.'))
+        output+=heading('Standard-excerpt noise cross-check',f"{base['measured_rpm']:.2f} RPM in {base['matched_sections']}/{base['tested_sections']} standard excerpts. "+('Related to the observed click rate; not a separate physical speed.' if related else 'Additional excerpts did not independently verify the original interval, or suggest a competing rate; neither is confirmed.' if item.get('standard_texture_conflict') else 'The same excerpts are included in extended analysis, not counted again.'))
     screened=[v for v in (item.get('speed_trials') or [])+(item.get('click_matches') or [])+(item.get('rhythm_rejected_fits') or []) if (v.get('musical_screen') or {}).get('checked_events')]
     rejected=item.get('rhythm_rejected') or []
     if screened or rejected:

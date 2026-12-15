@@ -1,4 +1,4 @@
-"""AudioCheQ v3.6.9 BETA: measured origin evidence.
+"""AudioCheQ v3.7.0 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.6.9 BETA"
+ANALYZER_VERSION = "3.7.0 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -1262,7 +1262,7 @@ def _consolidate_noise_events(windows):
     score,rpm,matched=max(clusters,key=lambda v:v[0]); rivals=[v for v in clusters if abs(v[1]/rpm-1)>.025 and v[0]>=score*.8]
     return {'certainty':'Tentative' if rivals else 'Possible','ambiguous':bool(rivals),'measured_rpm':round(rpm,2),'period_s':round(60/rpm,5),'matched_sections':len(matched),'tested_sections':len(rows),'excerpts':matched}
 
-def _rotational_noise_window(audio, original_rate, diagnostics=None, music_profile=None):
+def _rotational_noise_window(audio, original_rate, diagnostics=None, music_profile=None, envelope_sink=None):
     """Find recurring broadband noise texture, independent of discrete clicks.
 
     Compare high-band envelope autocorrelation with music-band modulation;
@@ -1286,6 +1286,8 @@ def _rotational_noise_window(audio, original_rate, diagnostics=None, music_profi
         e=np.log(power+1e-15);e-=ndimage.median_filter(e,size=41)
         e=np.clip(e,*np.percentile(e,[2,98]));e-=e.mean()
         envelopes.append(e)
+    if envelope_sink is not None:
+        envelope_sink.append((rate,np.asarray(envelopes)))
     # Event screening and all pair comparisons finish before computing AC.
     events=_noise_event_patterns(envelopes,rate)
     profile=music_profile if music_profile is not None else onset_profile(audio)
@@ -2310,13 +2312,13 @@ def _diagnostics(windows):
             "pilot_frequency_scatter_hz": round(float(np.median(pilot)),2) if pilot else None,
             "sampled_sections": len(windows)}
 
-def analyze_path(path, file_name=None, *, charts=False, mode="standard"):
+def analyze_path(path, file_name=None, *, charts=False, mode="adaptive"):
     """Read selected portions of a 4--300 second file, return (rows, metadata)."""
     with tempfile.TemporaryDirectory(prefix="audiocheq_previews_") as plot_dir:
         return _analyze_path(path, file_name, charts=charts, plot_dir=Path(plot_dir), mode=mode)
 
 
-def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standard"):
+def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptive"):
     path = Path(path)
     if path.suffix.lower() not in EXTENSIONS:
         raise ValueError("Upload MP3, MPEG audio, WAV, FLAC, OGG or M4A audio.")
@@ -2354,12 +2356,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     plot_sections = [] if charts else None
     analyzed_seconds = 0.0
     analyzed_intervals = []
-    if mode not in ("standard", "deep"):raise ValueError("Unknown analysis mode")
+    if mode not in ("adaptive", "standard", "deep"):raise ValueError("Unknown analysis mode")
     standard_intervals = guarded("Excerpt selection",lambda:_standard_windows(path,metadata["duration"]),_windows(metadata["duration"]))
     intervals = _deep_windows(standard_intervals, metadata["duration"]) if mode=="deep" else standard_intervals
     metadata["analysis_mode"]=mode
     intervals=list(intervals)
     adaptive_added=False
+    noise_samples={}
     for start, seconds in intervals:
         tick=time.perf_counter()
         audio = _decode_window(path, start, seconds)
@@ -2388,7 +2391,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             wobble=guarded("musical harmonic wobble",lambda:track_musical_wow(audio),None)
         drop_detail=guarded("interruption measurements",lambda:_dropout_details(audio),{'tested':0,'events':[]})
         analog_window=guarded("analog wear measurements",lambda:measure_window(audio,metadata['input_rate'],metadata['channels']),{})
-        rotation_diagnostics={}; click_cache=[]; noise_events={}
+        rotation_diagnostics={}; click_cache=[]; noise_events={}; envelope_sink=[]
         music_profile=guarded("musical onset screening",lambda:onset_profile(audio),{})
         bandwidth_feature=guarded("audio bandwidth",lambda:_bandwidth_window(audio,metadata["input_rate"]),None)
         analyzed.append({
@@ -2399,7 +2402,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             "music_signal":guarded("additional signal measurements",lambda:signal_window(audio,metadata["channels"],SAMPLE_RATE),{}),
             "rotation_diagnostics":rotation_diagnostics,"noise_events":noise_events,
             "granular_disc":guarded("granular crackle",lambda:measure_crackle(audio,metadata["input_rate"],music_profile,bandwidth=bandwidth_feature),{}),
-            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile),[]),
+            "rotational_noise":guarded("rotational surface noise",lambda:_rotational_noise_window(audio,metadata["input_rate"],noise_events,music_profile,envelope_sink if mode=="adaptive" else None),[]),
             "upper_disc":guarded("upper-band disc screen",lambda:_upper_band_disc_screen(audio,metadata["input_rate"],music_profile),{}),
             "analog":analog_window,"dropout_detail":drop_detail,
             "quiet_tail":guarded("quiet-tail counter-evidence",lambda:quiet_tail_window(audio,SAMPLE_RATE),{}),
@@ -2433,19 +2436,20 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
                 "bandwidth_feature": analyzed[-1]["bandwidth_feature"],
                 "phase":phase, "tuning":tuning, "wow":wobble,
             })
+        if envelope_sink:noise_samples[len(analyzed)]=envelope_sink[0]
         analyzed_seconds += len(audio)/SAMPLE_RATE
         analyzed_intervals.append((start, len(audio)/SAMPLE_RATE))
         del a, b, audio # Drop strided views as well as the backing decoded array.
         # One bounded additional nonoverlapping excerpt for degraded, pilot-free
         # recordings. Do not duplicate intervals or run a second full analysis.
-        if mode=="standard" and not adaptive_added and len(analyzed_intervals)==len(intervals) and len(analyzed)>=2:
+        if mode in ("standard","adaptive") and not adaptive_added and len(analyzed_intervals)==len(intervals) and len(analyzed)>=2:
             features=[w.get('bandwidth_feature') or {} for w in analyzed]
             weak=sum((v.get('pre_edge_decay_db') or 0)>=15 or 0<(v.get('range_khz') or 0)<=9 for v in features)
             direct=any((w.get('broadcast',{}).get('FM stereo pilot') or {}).get('pass') for w in analyzed)
             if weak>=max(2,math.ceil(len(features)*.5)) and not direct:
                 candidates=_deep_windows(intervals,metadata['duration'])[len(intervals):]
                 if candidates:
-                    a0,b0=candidates[0]; width=min(12.,b0)
+                    a0,b0=candidates[0]; width=b0 if mode=="adaptive" else min(12.,b0)
                     intervals.append((a0+(b0-width)/2,width));adaptive_added=True
     metadata['adaptive_excerpt_added']=adaptive_added
     if not analyzed:
@@ -2565,7 +2569,43 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     rotation['full_file_music_blocks']=[{'start_seconds':v['start_seconds'],**v['music_block']} for v in rotation['full_file_screen'] if v.get('music_block')]
     rotation['excerpt_music_blocks']=[{'start_seconds':start,**w['rotation_diagnostics']['music_block']} for w,(start,_) in zip(analyzed,analyzed_intervals) if w['rotation_diagnostics'].get('music_block')]
     rotation['rhythm_rejected']=[{'excerpt':i+1,**v} for i,w in enumerate(analyzed) for v in (w.get('noise_events',{}).get('rhythm_rejected',[])+(w.get('upper_disc') or {}).get('rhythm_rejected',[]))]
-    texture=_consolidate_rotational_noise(analyzed)
+    # Rotation-only extension: keep general-origin/technical measurements on
+    # their original excerpts. Extra windows are disjoint and do not vote twice.
+    noise_windows=list(analyzed)
+    noise_intervals=list(analyzed_intervals)
+    base_texture=_consolidate_rotational_noise(analyzed)
+    extra_noise=[]
+    if mode=='adaptive' and rotation.get('certainty')!='High' and metadata['input_rate']>=10000:
+        def extend_noise():
+            planned=_deep_windows(noise_intervals,metadata['duration'])[len(noise_intervals):]
+            for start,length in planned:
+                if length<12:continue # detector cannot measure shorter spans
+                def measure_extra():
+                    x=_decode_window(path,start,length)
+                    if np.sqrt(float(np.mean(x*x)))<1e-6:return None
+                    profile=onset_profile(x); events={}; env=[]
+                    candidates=_rotational_noise_window(x,metadata['input_rate'],events,profile,env)
+                    return ({'rotational_noise':candidates,'noise_events':events,'music_tempo':tempo_window(profile)},len(x)/SAMPLE_RATE,env)
+                result=guarded('adaptive rotation excerpt',measure_extra,None)
+                if result is None:continue
+                row,duration,env=result
+                if duration<12:continue
+                noise_windows.append(row);noise_intervals.append((start,duration))
+                if env:noise_samples[len(noise_windows)]=env[0]
+                extra_noise.append({'start_seconds':round(start,3),'duration_seconds':round(duration,3)})
+        extend_noise()
+    metadata['adaptive_rotation_excerpts']=extra_noise
+    metadata['rotation_coverage_seconds']=round(sum(b for _,b in noise_intervals),1)
+    texture=_consolidate_rotational_noise(noise_windows)
+    if extra_noise and base_texture:
+        rotation['standard_texture_check']=base_texture
+        if not texture:
+            # Preserve the original observation, but do not promote a fit
+            # that did not repeat across the extended coverage.
+            rotation['standard_texture_conflict']=True
+            rotation['adaptive_texture_not_reproduced']=True
+        elif abs(texture['measured_rpm']/base_texture['measured_rpm']-1)>.025:
+            rotation['standard_texture_conflict']=True
     if mode=='deep' and standard_analyzed:
         base_texture=_consolidate_rotational_noise(standard_analyzed)
         if base_texture:
@@ -2575,27 +2615,27 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
             elif abs(texture['measured_rpm']/base_texture['measured_rpm']-1)>.025:
                 rotation['standard_texture_conflict']=True
     side_texture=_consolidate_side_rotation(analyzed)
-    if not texture and side_texture:texture=side_texture
+    if not texture and side_texture and not rotation.get('adaptive_texture_not_reproduced'):texture=side_texture
     # Only promote granular repetition when independently supported disc noise
     # exists. Never force the known record speed or replace a stronger fit.
-    if not texture and surface.get('certainty') in ('High','Possible','Tentative'):
+    if not texture and not rotation.get('adaptive_texture_not_reproduced') and surface.get('certainty') in ('High','Possible','Tentative'):
         granular_texture=_consolidate_rotational_noise([{'rotational_noise':(w.get('granular_disc') or {}).get('rotation',[])} for w in analyzed])
         if granular_texture:
             granular_texture.update(certainty='Possible' if surface.get('certainty') in ('High','Possible') else 'Tentative',method='granular_crackle')
             texture=granular_texture
     rotation['granular_rotation_trials']=[{'excerpt':i+1,'candidates':(w.get('granular_disc') or {}).get('rotation',[])} for i,w in enumerate(analyzed)]
-    event_fit=_consolidate_noise_events(analyzed)
+    event_fit=_consolidate_noise_events(noise_windows)
     rotation['event_rotation']=event_fit
-    rotation['noise_event_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),**w.get('noise_events',{})} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]
-    for v in event_fit.get('excerpts',[]):v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
+    rotation['noise_event_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),**w.get('noise_events',{})} for i,(w,(start,duration)) in enumerate(zip(noise_windows,noise_intervals))]
+    for v in event_fit.get('excerpts',[]):v['start_seconds']=round(noise_intervals[v['excerpt']-1][0],3)
     if texture:
         texture['event_first_agreement']=bool(event_fit and not event_fit.get('ambiguous') and abs(event_fit['measured_rpm']/texture['measured_rpm']-1)<=.02)
         texture['event_first_conflict']=bool(event_fit and abs(event_fit['measured_rpm']/texture['measured_rpm']-1)>.02)
         # AC-only or conflicting patterns retain support but not high confidence.
         if not texture['event_first_agreement']:texture['certainty']='Possible'
-    rotation['rotation_noise_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),'duration_seconds':round(duration,3),'candidates':w.get('rotational_noise') or []} for i,(w,(start,duration)) in enumerate(zip(analyzed,analyzed_intervals))]
+    rotation['rotation_noise_trials']=[{'excerpt':i+1,'start_seconds':round(start,3),'duration_seconds':round(duration,3),'candidates':w.get('rotational_noise') or []} for i,(w,(start,duration)) in enumerate(zip(noise_windows,noise_intervals))]
     for v in texture.get('excerpts',[]):
-        v['start_seconds']=round(analyzed_intervals[v['excerpt']-1][0],3)
+        v['start_seconds']=round(noise_intervals[v['excerpt']-1][0],3)
     # Do not let a noise finding suppress the independent click search.
     if texture:rotation['surface_rotation']=texture
     # Associate timing with the local measured musical profile, not global BPM.
@@ -2604,13 +2644,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
         local=[]
         for row in fit.get('excerpts',[]):
             idx=row['excerpt']-1
-            mt=analyzed[idx].get('music_tempo') or {}; base=mt.get('fit') or {}
+            mt=noise_windows[idx].get('music_tempo') or {}; base=mt.get('fit') or {}
             bpm=base.get('bpm'); rpm=row.get('rpm')
             if bpm and rpm and base.get('matched_attacks',0)>=7:
                 local.append({'excerpt':idx+1,'bpm':bpm,'rpm':rpm,'matched_attacks':base['matched_attacks'],'jitter_ms':base.get('jitter_ms'),'related':any(abs(rpm/(bpm*q)-1)<=.015 for q in (.25,1/3,.5,2/3,.75,1,4/3,1.5,2,3,4))})
         fit['local_tempo_checks']=local
 
-    if rotation.get('standard_texture_conflict'):
+    if texture and rotation.get('standard_texture_conflict'):
         texture['ambiguous']=True
         texture['certainty']='Tentative'
     guarded("full-file click fitting",lambda:_recover_click_rotation(rotation,metadata['duration']),None)
@@ -2658,7 +2698,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     reject_tempo_noise_rotation(rotation)
     # If selected windows missed a click train while noise fits compete, scan
     # the remaining recording in bounded chunks, without rerunning all detectors.
-    if mode=='standard' and (rotation.get('surface_rotation') or rotation.get('event_rotation')) and not rotation.get('nominal_rpm'):
+    if mode in ('standard','adaptive') and (rotation.get('surface_rotation') or rotation.get('event_rotation')) and not rotation.get('nominal_rpm'):
         def extra_clicks():
             rows=[]; blocks=[]; shapes=[]
             for start in np.arange(0,metadata['duration'],24.):
@@ -2778,8 +2818,13 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     rotation['mechanical_interpretation']=mechanical_rotation_evidence(rotation,surface,analog_data,wow_summary)
     from click_chance import click_chance
     rotation['click_chance']=guarded('click random timing screen',lambda:click_chance(rotation),{'status':'unavailable','reason':'Statistical screen did not complete.'})
+    if mode=='adaptive' and rotation.get('surface_rotation') and not rotation['surface_rotation'].get('rhythm_like') and rotation['click_chance'].get('status')!='measured':
+        from adaptive_noise import texture_chance
+        rotation['texture_chance']=guarded('surface texture random timing screen',lambda:texture_chance(rotation['surface_rotation'],noise_samples),{'status':'unavailable','reason':'Texture permutation screen did not complete.'})
     if rotation.get('local_click_scan'):
         rotation['local_click_scan'].pop('candidate_rows',None)
+    if mode=='adaptive' and (rotation.get('surface_rotation') or rotation.get('event_rotation')):
+        rotation['adaptive_noise_record_support']=any(v.get('source')=='Vinyl / Record' and v.get('certainty') in ('Likely','Clear') for v in source.get('supported_stages',[])) or bool((rotation.get('mechanical_interpretation') or {}).get('texture_record') or (rotation.get('mechanical_interpretation') or {}).get('event_record'))
     # Finalization adds display metrics only; the validated speed reference is unchanged.
     from forensics import shared_tuning
     tuning_summary=shared_tuning(analyzed,tuning_summary)
@@ -2860,7 +2905,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="standar
     metadata.pop("format_tags", None)
     return rows, metadata
 
-def analyze(data: bytes, filename: str, *, charts=False, mode="standard"):
+def analyze(data: bytes, filename: str, *, charts=False, mode="adaptive"):
     """Bytes-oriented API wrapper; temporary file is always removed."""
     ext = Path(filename).suffix.lower()
     if ext not in EXTENSIONS:
