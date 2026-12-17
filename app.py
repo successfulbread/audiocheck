@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.2 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.7.3 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.7.2 BETA"
+APP_VERSION = "3.7.3 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -401,7 +401,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.2 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.3 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -918,7 +918,7 @@ def card(label, item, key=None, evidence_plots=None):
         add_metric('Repeat rate (RPM equivalent)' if rpm_view.get('clock_like') else 'Preferred measured RPM' if rpm_view.get('harmonic_preference') else 'Primary measured RPM',rpm_view['rpm'],'{:.2f} RPM')
         if rpm_view.get('harmonic_preference'):
             add_metric('Related measured RPM',rpm_view['harmonic_preference']['anchor']['rpm'],'{:.2f} RPM')
-        if cassette_view and (not rpm_view['rpm'] or abs(cassette_view['rpm']/rpm_view['rpm']-1)>.02):
+        if not (item.get('low_rotation') or {}).get('selected') and cassette_view and (not rpm_view['rpm'] or abs(cassette_view['rpm']/rpm_view['rpm']-1)>.02):
             add_metric('Cassette candidate (tentative)',cassette_view['rpm'],'{:.2f} RPM')
         if rpm_view['rpm']:add_metric('Seconds per cycle' if rpm_view.get('clock_like') else 'Seconds per turn',60/rpm_view['rpm'],'{:.4f} s')
         if rpm_view.get('difference') is not None:add_metric('Difference from standard',rpm_view['difference'],'{:+.2f}%')
@@ -1049,6 +1049,9 @@ def card(label, item, key=None, evidence_plots=None):
             from evidence_ui import concise_text
             rpm_graph=cassette_alternatives_html(item)+cassette_mechanism_html(item)+rpm_graph+'<p>'+html.escape(concise_text(note,2,280))+'</p>'
         rpm_graph=click_timing_gauge(item,rpm_view)+rpm_graph
+        if (item.get('low_rotation') or {}).get('selected'):
+            from low_rotation import explain
+            rpm_graph='<p>'+html.escape(explain(item['low_rotation']))+'</p>'
         detail_html += rotation_html(item,show_graph=False)
     if key=='Audio bandwidth':
         from evidence_ui import bandwidth_html

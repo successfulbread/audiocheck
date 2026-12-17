@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.2 BETA: measured origin evidence.
+"""AudioCheQ v3.7.3 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.7.2 BETA"
+ANALYZER_VERSION = "3.7.3 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2795,6 +2795,11 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
         bandwidth.setdefault("metrics", {})["stationary_upper_screen"] = stationary
         if stationary.get("qualified"):
             bandwidth["detail"] += (f" A persistent noise-like 13–15 kHz shelf varies by only {stationary['level_spread_db']:.2f} dB across five-second blocks; this energy is not demonstrated musical bandwidth. The shelf alone cannot identify radio, tape or digital processing.")
+    from low_rotation import scan as scan_low, select as select_low, transport, compare_speed
+    analog_data["transport_notes"]=guarded("Transport comparisons",lambda:transport(analog_data,analyzed),[])
+    if metadata['channels']==2 and metadata['duration']>=24 and not polarity_suspected(phase_summary):
+        low_fit=guarded('Stereo rumble timing',lambda:scan_low(path,notes=analog_data["transport_notes"]),{})
+        if low_fit:rotation['low_rotation']=low_fit
     score_started=time.perf_counter()
     source = score_origin(rotation=rotation, surface=surface, broadcast=broadcast,
                          pilot=pilot, ndr=ndr, dropout=dropout, bandwidth=bandwidth,
@@ -2828,6 +2833,8 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
     # Finalization adds display metrics only; the validated speed reference is unchanged.
     from forensics import shared_tuning
     tuning_summary=shared_tuning(analyzed,tuning_summary)
+    guarded('Rumble comparison',lambda:select_low(rotation,source),None)
+    guarded("Rumble speed comparison",lambda:compare_speed(rotation,speed),None)
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.

@@ -113,6 +113,20 @@ def preferred_harmonic(item):
 
 
 def rotation_assessment(item):
+    q=item.get('low_rotation') or {}
+    if q.get('selected'):return q['view']
+    view=legacy_assessment(item)
+    validation=item.get("rotation_validation") or {}
+    chance=item.get("click_chance") or {}
+    if (view.get("certainty")=="Tentative" and view.get("click_rpm") and view.get("rpm")
+        and abs(view["rpm"]/view["click_rpm"]-1)<.01 and chance.get("tempo_related")
+        and validation.get("independent_excerpts")==0 and not validation.get("strong_single_fit")
+        and not view.get("clock_like")):
+        view.update(headline=f"Tentative repetition at {view['rpm']:.2f} RPM equivalent · possible musical rhythm",
+                    choice="Other RPM",nominal=None,difference=None,clock_like=True)
+    return view
+
+def legacy_assessment(item):
     """Presentation-only synthesis; never modify the underlying engine evidence."""
     family=item.get("periodic_click_family") or {}
     if blocks_physical_timing(item):
@@ -391,6 +405,7 @@ def rotation_evidence_details(item):
 
 
 def click_timing_gauge(item, view=None):
+    if (item.get('low_rotation') or {}).get('selected'):return ''
     """One timing evidence percentage for the tested click or surface-texture fit."""
     chance=item.get('click_chance') or {}
     view=view if view is not None else rotation_assessment(item)
@@ -443,7 +458,24 @@ def click_timing_gauge(item, view=None):
             +'<strong>'+esc(heading_text)+'</strong><p>'+esc(context)+'</p><p>'+esc(explanation)+'</p>'+warning+'</div></div>')
 
 
+def rumble_summary(item):
+    q=item.get('low_rotation')
+    if not q:return ''
+    from low_rotation import explain
+    return '<div class="ac-rpm-plot"><strong>'+('Stereo rumble' if q.get('selected') else 'Additional stereo rumble clue')+'</strong><p>'+explain(q)+'</p>'+table(('Waveform correlation','First half','Second half'),[('5–18 Hz',f(q['wave_first'],3),f(q['wave_last'],3))])+'<p>Correlations measure repetition. They do not give the probability of vinyl or establish a speed correction.</p></div>'
+
 def rotation_html(item, compact=False, show_graph=True):
+    q=item.get('low_rotation') or {}
+    if q.get('selected'):
+        prior=dict(item)
+        prior.pop('low_rotation')
+        prior['result']=q['prior_result']
+        other=legacy_rotation_html(prior,compact,True) if q.get('alternative') else ''
+        other=other.replace('The ring above shows','The separate click test measures')
+        return rumble_summary(item)+('<details><summary>Other timing evidence</summary>'+other+'</details>' if other and not compact else '')
+    return rumble_summary(item)+legacy_rotation_html(item,compact,show_graph)
+
+def legacy_rotation_html(item, compact=False, show_graph=True):
     """Explain RPM, graph the strongest click sequence, and collapse raw data."""
     matches=item.get('click_matches') or []
     raw=(item.get('click_candidates_by_excerpt') or [])+(item.get('full_file_screen') or [])
@@ -626,7 +658,9 @@ def analog_html(item,include_scores=True, origin=None, tests=None, sections_out=
     if periodic:out+=heading('Subsonic rotational modulation','Measured low-frequency stereo-difference envelope recurrence, screened against bass recurrence. Experimental only; no RPM or origin points.',table(('Excerpt start','Nominal RPM candidate','One-turn correlation','Two-turn correlation','Bass correlation'),[(timestamp(a),f(q.get('nominal_rpm'),3),f(q.get('correlation'),3),f(q.get('second_turn_correlation'),3),f(q.get('bass_correlation'),3)) for a,q in periodic]))
     pm=[(v.get('start'),v.get('programme_modulation')) for v in (d.get('noise_modulation') or {}).get('sections',[]) if v.get('programme_modulation')]
     if pm:out+=heading('Experimental programme-dependent noise','Changes in flat high-band energy with programme level may reflect modulation noise or musical content. Diagnostic only.',table(('Excerpt','Eligible frames','Mid-band span (dB)','Band correlations','Candidate'),[(timestamp(a),q.get('tested_frames'),f(q.get('mid_span_db')),', '.join(f(c,3) for c in q.get('band_correlations',[])),'Yes' if q.get('candidate') else 'No') for a,q in pm]))
-    if origin is None:out+=echo_diagnostics_html(item)
+    if origin is None:
+        out+=echo_diagnostics_html(item)
+        if d.get('transport_notes'):out+=heading('Tentative transport clues','These comparisons do not add origin points.',table(('Observation',),[(n,) for n in d['transport_notes']]))
     return out+(score_table(item.get('score_contributions') or {},('Vinyl / Record','Cassette / Tape')) if include_scores else '')
 
 
@@ -937,6 +971,8 @@ def origin_details(item, frequency_graphs="", *, nested=False):
             out+='<details class="ac-origin-nil-group"><summary>'+esc(title)+f' ({len(entries)})</summary>'+content+'</details>'
         else:out+=origin_group(title,content)
 
+    notes=(wear.get("analog_measurements") or {}).get("transport_notes") or []
+    if notes:out+=heading("Tentative transport clues","These comparisons add no origin points.",table(("Observation",),[(n,) for n in notes]))
     quality=item.get('signal_quality') or {}
     if quality:
         m=quality.get('metrics') or {}

@@ -80,7 +80,10 @@ def _enrich_findings_inner(rows, windows, metadata, intervals):
     if nominal is not None: rotations=[v for v in rotations if v.get('rpm')==nominal]
     periodic=(found.get('Vinyl rotation') or {}).get('periodic_click_family') or {}
     from periodic_clicks import blocks_physical_timing
-    if periodic and blocks_physical_timing(found.get('Vinyl rotation') or {}):
+    low=(found.get("Vinyl rotation") or {}).get("low_rotation") or {}
+    if low.get("selected"):
+        add("Vinyl rotation",f"Stereo rumble measured at {low['rpm']:.2f} RPM. Other click and noise fits are separate candidates.",rumble_rpm=low['rpm'])
+    elif periodic and blocks_physical_timing(found.get('Vinyl rotation') or {}):
         add('Vinyl rotation', f"{periodic['matched_clicks']} detected clicks follow precise local {periodic['period_s']:.6f} s timing; physical RPM and percussion origin remain unconfirmed. No timing-based media points.")
     elif rotations:
         top = max(rotations, key=lambda x: x.get('score', 0))

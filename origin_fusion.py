@@ -747,6 +747,11 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         previous=sum(c['points'] for c in contributions['Vinyl / Record'] if c['test']=='rumble' and c['points']>0)
         if vertical_weight>previous:
             add('Vinyl / Record',vertical_weight-previous,f"Subsonic stereo-difference energy (5–15 Hz) in {len(qualifying_vertical)}/{len(vertical)} measured excerpts, relative to 80–300 Hz bass. Compatible with vertical groove movement; vibration and stereo processing remain alternatives.",test='rumble')
+    low_fit=rotation.get('low_rotation') or {}
+    if low_fit.get('strong') and low_fit.get('nominal') and not polarity_suspected(phase):
+        prior=sum(c['points'] for c in contributions['Vinyl / Record'] if c['test']=='rumble' and c['points']>0)
+        if prior<1.5:
+            add('Vinyl / Record',1.5-prior,f"Repeated stereo rumble at {low_fit['rpm']:.2f} RPM in both halves, consistent with disc motion. Other machinery remains possible.",test='rumble')
     # Historical disc timing (not an assumed nominal playback reference).
     # 90/100 require independent physical support, since cassette rollers
     # can also run in this range. Keep within the existing rotation bucket.

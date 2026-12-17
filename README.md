@@ -1,3 +1,7 @@
+# v3.7.3 BETA — stereo rumble and transport checks
+
+Install the complete update including low_rotation.py. See CALIBRATION_V373.md for measured examples and limitations.
+
 # v3.7.2 BETA - streamlined Origins evidence
 
 The Origins result and scores remain visible. Open Why? for the spectrogram, measured frequency interpretation and guide, followed by nested positive, contrary and zero-point evidence and the full score breakdown. New public snapshots retain this layout and all file details. Removed two introductory upload captions; upload limits and warnings are unchanged. No detection or RDS changes. See CALIBRATION_V372.md.
