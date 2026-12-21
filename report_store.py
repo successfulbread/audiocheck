@@ -91,7 +91,7 @@ def validate_id(report_id):
     return report_id
 
 
-def new_snapshot(name, source_url, analyzer_version, sections, *, duration=None):
+def new_snapshot(name, source_url, analyzer_version, sections, *, duration=None, provenance_code=None):
     name = public_name(name)
     source_url = https_url(source_url, optional=True)
     if not isinstance(sections, list) or not sections or len(sections) > 16:
@@ -100,6 +100,11 @@ def new_snapshot(name, source_url, analyzer_version, sections, *, duration=None)
               'analyzer_version': str(analyzer_version)[:80],
               'published_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
               'duration': duration, 'sections': sections}
+    if provenance_code is not None:
+        from provenance import decode
+        try:decode(provenance_code)
+        except ValueError:raise ReportError('Invalid recording provenance fingerprint.') from None
+        report['provenance_code']=provenance_code
     encode_snapshot(report)  # check before attempting to publish
     return report
 
@@ -158,6 +163,10 @@ def decode_snapshot(raw):
             raise ValueError
         if not isinstance(report.get('published_at'), str) or len(report['published_at'])>40:
             raise ValueError
+        if 'provenance_code' in report:
+            from provenance import decode
+            if not isinstance(report['provenance_code'],str):raise ValueError
+            decode(report['provenance_code'])
         secs = report['sections']
         if not isinstance(secs,list) or not 1 <= len(secs) <=16:
             raise ValueError

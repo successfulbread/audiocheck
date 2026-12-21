@@ -1,0 +1,65 @@
+﻿file,group,status,target,alignment_before,alignment_after,before,after,tape_before,tape_after
+c379/clips/old_cass0.mp3,cassette,unmeasurable,0.0,0,0,Tentative Vinyl / Record,Tentative Vinyl / Record,0.0,0.0
+c379/clips/old_cass16.mp3,cassette,stable,1.6,1.25,1.6,Likely TV-related interference; Tentative Cassette / Tape,Likely TV-related interference; Tentative Cassette / Tape,1.99,2.34
+c379/clips/old_cass17.mp3,cassette,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/old_cass19.mp3,cassette,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/cass24.flac,cassette,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,0.24,0.24
+c379/clips/cass44.flac,cassette,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/cass45.flac,cassette,stable,0.85,1.2,1.2,Tentative Cassette / Tape,Tentative Cassette / Tape,1.75,1.75
+calibration377/clipped/cass_hit.mp3,cassette,stable,1.6,0.45,1.5999999999999999,Tentative Cassette / Tape,Tentative Cassette / Tape,0.75,1.9
+calibration377/clipped/cass_joe.mp3,cassette,unmeasurable,0.0,0.75,0.75,Tentative Cassette / Tape,Tentative Cassette / Tape,1.35,1.35
+calibration377/clipped/cass_porno.flac,cassette,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+calibration377/clipped/cass_repl.flac,cassette,unmeasurable,0.0,0,0,Tentative Cassette / Tape,Tentative Cassette / Tape,1.25,1.25
+c379/clips/old_fm0.mp3,FM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0,0
+c379/clips/old_fm10.mp3,FM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/old_fm12.mp3,FM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0,0
+c379/clips/old_fm15.mp3,FM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/old_fm17.mp3,FM,unmeasurable,0.0,0,0,Tentative Cassette / Tape,Tentative Cassette / Tape,0.52,0.52
+c379/clips/old_fm4.mp3,FM,stable,1.6,1.1,1.6,Tentative Cassette / Tape,Tentative Cassette / Tape,1.49,1.99
+c379/clips/old_fm5.mp3,FM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/fm28.flac,FM,unmeasurable,0.0,0,0,Clear finding: FM radio,Clear finding: FM radio,0.58,0.58
+c379/clips/fm41.flac,FM,varying,2.2,0,2.2,Likely Vinyl / Record,Likely Cassette / Tape; Likely Vinyl / Record,0.42,2.62
+c379/clips/fm44.mp3,FM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0,0
+c379/clips/fm52.flac,FM,unmeasurable,0.0,0,0,Clear finding: FM radio,Clear finding: FM radio,0.0,0.0
+calibration377/clipped/fm_beck.flac,FM,unmeasurable,0.0,0,0,Tentative FM radio,Tentative FM radio,0,0
+calibration377/clipped/fm_doc.flac,FM,stable,1.6,1.25,1.6,Likely TV-related interference; Tentative Cassette / Tape,Likely TV-related interference; Tentative Cassette / Tape,1.99,2.34
+calibration377/clipped/fm_roger.flac,FM,aligned,0.0,0,0,Clear finding: FM radio,Clear finding: FM radio,0.0,0.0
+calibration377/clipped/fm_spark.flac,FM,unmeasurable,0.0,0,0,Tentative FM radio,Tentative FM radio,0.0,0.0
+c379/clips/old_am11.mp3,AM,unmeasurable,0.0,0,0,Tentative AM radio,Tentative AM radio,0,0
+c379/clips/old_am23.mp3,AM,unmeasurable,0.0,0,0,Tentative AM radio,Tentative AM radio,0,0
+c379/clips/old_am3.mp3,AM,unmeasurable,0.0,0,0,Likely AM radio,Likely AM radio,0.0,0.0
+c379/clips/am22.flac,AM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0,0
+c379/clips/am26.mp3,AM,unmeasurable,0.0,1.25,1.25,Likely Cassette / Tape,Likely Cassette / Tape,2.65,2.65
+c379/clips/am34.mp3,AM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0,0
+calibration377/clipped/am_kuom.flac,AM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+calibration377/clipped/am_ukraine.mp3,AM,unmeasurable,0.0,0,0,Tentative AM radio,Tentative AM radio,0,0
+calibration377/clipped/am_waky.flac,AM,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/old_daw0.mp3,digital production,unmeasurable,0.0,0,0,Tentative Cassette / Tape,Tentative Cassette / Tape,1.66,1.66
+c379/clips/old_daw1.mp3,digital production,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,0.1,0.1
+c379/clips/old_daw12.mp3,digital production,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0,0
+c379/clips/old_daw14.mp3,digital production,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,2.38,2.38
+c379/clips/old_daw16.mp3,digital production,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,0.41,0.41
+c379/clips/old_daw18.mp3,digital production,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/old_daw2.mp3,digital production,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0,0
+c379/clips/old_daw5.mp3,digital production,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,1.68,1.68
+c379/clips/old_daw6.mp3,digital production,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/daw24.ogg,digital production,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/daw26.ogg,digital production,aligned,0.0,0,0,Tentative Digital source; Tentative FM radio,Tentative Digital source; Tentative FM radio,0.86,0.86
+c379/clips/daw29.mp3,digital production,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,0.7,0.7
+c379/clips/daw35.mp3,digital production,unmeasurable,0.0,0,0,Tentative FM radio,Tentative FM radio,0,0
+c379/clips/daw4.mp3,digital production,unmeasurable,0.0,0,0,Origin undetermined,Origin undetermined,0.0,0.0
+c379/clips/daw47.flac,digital production,unmeasurable,0.0,0,0,Likely Cassette / Tape,Likely Cassette / Tape,3.08,3.08
+calibration377/clipped/daw_dust.mp3,digital production,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,0.0,0.0
+calibration377/clipped/daw_mountains.mp3,digital production,unmeasurable,0.0,0,0,Likely Digital source,Likely Digital source,0.0,0.0
+calibration377/clipped/daw_renoise.mp3,digital production,unmeasurable,0.0,0,0,Tentative Digital source,Tentative Digital source,0.0,0.0
+material_study/audio/sh_chinese.mp3,shellac,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0.0,0.0
+material_study/audio/sh_choir.mp3,shellac,unmeasurable,0.0,0,0,Tentative Vinyl / Record,Tentative Vinyl / Record,0.0,0.0
+material_study/audio/sh_gb1.mp3,shellac,unmeasurable,0.0,0,0,Clear finding: Vinyl / Record,Clear finding: Vinyl / Record,-1.0,-1.0
+material_study/audio/sh_gb2.mp3,shellac,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0.0,0.0
+material_study/audio/sh_gb4.mp3,shellac,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0.0,0.0
+material_study/audio/sh_gb5.mp3,shellac,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0,0
+material_study/audio/sh_gb6.mp3,shellac,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0.0,0.0
+material_study/audio/sh_gb7.mp3,shellac,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0.0,0.0
+calibration377/clipped/reel_clob.mp3,reel tape,unmeasurable,0.0,0,0,Likely Vinyl / Record,Likely Vinyl / Record,0.0,0.0
+calibration377/clipped/reel_mozzer.mp3,reel tape,unmeasurable,0.0,0,0,Tentative Cassette / Tape,Tentative Cassette / Tape,0.35,0.35
+calibration377/clipped/reel_tiny.flac,reel tape,unmeasurable,0.0,0,0,Tentative Cassette / Tape,Tentative Cassette / Tape,1.74,1.74

@@ -1789,6 +1789,16 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
         cap_positive(F,('bandwidth','notch','stationary_upper','fm_reception'),0.,'Related spectral and stereo noise evidence uses one tentative budget.')
         ratios=fm_side_shape[0]['ratios_db']
         add(F,.95,f'Diffuse stereo-difference noise rises from {ratios[0]:.1f} to {ratios[2]:.1f} dB relative to the sum channel across 8–14 kHz, with consistent shape in {len(fm_side_shape)} excerpts. Compatible with FM stereo reception even when the pilot is unavailable; stereo processing and tape may imitate it.','weak',test='fm_reception')
+    # The cross-spectral fit measures the same channel defect as the
+    # time-domain alignment family. Raise its floor, never stack two votes.
+    # Broadcast and tape are distinct historical stages; FM is not a veto.
+    from phase_delay import tape_alignment_weight
+    phase_fit=phase.get('coherent_delay') or {}
+    phase_target=tape_alignment_weight(phase_fit) if metadata.get('channels')==2 else 0.
+    alignment_raw=sum(c['points'] for c in contributions[T] if c['test']=='alignment' and c['points']>0)
+    delta=max(0.,phase_target/TEST_SCALE[(T,'alignment')]-alignment_raw)
+    if delta>.005:
+        add(T,delta,f"Coherent cross-spectral channel delay: {phase_fit['status']}, median {phase_fit['median_ms']:+.3f} ms, central span {phase_fit['span_ms']:.3f} ms across {phase_fit['qualified_sections']} qualifying excerpt(s). Compatible with tape-head alignment; fixed electronic skew, microphone placement and stereo effects remain possible. FM may coexist with tape. Shared alignment budget; only the difference beyond existing alignment points is applied.",'weak',test='alignment')
     buckets=balance_evidence(contributions)
     # Limit soft cross-medium deductions after family scaling and caps.
     # Reserve at least 60% of actual applied support, if any exists.
@@ -1807,6 +1817,8 @@ def score_origin(*, rotation, surface, broadcast, pilot, ndr, dropout,
             bucket['negative']=round(sum(c['points'] for c in entries if c.get('family')=='Consistency adjustments' and c['points']<0),2)
             bucket['net']=round(bucket['positive']+bucket['negative'],2)
     scores={name:round(sum(e['points'] for e in entries),2) for name,entries in contributions.items()}
+    if phase_target and (scores[F]>0 or scores[A]>0):
+        context.append('Broadcast and tape-compatible channel timing can coexist: the delay may have entered before broadcast, in a receiver or during a later tape recording. The ordering is not established.')
     evidence={name:[e['reason'] for e in entries if e['points']>0] for name,entries in contributions.items()}
     if not fm_verified:
         fm_unverified_bandwidth_points=round(sum(e['points'] for e in contributions['FM radio'] if e['test']=='bandwidth' and e['points']>0),2)

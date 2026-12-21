@@ -1,4 +1,4 @@
-"""AudioCheQ v3.8.1 BETA: measured origin evidence.
+"""AudioCheQ v3.8.3 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.8.1 BETA"
+ANALYZER_VERSION = "3.8.3 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2380,6 +2380,9 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
         pilot_jitter = (guarded("pilot stability", lambda: _pilot_variation_hz(audio),None)
                         if fm and fm["pass"] and fm.get("persistent") else None)
         phase = guarded("phase", lambda: stereo_phase(audio, metadata['channels']), None)
+        from phase_delay import measure as measure_phase_delay
+        precise_phase = guarded("Coherent cross-spectral phase delay",
+            lambda: measure_phase_delay(audio, metadata['channels'], metadata['input_rate']), {})
         tuning = guarded("musical tuning", lambda: pitch_tuning(audio), {})
         preview = {'mains':mains,'broadcast':air}
         refs = guarded("reference frequencies", lambda: reference_candidates([preview]), [])
@@ -2417,7 +2420,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
             "dropouts":len(drop_detail['events']),
             "clipped":float(np.mean(np.abs(audio) >= .998)),
             "pilot_jitter":pilot_jitter,"stereo_corr":stereo_corr,
-            "phase":phase,"tuning":tuning,"wow":wobble,
+            "phase":phase,"precise_phase":dict(precise_phase,start=start),"tuning":tuning,"wow":wobble,
             "ndr":guarded("10 kHz notch",lambda: _ndr_notch_window(
                     audio,metadata["input_rate"]),None)})
         if charts:
@@ -2490,6 +2493,12 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
         trace=guarded('extended faint pilot scan',lambda:faint_pilot_scan(path,metadata,_command),{})
         apply_faint_pilot(pilot,trace)
     phase_summary = _consolidate_phase(analyzed,metadata['channels'])
+    if metadata['channels']==2:
+        from phase_delay import summarize as summarize_phase_delay
+        precise=guarded("Coherent phase summary",lambda:summarize_phase_delay(
+            [w['precise_phase'] for w in analyzed if w.get('precise_phase')]),{})
+        if precise:
+            phase_summary['coherent_delay']=precise
     if polarity_suspected(phase_summary):
         phase_summary['metrics']['polarity_suspected']=True
         pm=phase_summary['metrics']

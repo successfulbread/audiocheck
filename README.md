@@ -1,3 +1,11 @@
+# AudioCheQ 3.8.3 BETA — recording provenance fingerprint and phase weight
+
+Qualified phase delays contribute modest tape-compatible weight within the existing shared alignment budget. FM and tape may coexist. The ACF1 fingerprint and comparator appear in Stereo & recording provenance; Other findings follows Digital file history. See CALIBRATION_V383.md and two calibration CSVs. Install complete update over 3.8.2, restart and reanalyse.
+
+# AudioCheQ 3.8.2 BETA — coherent interchannel phase delay
+
+New two-band cross-spectral phase-fit diagnostic under Stereo characteristics, with delay direction, variation, polarity and measurement qualification. Existing origin scoring is unchanged. See CALIBRATION_V382.md and sample-level CSV. Install complete update over 3.8.1 and reanalyse.
+
 # AudioCheQ 3.8.1 BETA — disc wear patterns without RPM
 
 Report acetate-like wear or vinyl-like treble resemblance even without eligible RPM, explicitly leaving the material unconfirmed. Independent disc evidence and other safeguards remain required. See CALIBRATION_V381.md. Install all update files over 3.8.0, restart and reanalyse.

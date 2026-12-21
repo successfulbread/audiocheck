@@ -1290,3 +1290,53 @@ def plain_finding_reason(key,item,default):
     if key in ('Stereo / phase','Disc surface noise','Background hiss','Possible tape dropouts','Pitch / musical tuning','Radio / TV signals','Wow and flutter','Digital file history','Embedded metadata','RDS / RadioText'):
         return concise_text(default,2,380)
     return concise_text(detail,2,380) or 'No reliable measurement was available for this test.'
+
+
+def phase_delay_text(q):
+    if not q:return 'Unavailable'
+    status=q.get('status')
+    return {'stable':'Stable offset','varying':'Varying offset','aligned':'No substantial offset',
+            'uncertain':'Small or inconsistent offset','unmeasurable':'Not reliably measurable'}.get(status,'Unavailable')
+
+
+def phase_delay_html(q):
+    """Evidence for the independent descriptive phase fit. No added points."""
+    if not q:return ''
+    title=phase_delay_text(q)
+    n=q.get('qualified_sections',0)
+    body='<p><strong>'+esc(title)+'</strong> · '+esc(str(q.get('accepted',0)))+' of '+esc(str(q.get('tested',0)))+' one-second frames accepted; '+esc(str(n))+' qualifying excerpt(s).</p>'
+    if q.get('median_ms') is not None:
+        m=q['median_ms']
+        direction='left follows right' if m>0 else 'right follows left' if m<0 else 'no median offset'
+        body+='<p>Median '+f(m,3)+' ms ('+direction+'); central 80% of accepted delays '+f(q.get('p10_ms'),3)+' to '+f(q.get('p90_ms'),3)+' ms. '+('Only one excerpt qualified; this is a local observation. ' if n==1 else '')+'Median coherence '+f(q.get('coherence'),3)+' (0–1); typical worst-band phase-fit residual '+f(q.get('phase_error_deg'),1)+'°.</p>'
+        if q.get('polarity')==-1:body+='<p>Shared audio fits opposite polarity in addition to the measured shift; this is not an ordinary time shift alone.</p>'
+        if q['status']=='varying':
+            body+='<p>Changing interchannel delay can be consistent with tape-head alignment or tape movement. Changing stereo effects, microphone geometry and varying mixtures of shared sounds can also produce this pattern.</p>'
+        elif q['status']=='stable':
+            body+='<p>A fixed delay can originate in tape-head alignment, stereo processing, microphone spacing or electronic channel skew. It does not distinguish these causes.</p>'
+        else:
+            body+='<p>No clearly established substantial fixed shift. This does not rule out tape or another analogue stage.</p>'
+        # Phase angle is calculated from fitted delay, not independently measured
+        # at the indicated frequencies. Display the unwrapped phase difference.
+        body+='<p>Equivalent delay-induced phase difference (left minus right, not wrapped): 1 kHz '+f(-360*m,1)+'°; 5 kHz '+f(-1800*m,1)+'°. Polarity inversion is separate.</p>'
+    else:
+        body+='<p>'+esc(q.get('reason') or 'No usable phase fit was established.')+'</p>'
+    body+=table(('Excerpt start','Accepted / tested','Median (ms)','10–90% span (ms)'),[
+        (timestamp(s.get('start')),f"{s.get('accepted',0)}/{s.get('tested',0)}",f(s.get('median_ms'),3),f(s.get('span_ms'),3))
+        for s in q.get('sections',[])])
+    body+='<p>Broadband shared sound must fit the same delay in both 350–1,800 Hz and 2,200–6,000 Hz (upper band limited by original rate). Distinct stereo content and narrow-band tones may not yield a measurement. Interpolated values are apparent delays, not certified accuracy. A qualified nonzero or varying delay can contribute limited tape-compatible evidence within the existing shared alignment budget, not a second independent vote. Broadcast and tape stages can coexist.</p>'
+    return '<div class="ac-measure-head">Interchannel phase delay (BETA)</div>'+body
+
+
+def provenance_html(rows):
+    from provenance import extract,encode,describe,LABELS
+    p=extract(rows)
+    if not p:
+        content='<p>No qualified technical measurements are available for a provenance fingerprint. Reanalyse audio if this is an older report.</p>'
+    else:
+        code=encode(p)
+        content='<p class="ac-fingerprint-code">'+esc(code)+'</p>'
+        content+='<p>Versioned comparison code containing '+str(len(p))+' measured feature type(s). Paste it into the comparison field in another report.</p>'
+        content+='<details><summary>Fingerprint measurements</summary>'+table(('Feature','Encoded measurement'),[(LABELS[k],describe(k,v)) for k,v in p.items()])+'</details>'
+    return ('<section class="ac-card ac-feature"><div class="ac-top"><span class="ac-icon">&#9673;</span><span class="ac-label">Recording provenance fingerprint</span><span class="ac-pill">BETA</span></div>'+
+            content+'<p>Technical resemblance, not a song hash or proof of a particular tape. This code is not authenticated and can be edited outside AudioCheQ. Missing measurements never count as a match. Use the similarity score and shared evidence coverage together.</p></section>')

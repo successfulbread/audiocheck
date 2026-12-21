@@ -1,4 +1,4 @@
-"""AudioCheQ v3.8.1 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.8.3 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.8.1 BETA"
+APP_VERSION = "3.8.3 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -349,6 +349,7 @@ html,body,.stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"] {ba
 .ac-upload-error strong {font-size:1.08rem;display:block;}
 .ac-upload-error p {margin:7px 0 0;line-height:1.45;}
 .ac-data-table td {overflow-wrap:anywhere;white-space:normal;}
+.ac-fingerprint-code {overflow-wrap:anywhere; word-break:break-word; font-family:monospace; font-size:.85rem;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -401,7 +402,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.8.1 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.8.3 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -501,8 +502,11 @@ def display_result(key, item):
         if raw.lower()=='stereo':
             if 'polarity' in phase or 'opposite-phase' in phase:
                 return 'Stereo — phase reversal suspected'
-            if 'delay' in phase:
-                return 'Stereo — channel delay detected'
+            precise=item.get('coherent_delay') or {}
+            if precise.get('status') in ('stable','varying'):
+                return 'Stereo — '+('varying shared-channel delay' if precise['status']=='varying' else 'shared-channel delay measured')
+            if not precise and 'delay' in phase:
+                return 'Stereo — possible channel delay'
             return 'Stereo — distinct left/right channels'
         return 'Channel format uncertain'
     if key == 'Analog wear / transport' and not meaningful(item):
@@ -564,7 +568,7 @@ def why(key, item):
         parts=[]
         if isinstance(corr,(float,int)):
             parts.append(f'correlation r={corr:+.3f}: near +1 means similar signals, near 0 means different content, and a strongly negative value can mean opposing polarity')
-        if isinstance(delay,(float,int)):
+        if not item.get('coherent_delay') and isinstance(delay,(float,int)):
             parts.append(f'best-fit left/right timing difference {delay:+.3f} ms (under 0.2 ms is very small; channel differences in a stereo mix can affect this estimate)')
         measured=(' Measured: '+', '.join(parts)+'.') if parts else ''
         if m.get('polarity_suspected'):
@@ -580,7 +584,7 @@ def why(key, item):
                     ' was copied into a stereo file, not that the original recording was mono.'+measured)
         if 'polarity' in phase.lower() or 'opposite-phase' in phase.lower():
             consequence='Parts of the shared sound have opposite polarity, which can cancel when the recording is played in mono.'
-        elif 'delay' in phase.lower():
+        elif (item.get('coherent_delay') or {}).get('status') in ('stable','varying') or (not item.get('coherent_delay') and 'delay' in phase.lower()):
             consequence='A small offset between channels may reflect a tape-head alignment problem or later stereo processing.'
         else:
             consequence='Different instruments and effects in each channel naturally reduce correlation; that alone is not a phase fault.'
@@ -905,7 +909,16 @@ def card(label, item, key=None, evidence_plots=None):
     elif key == 'Stereo / phase':
         add_metric('Stored channels',1 if raw=='mono' else 2 if raw in ('stereo','dual mono') else None)
         add_metric('Channel correlation',m.get('median_zero_corr',m.get('zero_corr',m.get('stereo_median_corr'))),'{:+.3f}')
-        add_metric('Channel offset',m.get('median_delay_ms',m.get('delay_ms')),'{:+.3f} ms')
+        precise=item.get('coherent_delay') or {}
+        if precise:
+            from evidence_ui import phase_delay_text
+            add_metric('Coherent phase delay',phase_delay_text(precise))
+            if precise.get('median_ms') is not None:
+                add_metric('Median shared delay',precise['median_ms'],'{:+.3f} ms')
+                add_metric('Delay variation (10–90%)',precise['span_ms'],'{:.3f} ms')
+            add_metric('Accepted phase frames',f"{precise.get('accepted',0)}/{precise.get('tested',0)}")
+        else:
+            add_metric('Coarse correlation lag',m.get('median_delay_ms',m.get('delay_ms')),'{:+.3f} ms')
     elif key == 'FM stereo pilot':
         add_metric('Measured peak',m.get('measured_hz'),'{:,.1f} Hz')
         add_metric('Peak above nearby sound',m.get('prominence_db'),'{:.1f} dB')
@@ -1070,6 +1083,9 @@ def card(label, item, key=None, evidence_plots=None):
                 ('50 Hz — Europe / Asia','United Kingdom, Ireland, France, Germany, Spain, Italy, Portugal, Netherlands, Belgium, Switzerland, Austria, Poland, Sweden, Norway, Finland, Russia, Ukraine; China, India, Pakistan, Vietnam, eastern Japan (Tokyo); Australia, New Zealand, South Africa, Egypt, Argentina, Chile.'),
                 ('60 Hz — Americas / parts of Asia','United States, Canada, Mexico, Brazil, Colombia, Venezuela, Peru, Ecuador, Costa Rica, Guatemala, Panama, Dominican Republic; South Korea, Taiwan, Philippines, western Japan (Osaka).')])
             +'<p>Examples, not exhaustive. Japan uses both frequencies. Local exceptions exist; hum may have been introduced during copying or digitization and does not establish the artist\'s location.</p>')
+    if key=='Stereo / phase':
+        from evidence_ui import phase_delay_html
+        detail_html=phase_delay_html(item.get('coherent_delay'))+detail_html
     if key=='Playback speed':
         from evidence_ui import speed_html
         detail_html += speed_html(item)
@@ -1093,7 +1109,7 @@ def card(label, item, key=None, evidence_plots=None):
                 continue
             measured_caption=str(entry.get('caption',''))
             if key == 'Stereo / phase':
-                measured_caption='Example excerpt (the card values are medians across sampled sections). ' + measured_caption
+                measured_caption='Coarse correlation example; separate from the two-band phase-fit measurements. ' + measured_caption
             elif key == 'NDR-style 10 kHz dip':
                 measured_caption=('Example sampled excerpt; full-file result uses independent five-second blocks. ' if m.get('notch_tier')=='whole_file_tentative' else 'Strongest excerpt shown; the centre above summarizes all qualifying excerpts. ') + measured_caption
             caption=html.escape(measured_caption)
@@ -1198,6 +1214,7 @@ def combine_stereo_phase(stereo, phase):
         line = 'The stored channel arrangement could not be classified reliably.'
     return {'result':state, 'certainty':stereo.get('certainty','Unclear'),
             'detail':line, 'format_result':f, 'phase_result':p,
+            'coherent_delay':phase.get('coherent_delay'),
             'metrics':{**fm, **pm, 'phase_classification':p, 'format_classification':f},
             'observations':list(stereo.get('observations') or [])+list(phase.get('observations') or [])}
 
@@ -1241,9 +1258,9 @@ RESULT_GROUPS = [
     ('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),
     ('Playback speed',['Playback speed','Wow and flutter']),
     ('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),
-    ('Stereo characteristics',['Stereo / phase']),
-    ('Other findings',['Signal quality checks','Spectral fingerprints']),
+    ('Stereo & recording provenance',['Stereo / phase']),
     ('Digital file history',['Digital file history','Embedded metadata']),
+    ('Other findings',['Signal quality checks','Spectral fingerprints']),
 ]
 
 
@@ -1269,6 +1286,9 @@ def result_sections(report, *, public=False):
             markup='<div class="ac-grid">'+other_findings_html(lookup.get('Signal quality checks'),lookup.get('Spectral fingerprints'))+'</div>'
         else:
             markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
+        if title=='Stereo & recording provenance':
+            from evidence_ui import provenance_html
+            markup=markup[:-6]+provenance_html(report.get('rows',[]))+'</div>'
         sections.append({'title':title,'html':markup})
         if title=='Origins':
             from evidence_ui import disc_material_card
@@ -1344,6 +1364,36 @@ def report_config():
         return None
 
 
+def recording_provenance_code(report):
+    from provenance import extract,encode
+    p=extract(report.get('rows',[]))
+    return encode(p) if p else None
+
+
+def provenance_compare_controls(code):
+    if not code:return
+    from provenance import decode,compare,MAX_CODE
+    with st.expander('Copy or compare provenance fingerprint', expanded=False):
+        st.code(code,language=None)
+        st.caption('Copy the ACF1 code from another AudioCheQ report. The code contains technical readings only. Compare the measurements, not the characters in the code.')
+        with st.form('provenance_compare_'+code[-12:]):
+            other=st.text_area('Other recording fingerprint',max_chars=MAX_CODE+20,placeholder='ACF1-…')
+            submitted=st.form_submit_button('Compare recording origins')
+        if not submitted:return
+        try:
+            result=compare(decode(code),decode(other))
+        except ValueError as exc:
+            st.error(str(exc));return
+        st.metric('Technical similarity (not probability)',f"{result['similarity']}/100" if result['similarity'] is not None else 'Unavailable')
+        st.caption(f"{result['coverage']}% of weighted feature coverage · {result['groups']} comparable evidence families · {result['distinctive_groups']} more distinctive matching families")
+        st.markdown('**'+result['label']+'**')
+        if result['measurements']:
+            st.table([{'Test':v['feature'],'This recording':v['a'],'Other recording':v['b'],'Similarity':f"{v['score']}/100",'Weight':v['weight']} for v in result['measurements']])
+        if result['only_a']:st.caption('Only measured here: '+', '.join(result['only_a']))
+        if result['only_b']:st.caption('Only measured in other recording: '+', '.join(result['only_b']))
+        st.caption('A high score with little shared coverage is weak evidence. Matching hum, pilot and bandwidth can be common across unrelated recordings; different transfers can alter the same tape. This beta is not a calibrated probability or proof of the same date, tape or equipment.')
+
+
 def render_shared_report(config, report_id):
     st.markdown('<div class="ac-heading">Published analysis</div>',unsafe_allow_html=True)
     if config is None:
@@ -1366,6 +1416,8 @@ def render_shared_report(config, report_id):
         # st.html sanitizes stored HTML and does not run JavaScript. Never
         # pass remote HTML to unsafe_allow_html=True.
         st.html(sec['html'],unsafe_allow_javascript=False)
+        if sec['title']=='Stereo & recording provenance' and report.get('provenance_code'):
+            provenance_compare_controls(report['provenance_code'])
     st.link_button('Open AudioCheQ — analyze your own audio',config.app_url)
 
 
@@ -1391,7 +1443,7 @@ def publish_controls(report, config):
                 st.warning('Confirm that you want to publish this report publicly.');return
             try:
                 with st.spinner('Saving temporary report...'):
-                    snapshot=new_snapshot(name,source_url,report.get('meta',{}).get('analyzer_version',ANALYZER_VERSION),result_sections(report,public=True),duration=float(report.get('meta',{}).get('duration',0)))
+                    snapshot=new_snapshot(name,source_url,report.get('meta',{}).get('analyzer_version',ANALYZER_VERSION),result_sections(report,public=True),duration=float(report.get('meta',{}).get('duration',0)),provenance_code=recording_provenance_code(report))
                     report_id=local_reports().save(snapshot)
                 st.session_state.published_report={'name':snapshot['name'],'url':config.link(report_id)}
                 st.success('Temporary public report saved.')
@@ -1502,5 +1554,7 @@ if report:
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)
         st.markdown(sec['html'],unsafe_allow_html=True)
+        if sec['title']=='Stereo & recording provenance':
+            provenance_compare_controls(recording_provenance_code(report))
     st.markdown('<div class="ac-foot">Source assessments are estimates based on measured audio properties. Multiple origins may be supported; evidence weights are not probabilities.</div>',
                 unsafe_allow_html=True)
