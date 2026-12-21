@@ -110,6 +110,10 @@ def explain(q):
     return text
 
 def compare_speed(rotation,speed):
+    """Post-origin check: only an independently supported disc and strong,
+    selected rumble with a conventional nominal RPM may displace tuning.
+    Never feed this late conditional interpretation back into origin scoring.
+    """
     q=rotation.get('low_rotation') or {}
     if not q.get('selected') or not q.get('strong') or not q.get('nominal'):return
     ratio=q['rpm']/q['nominal']
@@ -117,12 +121,41 @@ def compare_speed(rotation,speed):
     diff=100*(ratio-1)
     reason=f"If the record was cut for {q['nominal']:.2f} RPM, its apparent speed differs by {diff:+.2f}%. The original speed is unverified."
     tests=speed.setdefault('speed_tests',[])
-    tests.append(dict(kind='Stereo rumble',basis='record_rotation',speed_ratio=ratio,speed_error_percent=diff,correction_percent=100*(1/ratio-1),evidence=reason,use='Comparison only',used=False,weight=0,applied_weight=0))
-    if m.get('estimate_basis')=='musical_pitch' and abs(m.get('speed_ratio',1)-ratio)>.01:
-        speed.update(result='Conflicting speed clues',certainty='Tentative',detail=reason+f" Musical tuning suggests {m['speed_error_percent']:+.2f}% relative to the nearest semitone. Neither establishes a correction.",agreement_summary='Tuning and rotation differ. Original speed is uncertain.')
-        for t in tests:t.update(used=False,applied_weight=0,use='Comparison only')
-        speed['metrics']={'estimate_basis':'conflict','reference_kind':'Rotation and tuning disagree','references':m.get('references',[]),'reference_families':m.get('reference_families',0),'support_weight':0,'alternative_weight':0}
-    else:speed['detail']=speed.get('detail','')+' '+reason
+    eligible=(q.get('view') or {}).get('certainty')=='Possible'
+    test=dict(kind='Stereo rumble',basis='record_rotation',family='rpm',speed_ratio=ratio,speed_error_percent=round(diff,3),correction_percent=round(100*(1/ratio-1),3),evidence=reason,use='Comparison only',used=False,weight=2 if eligible else 0,applied_weight=0)
+    tests.append(test)
+    used_physical=any(t.get('used') and t.get('basis')!='musical_pitch' for t in tests)
+    if eligible and not used_physical and (not m.get('estimate_basis') or m.get('estimate_basis')=='musical_pitch'):
+        pitch=next((t for t in tests if t.get('family')=='pitch'),None)
+        pitch_error=pitch.get('speed_error_percent') if pitch else m.get('speed_error_percent') if m.get('estimate_basis')=='musical_pitch' else None
+        differs=pitch_error is not None and abs(pitch_error-diff)>.75
+        for t in tests:
+            if t.get('basis')=='musical_pitch':t.update(used=False,applied_weight=0,use='Tuning comparison only (different estimate)' if differs else 'Tuning comparison only')
+        test.update(used=True,applied_weight=2,use='Supports estimate (conditional nominal disc speed)')
+        direction='near normal speed' if abs(diff)<=.5 else f"{abs(diff):.2f}% {'slow' if diff<0 else 'fast'}"
+        summary='Preferred: Stereo rumble (assuming nominal disc speed).'
+        if pitch_error is not None:summary+=f' Tuning (comparison only): {pitch_error:+.2f}%'+(' — differs.' if differs else ' — broadly consistent.')
+        speed.update(result='Best guess: '+direction,certainty='Tentative',
+                     detail=reason+' A repeatable mechanical pattern and separate disc-origin support take precedence over musical tuning. This remains tentative; rumble can have other causes.',
+                     selected_speed_test='Stereo rumble',selected_speed_tests=['Stereo rumble'],
+                     speed_conflict=False,other_speed_disagreement=False,tuning_disagreement=differs,agreement_summary=summary,
+                     metrics=dict(speed_ratio=ratio,speed_error_percent=round(diff,3),correction_percent=test['correction_percent'],
+                         pitch_offset_cents=round(1200*np.log2(ratio),2),estimate_basis='record_rotation',reference_kind='Stereo rumble',
+                         nominal_rpm=q['nominal'],measured_rpm=q['rpm'],references=m.get('references',[]),reference_families=m.get('reference_families',0),
+                         support_weight=2,alternative_weight=0,tuning_fallback=False))
+    else:
+        speed['detail']=speed.get('detail','')+' '+reason
+        if not eligible:
+            test['use']='Comparison only — disc speed or material unconfirmed'
+        elif used_physical:
+            # Rumble can be the same rotation measured by clicks; don't double
+            # count it. A disagreeing strong rumble limits the existing estimate.
+            if isinstance(m.get('speed_error_percent'),(int,float)) and abs(m['speed_error_percent']-diff)>.75:
+                test['use']='Conflicting estimate (comparison only)'
+                speed.update(certainty='Tentative',speed_conflict=True,other_speed_disagreement=True)
+                if not speed.get('result','').startswith('Best guess:'):speed['result']='Best guess: '+speed.get('result','')
+                speed['agreement_summary']=speed.get('agreement_summary','')+f' Inconsistent: Stereo rumble ({diff:+.2f}%).'
+            else:test['use']='Comparison only — not counted twice'
 
 def trend(times,values):
     if len(times)<4 or np.ptp(times)<20:return False

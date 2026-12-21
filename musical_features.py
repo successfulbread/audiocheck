@@ -199,4 +199,4 @@ def signal_summary(windows):
     m={'near_full_scale_percent':round(100*float(np.mean(clips)),4) if clips else None,'exact_silence_seconds':round(zeros*.02,2),'exact_silence_percent':round(100*zeros/n,3) if n else None,'bass_side_mid_db':round(float(np.median(bass)),1) if bass else None}
     notes=['Near-full-scale samples may indicate clipping or loud mastering; exact zero runs describe the decoded file.']
     if bass:notes.append('Bass is strongly centred.' if m['bass_side_mid_db']<=-15 else 'Bass contains measurable side-channel energy.')
-    return {'result':'Additional signal measurements','certainty':'Possible','metrics':m,'detail':' '.join(notes)}
+    return {'result':'Measured audio level, silence and bass balance','certainty':'Possible','metrics':m,'detail':' '.join(notes)}

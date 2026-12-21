@@ -85,3 +85,22 @@ def tentative_leads(scores, contributions, profile, *, disc_specific=False, fm_v
     if scores[d]>=.65 and has(d,('digital_lines','digital_rhythm','digital_repeats'),.65) and not (disc_specific or physical or fm_verified or fm_independent or fm_filter_lead or am_independent or f in result):
         result[d]='Measured musical timing or spectral precision is digital-compatible; analogue transfer is not excluded.'
     return result
+
+
+def varying_small_alignment(alignment, matches=None):
+    """Screen tiny delays for measured variation over independent excerpts.
+
+    An invariant electronic delay or sparse frame fit is insufficient; variable
+    stereo processing can still imitate head azimuth variation.
+    """
+    if matches is None:
+        matches=subthreshold_alignment(alignment)
+    good=[]
+    for m in matches:
+        s=next((v for v in alignment.get('sections',[]) if abs(number(v.get('start'),-100)-m['start'])<.01),{})
+        span=number(s.get('span_ms'),999)
+        if (.028<=abs(m['median_ms'])<.065 and
+            m['matching_frames']>=12 and m['matching_frames']>=.70*m['accepted_frames']
+            and .006<=span<=.035):
+            good.append(dict(m,span_ms=span))
+    return good if len(good)>=2 and max(v['median_ms'] for v in good)-min(v['median_ms'] for v in good)<=.025 else []

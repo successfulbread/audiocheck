@@ -163,3 +163,49 @@ def spectral_edge_stability(audio, original_rate, edge_khz, fs=44100):
             'short_edge_median_khz':round(float(np.median(edges)),2) if edges else None,
             'transition_width_khz':round(float(np.median(widths)),2) if widths else None,
             'spectral_hole_frames':holeframes,'upper_recovery_frames':recovery,'local_spectral_holes':holes}
+
+
+def persistent_upper_side_shape(reception):
+    """Very repeatable rising difference-channel noise in the FM audio band.
+
+    A useful reception-compatible shape even when sampling removed the pilot.
+    Other stereo decorrelation and equalization can still produce it.
+    """
+    entries=(reception or {}).get('excerpt_measurements') or []
+    good=[]
+    for i,e in enumerate(entries):
+        u=e.get('upper_reception') or {}
+        ratios=u.get('band_side_mid_db') or []
+        flats=u.get('band_flatness') or []
+        total=u.get('eligible_frames',0)
+        if len(ratios)!=3 or len(flats)!=3 or not u.get('candidate') or total<16:continue
+        if (u.get('matching_frames',0)>=.85*total and min(flats)>=.65 and
+            ratios[1]-ratios[0]>=2 and ratios[2]-ratios[1]>=2 and
+            ratios[2]-ratios[0]>=6 and ratios[2]>=8):
+            good.append(dict(excerpt=i,ratios_db=list(ratios),flatness=list(flats),
+                             matched=u['matching_frames'],eligible=total))
+    if len(good)<2 or len(good)<.8*len(entries):return []
+    if max(max(v['ratios_db'][i] for v in good)-min(v['ratios_db'][i] for v in good) for i in range(3))>2:return []
+    return good
+
+
+def persistent_inner_am_edge(response):
+    """Find a repeated narrow programme edge below a higher stored edge.
+
+    This can survive a noisy receiver or an archival recording with a higher
+    encoder cutoff. An earlier speech or recording filter can imitate it.
+    """
+    entries=(response or {}).get('excerpt_measurements') or []
+    if len(entries)<2:return []
+    best=[]
+    for center in np.arange(2.5,6.26,.25):
+        matches=[]
+        for i,e in enumerate(entries):
+            candidates=[v for v in e.get('filter_steps',[]) if
+                2.5<=v.get('edge_khz',0)<=6.25 and abs(v['edge_khz']-center)<=.4
+                and v.get('drop_db',0)>=18 and e.get('range_khz',0)>=v['edge_khz']+2]
+            if candidates:
+                v=max(candidates,key=lambda v:v['drop_db'])
+                matches.append(dict(excerpt=i,edge_khz=float(v['edge_khz']),drop_db=float(v['drop_db'])))
+        if len(matches)>len(best):best=matches
+    return best if len(best)>=max(2,np.ceil(len(entries)*2/3)) else []

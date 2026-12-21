@@ -380,7 +380,7 @@ def shared_tuning(windows, tuning=None):
 def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, *, selected_hum="auto", base_refs=None):
     """Independent speed tests. RPM is conditional on the nominal disc interpretation.
 
-    Group compatible offsets and score independent reference families.
+    Group compatible physical offsets first; musical tuning is a fallback only.
     Never feed the speed estimate back into RPM detection or origin scoring.
     """
     if selected_hum == "auto":
@@ -432,7 +432,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
                   +(' Cross-excerpt waveform rhythm check unavailable; timing agreement is not independent proof.' if any(x.get('waveform_unchecked') for x in fits) else ''))
         rpm_test=candidate('Record rotation','record_rotation',measured/nominal,evidence,'Tentative',
                   nominal_rpm=nominal,measured_rpm=measured,weak=weak,spread_percent=round(spread,3),
-                  family='rpm',weight=.75 if weak else 12 if rot.get('certainty') in ('High','Strong') else 9,
+                  family='rpm',display_only=bool(rot.get('display_only_guess')),weight=.75 if weak else 12 if rot.get('certainty') in ('High','Strong') else 9,
                   tolerance=.6,precision=.35)
     pitch=shared_tuning(windows,tuning); pm=pitch.get('metrics') or {}; pitch_varies=bool(pm.get('local_only'))
     pitch_test=None
@@ -442,7 +442,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
             f"{off:+.1f} cents from nearest semitone; {pm.get('votes','unknown')} spectral-peak votes; {100*fraction:.1f}% cluster. "
             +('Excerpts disagree; strongest local cluster only.' if pitch_varies else 'Assumes original A440 tuning.'),
             'Tentative',pitch_cluster_percent=round(100*fraction,1),pitch_votes=pm.get('votes'),local_only=pitch_varies,
-            family='pitch',weight=.5 if pitch_varies else 1.5 if fraction>=.65 and (pm.get('votes') or 0)>=60 else 1.0,
+            family='pitch',weight=1.0,
             tolerance=.75,precision=.15)
     if not candidates:
         return {'result':'No reliable speed reference','certainty':'Not measurable','speed_tests':[],
@@ -466,15 +466,23 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
         return a['family']!=b['family'] and agrees(a,b)
     def corroborated(group):
         return all(not t.get('conditional') or any(not v.get('conditional') and (v['kind']==t.get('corroborated_by') or (t.get('corroborated_by')=='RPM' and v['family']=='rpm' and not v.get('weak'))) for v in group) for t in group)
+    # A fitted musical semitone is not a frequency standard. Never let it
+    # select a physical cluster, affect the numerical estimate or upgrade it.
+    # Display-only RPM guesses are also ineligible, even as a fallback.
+    physical=[t for t in candidates if t['family']!='pitch' and not t.get('display_only')]
+    use_physical=any(not t.get('conditional') for t in physical)
+    pool=physical if use_physical else ([pitch_test] if pitch_test else [])
     groups=[]
-    for n in range(1,len(candidates)+1):
-        for group in combinations(candidates,n):
+    for n in range(1,len(pool)+1):
+        for group in combinations(pool,n):
             if corroborated(group) and all(compatible(a,b) for a,b in combinations(group,2)):
                 groups.append(group)
     def group_weight(g):return sum(t['weight'] for t in g)
     def rank(g):return (group_weight(g),max(t['weight'] for t in g),len(g))
     if not groups:
-        return {'result':'No reliable speed reference','certainty':'Not measurable','speed_tests':[], 'detail':'Shifted spectral lines require an independently supported speed reference.'}
+        return {'result':'No reliable speed reference','certainty':'Not measurable','speed_tests':[
+            dict(t,used=False,applied_weight=0,use='Ineligible — unverified timing or conditional reference') for t in candidates],
+            'detail':'No independent physical reference or usable musical tuning. Unverified rotation and shifted lines cannot establish a rate correction.'}
     winning=max(groups,key=rank)
     # Exact frequency standards carry greater numeric precision than guessed
     # disc speeds or musical tuning. The voting weight still determines the
@@ -483,7 +491,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     total=group_weight(winning)
     ratio=sum(t['speed_ratio']*t['weight']*t['precision'] for t in winning)/sum(t['weight']*t['precision'] for t in winning)
     error=100*(ratio-1);corr=100*(1/ratio-1)
-    excluded=[t for t in candidates if t not in winning]
+    excluded=[t for t in pool if t not in winning]
     comparisons=[t for t in excluded if any(not agrees(t,v) for v in winning)]
     shared=[t for t in excluded if t not in comparisons and any(t['family']==v['family'] for v in winning)]
     alternatives=[g for g in groups if all(t not in winning for t in g)]
@@ -497,7 +505,7 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
     close_rival=rival_score>=.75*total
     stable_broadcast=any(t['family'] in ('fm','tv') and t['weight']>=5 for t in winning)
     qualified_rpm=any(t['family']=='rpm' and not t.get('weak') for t in winning)
-    independent_support=[t for t in winning if not t.get('conditional') and not t.get('weak') and not t.get('local_only') and (t['family']!='pitch' or t['weight']>=1.5)]
+    independent_support=[t for t in winning if t['family']!='pitch' and not t.get('conditional') and not t.get('weak')]
     corroborated_speed=len({t['family'] for t in independent_support})>=2 and (qualified_rpm or stable_broadcast or any(t['family']=='hum' and t.get('sections',0)>=2 for t in independent_support))
     certainty='Tentative'
     if not conflicts and not close_rival:
@@ -515,6 +523,9 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
         return f"{t['kind']} ({abs(e):.2f}% {'slow' if e<0 else 'fast'})" if abs(e)>=.005 else f"{t['kind']} (at nominal speed)"
     agreement_summary=('Agreeing: '+', '.join(describe(t) for t in winning)+'.' if len(winning)>1 else 'Preferred: '+describe(selected)+('.' if comparisons else '; no other qualifying estimate confirms it.'))
     if comparisons:agreement_summary+=' Inconsistent: '+', '.join(describe(t) for t in comparisons)+'.'
+    pitch_differs=bool(use_physical and pitch_test and not all(agrees(pitch_test,t) for t in winning))
+    if use_physical and pitch_test:
+        agreement_summary+=' Tuning (comparison only): '+describe(pitch_test)+(' — differs from the physical estimate.' if pitch_differs else ' — broadly consistent.')
     if len(winning)>1:
         detail='The following tests agree: '+', '.join(describe(t) for t in winning)+f'. Together they carry {total:g} points, so their weighted estimate is preferred.'
     else:
@@ -537,20 +548,24 @@ def speed_assessment(windows, tuning=None, rotation=None, additional_refs=None, 
         detail+=' Also consistent, but not counted twice: '+', '.join(describe(t) for t in shared)+'.'
     if comparisons:
         detail+=' Conflicting estimates: '+', '.join(describe(t) for t in comparisons)+'. They are not averaged into this result.'
+    if use_physical and pitch_test:
+        detail+=' Musical tuning is shown for comparison only. It did not affect the selected references, speed correction or confidence; the original instruments may not have been tuned to A440.'
+    elif not use_physical:
+        detail+=' No qualifying physical reference was available; this is a tuning-only fallback, not a measured transport speed.'
     detail+=f' Estimated offset {error:+.2f}%; suggested rate correction {corr:+.2f}%.'
     metrics={k:v for k,v in selected.items() if k not in ('kind','basis','evidence','certainty','weight','precision','tolerance','family')}
     metrics.update(speed_ratio=ratio,speed_error_percent=round(error,3),correction_percent=round(corr,3),
                    pitch_offset_cents=round(1200*math.log2(ratio),2),estimate_basis=basis,
                    reference_kind=' + '.join(t['kind'] for t in winning),references=refs,reference_families=len(refs),
-                   support_weight=round(total,2),alternative_weight=round(rival_score,2))
+                   support_weight=round(total,2),alternative_weight=round(rival_score,2),tuning_fallback=not use_physical)
     for t in candidates:
         t['used']=t in winning
         t['applied_weight']=t['weight'] if t['used'] else 0
-        t['use']='Supports estimate' if t['used'] else 'Conflicting estimate' if t in comparisons else 'Consistent; same reference family' if t in shared else 'Alternative reference'
+        t['use']=('Tuning-only fallback' if t['family']=='pitch' else 'Supports estimate') if t['used'] else ('Tuning comparison only (different estimate)' if pitch_differs else 'Tuning comparison only') if t['family']=='pitch' else 'Unverified rotation; comparison only' if t.get('display_only') else 'Conflicting estimate' if t in comparisons else 'Consistent; same reference family' if t in shared else 'Alternative reference'
     return {'result':label,'certainty':certainty,'detail':detail,'metrics':metrics,
             'speed_tests':candidates,'selected_speed_test':selected['kind'],
             'selected_speed_tests':[t['kind'] for t in winning],
-            'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons),'agreement_summary':agreement_summary}
+            'speed_conflict':bool(conflicts),'other_speed_disagreement':bool(comparisons),'tuning_disagreement':pitch_differs,'agreement_summary':agreement_summary}
 
 
 def _track_long_musical_wow(audio):

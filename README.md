@@ -1,3 +1,15 @@
+# AudioCheQ 3.8.0 BETA — physical-first playback speed and clearer results
+
+Physical references take precedence over musical tuning (fallback only). A conditional Vinyl / acetate tests BETA section follows Origins, Mechanical repetition precedes Electrical and Broadcast fingerprints, and Other findings combines descriptive measurements and spectral features. See CALIBRATION_V380.md. Install all update files over 3.7.9 and reanalyse.
+
+# AudioCheQ 3.7.9 BETA — radio, cassette and digital calibration
+
+Adds tentative varying tape alignment, FM stereo-difference noise shape, inner AM filter and corroborated digital upper programme clues. Suppresses several isolated false clues. No dependency or RPM/decoding changes; install all update files over 3.7.8, restart and reanalyse. See CALIBRATION_V379.md and the sample-level CSV for results and limitations.
+
+# AudioCheQ 3.7.8 BETA — experimental disc material comparison
+
+Install the full package or overlay the update on 3.7.7, retaining the directory structure. Restart Streamlit. No dependency changes. For supported record findings, expand Origins → Why? for a tentative material comparison or the reason for abstaining. Read CALIBRATION_V378.md for the limitations. Reanalyse saved recordings to obtain the new comparison.
+
 # v3.7.7 BETA — tape, radio and digital specificity
 
 Reweights fixed electronic channel skew, sample-rate-limited impulses, narrow mono and codec-shaped radio clues, and clean-floor-only digital clues. Adds a measured, tentative upper-band programme route for digital-compatible audio. Clarifies analogue tape versus DAT and cassette mechanism assumptions. See CALIBRATION_V377.md and CSV. No new decoding or RPM algorithms. Install the complete update over v3.7.6.

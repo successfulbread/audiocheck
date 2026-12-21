@@ -517,7 +517,7 @@ def groove_html(item):
             ('Quiet passage coverage (s)',f(profile.get('quiet_seconds')))]))
         out+='<details><summary>Impulse distribution by section</summary>'+table(('Start','Seconds','Impulses','Granular frames','Quiet impulses'),[(timestamp(r['start_s']),f(r['seconds']),r['events'],r['granular_frames'],r['quiet_events']) for r in profile['sections']])+'</details>'
         out+='<p>These are the existing broadband impulse measurements summarized by section; they help distinguish isolated impulses from dense crackle, not the disc material.</p>'
-    return '<div class="ac-data-section"><div class="ac-measure-head">Experimental groove diagnostics (not scored)</div>'+out+'<p>These tests do not identify acetate versus pressed vinyl. Absence does not rule out a disc. No click-chance percentage or speed correction is based on these tests.</p></div>'
+    return '<div class="ac-data-section"><div class="ac-measure-head">Experimental groove diagnostics (not scored)</div>'+out+'<p>Echo and swish alone do not identify acetate versus pressed vinyl. Absence does not rule out a disc. No click-chance percentage or speed correction is based on these tests.</p></div>'
 
 
 def rotation_html(item, compact=False, show_graph=True):
@@ -726,6 +726,54 @@ def echo_diagnostics_html(item):
     if not e:return ''
     events=e.get('events',[])
     return heading('Experimental echo / reverse-copy screening',f'{e.get("tested_templates",0)} suitable loud templates compared with substantially quieter passages within 0.65–7 seconds; {len(events)} similarity candidate(s). A faint forward copy before/after a loud passage can resemble tape print-through. A reversed copy can be consistent with bleed, but intentional echoes, repeated music and production effects can mimic either. Unknown audio from the opposite cassette side cannot be verified without a matching reference. Not used in origin scoring.',table(('Quiet passage','Loud passage','Offset (s)','Relative level (dB)','Similarity (0–1)','Direction','Groove RPM candidate'),[(timestamp(v.get('quiet_time')),timestamp(v.get('loud_time')),f(v.get('offset_s'),3),f(v.get('level_db'),1),f(v.get('correlation'),3),'Reversed' if v.get('reversed') else 'Forward',f(v.get('groove_rpm_candidate'),3)) for v in events]))
+
+
+def material_html(item,compact=False):
+    q=item.get('disc_material') or {}
+    if not q:return ''
+    title=esc(q.get('label') or 'Disc material unresolved')
+    if compact:
+        return '' if q.get('status')=='unclear' else '<p class="ac-origin-summary"><strong>'+title+'</strong> · experimental</p>'
+    p=q.get('measurements') or {}
+    body='<p>'+esc(q.get('reason') or 'No material estimate was established.')+'</p>'
+    if q.get('rpm'):
+        body+='<p><strong>Measured rotation:</strong> '+f(q['rpm'],2)+' RPM. Speed does not identify disc material.</p>'
+    else:
+        body+='<p><strong>Measured rotation:</strong> No suitable RPM established for this comparison.</p>'
+    if p:
+        # Keep actual readings next to the comparators; these are calibrated
+        # pattern gates, not independently weighted votes or probabilities.
+        def db(v):return f(v,1)+' dB' if v is not None else 'Unavailable'
+        mid,delta=p.get('mid'),p.get('delta')
+        body+=table(('Measurement','This recording','Interpretation'),[
+            ('Midrange level change (0.3–4 kHz)',db(mid),'At least 5 dB of variation needed for any comparison'),
+            ('Treble level change (6–7.5 kHz)',db(mid+delta if mid is not None and delta is not None else None),'How much high-frequency energy changes with the music'),
+            ('Treble minus midrange change',db(delta),'≤ −6.5 dB favours lacquer-like wear; ≥ −3.5 dB favours vinyl-like response'),
+            ('Treble minus midrange by section',', '.join(db(v) for v in p.get('thirds',[])) or 'Unavailable','Checks whether the trend repeats, rather than occurring only in one passage'),
+            ('4–6 kHz minus midrange change',db(p.get('lower')),'≤ −5 dB supports lacquer-like wear; ≥ −4 dB supports vinyl-like response'),
+            ('Quiet treble flatness (0–1)',f(p.get('flat'),2),'≥ 0.43 in the lacquer-like pattern; higher values mean more noise-like treble'),
+            ('Midrange / treble correlation',f(p.get('corr'),2),'≤ 0.55 in the lacquer-like pattern; ≥ 0.35 in vinyl-like response (overlapping)'),
+            ('Quiet treble level relative to midrange',db(p.get('floor')),'Extremely weak treble makes comparison unsuitable'),
+            ('Loud treble relative to midrange',db(p.get('tilt')),'Extreme roll-off may be caused by filtering or wear')])
+        body+='<p>Negative changes mean the treble varies less than the midrange. These readings are considered together, not as a checklist of independent votes. Wear, EQ, restoration and encoding can change the pattern.</p>'
+    else:body+='<p>No usable wear-profile readings were saved or the test could not measure sufficient treble.</p>'
+    return '<div class="ac-data-section"><strong>'+title+'</strong>'+body+'<p>Experimental comparison only. No effect on origin scores, RPM or playback speed.</p></div>'
+
+
+def disc_material_card(item):
+    from disc_material import suspected_stages
+    if not suspected_stages(item):return ''
+    q=item.get('disc_material') or {}
+    positive=q.get('status') in ('acetate','vinyl')
+    title=q.get('label') or 'Disc material unresolved'
+    reason=q.get('reason') or 'Material measurements are not available in this report. Reanalyse the recording to attempt the BETA comparison.'
+    # Headline and reason are visible even when the numeric details are folded.
+    return ('<section class="ac-card ac-feature '+('maybe' if positive else 'none')+' ac-disc-material">'
+            '<div class="ac-top"><span class="ac-icon">&#9673;</span><span class="ac-label">Disc material comparison</span><span class="ac-pill">BETA</span></div>'
+            '<div class="ac-result">'+esc(title)+'</div><p>'+esc(reason)+'</p>'
+            '<p>Acoustic resemblance only, not proof of the physical disc material. A 78 RPM or mixed-source recording may remain unresolved.</p>'
+            '<details><summary>Measurements &amp; interpretation</summary>'+
+            (material_html(item) or '<p>No material readings available.</p>')+'</details></section>')
 
 
 def origins_html(item):
@@ -1031,7 +1079,7 @@ def origin_details(item, frequency_graphs="", *, nested=False):
     notes=(wear.get("analog_measurements") or {}).get("transport_notes") or []
     if notes:out+=heading("Tentative transport clues","These comparisons add no origin points.",table(("Observation",),[(n,) for n in notes]))
     quality=item.get('signal_quality') or {}
-    if quality:
+    if quality and not nested:
         m=quality.get('metrics') or {}
         data=table(('Measurement','Result'),[
             ('Near-full-scale samples',f(m.get('near_full_scale_percent'),4)+' %' if m.get('near_full_scale_percent') is not None else 'Unavailable'),
@@ -1118,7 +1166,7 @@ def speed_html(item):
         if not any(t.get('basis')==basis for t in tests):rows.append((label,'No qualifying measurement','—','—','0','Unavailable'))
     m=item.get('metrics') or {}
     totals=table(('Winning evidence points','Best separate alternative'),[(f(m.get('support_weight'),2),f(m.get('alternative_weight'),2))]) if tests else ''
-    return heading('Weighted playback-speed tests','Only the hum family selected by the electrical-hum test is eligible. If it is not strong enough for speed measurement, no alternative hum is searched. Reliable recurring clicks receive the highest individual weight. Agreeing references increase confidence; conflicting offsets are not averaged. Musical tuning and qualifying broadcast tones remain available.',table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals)
+    return '<div class="ac-data-section"><div class="ac-measure-head">Weighted playback-speed tests</div><p>Qualified FM pilot, electrical hum, TV and mechanical timing references take priority. Musical tuning is a fallback only; otherwise it has zero applied weight and does not affect confidence.</p>'+table(('Test','Measured evidence','Speed deviation','Rate correction','Used / available points','Use'),rows)+totals+'<p>Only the selected, qualifying hum family is eligible. Reliable recurring disc clicks receive the highest individual weight. Agreeing physical references increase confidence; conflicting offsets are not averaged. All rate corrections assume the measured reference was introduced before the speed change.</p></div>'
 
 
 def fingerprint_table(values):
@@ -1139,6 +1187,55 @@ def fingerprint_html(item,category='other'):
     if category=='other':
         extra=heading('Persistent low-frequency equipment candidates','Stable 16–90 Hz lines can come from electrical interference, motors, music or other equipment. These measurements do not identify a medium.',table(('Excerpt start','Frequency (Hz)','Frames','Prominence (dB)','Relative level (dB)','Mains-like'),[(timestamp(sec.get('start')),f(v.get('frequency_hz'),2),f"{v.get('frames')}/{v.get('tested_frames')}",f(v.get('prominence_db'),1),f(v.get('relative_db'),1),'Yes' if v.get('mains_like') else 'No') for sec in item.get('low_frequency_lines',[]) for v in sec.get('lines',[])])) if item.get('low_frequency_lines') else ''
     return heading(title,f"Scanned {m.get('scanned_seconds',0):.1f} seconds at {m.get('scan_rate_hz',0):,} Hz; {m.get('tested_frames',0)} usable spectral frames. Narrow features must recur across frames. Frequency matches are not verified station or device identities.",fingerprint_table(values) or '<p>No persistent features met the screening threshold.</p>')+extra
+
+
+def other_findings_html(quality, fingerprints):
+    """Readable measured findings with scope and units; no origin points."""
+    q=quality or {}; m=q.get('metrics') or {}; fingerprints=fingerprints or {}
+    near=m.get('near_full_scale_percent')
+    silence=m.get('exact_silence_seconds')
+    bass=m.get('bass_side_mid_db')
+    readings=[]
+    def number(v):return isinstance(v,(float,int)) and not isinstance(v,bool) and math.isfinite(v)
+    if number(near):
+        reading=f(near,4)+'% of samples'
+        meaning=('No near-maximum samples observed in the measured excerpts.' if near==0 else 'Some samples approach full scale. Loud mastering or clipping is possible; this is not a clipping count or proof of digital origin.')
+    else:reading,meaning='Not measurable','No usable near-maximum-level measurement.'
+    readings.append(('Near-maximum audio level',reading,meaning))
+    if number(silence):
+        reading=f(silence,2)+' seconds total'
+        if number(m.get('exact_silence_percent')):reading+=' ('+f(m['exact_silence_percent'],3)+'%)'
+        meaning=('No completely silent 20 ms blocks found in the sampled audio.' if silence==0 else 'Decoded samples were exactly zero in these 20 ms blocks, possibly from edits, pauses or noise gating. This does not identify the original medium.')
+    else:reading,meaning='Not measurable','No usable decoded-silence measurement.'
+    readings.append(('Exact silence',reading,meaning))
+    if number(bass):
+        reading=f(bass,1)+' dB (difference vs. shared bass)'
+        meaning=('Bass is strongly centred (left and right are similar).' if bass<=-15 else 'Bass contains substantial left/right differences.' if bass>=0 else 'Bass is not completely centred; some left/right differences are present.')
+        meaning+=' Mixing, mono bass mastering, turntable rumble and channel phase can affect this.'
+    else:reading,meaning='Not measurable','Requires usable stereo low-frequency audio; mono or insufficient bass cannot be compared.'
+    readings.append(('Bass stereo balance (40–150 Hz)',reading,meaning))
+    # Stack readings rather than use a wide table so the main findings stay
+    # easy to read on a phone.
+    body=''.join('<div class="ac-data-section"><div class="ac-measure-head">'+esc(label)+'</div><p><strong>'+esc(value)+'</strong> — '+esc(meaning)+'</p></div>' for label,value,meaning in readings)
+    unidentified=fingerprints.get('unidentified') or []
+    tones=sum(v.get('type')=='tone' for v in unidentified)
+    dips=sum(v.get('type')=='notch' for v in unidentified)
+    lf=fingerprints.get('low_frequency_lines') or []
+    lf_count=sum(len(sec.get('lines') or []) for sec in lf)
+    fm=fingerprints.get('metrics') or {}
+    scanned=number(fm.get('tested_frames')) and fm['tested_frames']>0
+    if scanned:
+        summary=f'{tones} recurring unidentified tone(s), {dips} recurring unidentified dip(s).'
+        if len(unidentified)!=tones+dips:summary+=f' {len(unidentified)-tones-dips} other unidentified feature(s).'
+        if lf_count:summary+=f' {lf_count} low-frequency line observation(s) across sampled excerpts.'
+        if not unidentified and not lf_count:summary='No additional recurring tones, dips or low-frequency lines met the screening thresholds.'
+    elif unidentified or lf_count:summary=f'{len(unidentified)} unidentified recurring feature(s) and {lf_count} low-frequency line observation(s).'
+    else:summary='No usable spectral screening results are available.'
+    body+='<div class="ac-data-section"><div class="ac-measure-head">Recurring tones, dips &amp; equipment noise</div><p><strong>'+esc(summary)+'</strong> A tone is a narrow recurring peak; a dip is a narrow recurring loss of energy. Either can reflect interference, filtering, production or equipment. The measured frequency alone does not identify a device or origin.</p>'
+    if fingerprints:
+        body+='<details><summary>Frequency readings &amp; persistence</summary><p>Prominence/depth is the difference from neighbouring frequencies; level (dBFS) is relative to digital full scale, not loudness. Frames shows how often the feature recurred; span describes how far its frequency varied.</p>'+fingerprint_html(fingerprints,'other')+'</details>'
+    body+='</div><p>These are descriptive checks, not additional votes for a recording origin. Audio-level, silence and bass readings cover the sampled excerpts.</p>'
+    return '<section class="ac-card ac-feature ac-other-findings"><div class="ac-top"><span class="ac-icon">&#8766;</span><span class="ac-label">Signal characteristics &amp; recurring frequencies</span></div>'+body+'</section>'
 
 
 def mains_comb_html(item):

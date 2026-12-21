@@ -181,15 +181,20 @@ def swish(x, fs=RATE, native_rate=RATE):
         bands_hz=[[3900,5200],[5600,7100]])
     return result
 
-def scan(path,native_rate=RATE):
+def scan(path,native_rate=RATE,*,material=False):
     raw=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-i',str(path),
         '-vn','-t','300','-ac','1','-ar',str(RATE),'-f','f32le','-'],timeout=45)
     x=np.frombuffer(raw,dtype='<f4')
     if not len(x) or not np.all(np.isfinite(x)):
         return {}
-    return {'duration_s':round(len(x)/RATE,2),'pre_echo':preecho(signal.resample_poly(x,1,2)),
+    result={'duration_s':round(len(x)/RATE,2),'pre_echo':preecho(signal.resample_poly(x,1,2)),
             'swish':swish(x,native_rate=native_rate)}
 
+
+    if material and native_rate>=18000:
+        from disc_material import profile
+        result['treble_profile']=profile(x)
+    return result
 
 def surface_profile(sections, scope):
     """Summarize existing impulse evidence without a second crackle scan."""

@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.7 BETA: measured origin evidence.
+"""AudioCheQ v3.8.0 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.7.7 BETA"
+ANALYZER_VERSION = "3.8.0 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2838,8 +2838,20 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
     # Experimental groove diagnostics are retained in both the RPM card and
     # saved origin evidence, but do not change established origin/RPM scores.
     from groove_evidence import scan as scan_groove, surface_profile
-    rotation['groove_diagnostics']=guarded('Groove echo and swish',lambda:scan_groove(path,metadata['input_rate']),
+    from disc_material import suspected_stages
+    stages=suspected_stages(source)
+    disc_present=bool(stages and any(s.get('source')=='Vinyl / Record' for s in stages))
+    rotation['groove_diagnostics']=guarded('Groove echo and swish',lambda:scan_groove(path,metadata['input_rate'],material=disc_present),
         {'status':'unavailable','reason':'Optional groove scan did not complete.'})
+    if disc_present:
+        from disc_material import assess
+        def compare_material():
+            from evidence_ui import rotation_assessment
+            view=rotation_assessment(rotation)
+            rpm=None if view.get('clock_like') or view.get('conflict') or rotation.get('display_only_guess') else view.get('rpm')
+            return assess(rotation['groove_diagnostics'].get('treble_profile'),stages,rpm)
+        material=guarded('Disc material comparison',compare_material,{})
+        source['disc_material']=material
     existing_surface=(analog_data.get('surface_scan') or {}).get('sections') or []
     rotation['groove_diagnostics']['surface_profile']=guarded('Surface noise profile',lambda:surface_profile(
         existing_surface or [dict(w.get('granular_disc') or {},start=start,duration_seconds=length)

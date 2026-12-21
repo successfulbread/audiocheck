@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.7 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.8.0 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.7.7 BETA"
+APP_VERSION = "3.8.0 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -401,7 +401,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.7.7 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.8.0 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -453,13 +453,13 @@ LABELS = {
     'Pitch / musical tuning': ('Musical pitch / tuning', '&#9839;'),
     'Musical tempo': ('Tempo & rhythmic stability', '&#9835;'),
     'Musical key': ('Estimated musical key', '&#9839;'),
-    'Signal quality checks': ('Additional signal checks', '&#8766;'),
+    'Signal quality checks': ('Audio level, silence & bass balance', '&#8766;'),
     'Playback speed': ('Playback speed — best estimate', '&#8635;'),
     'Digital file history': ('Digital file age', '&#128197;'),
     'Embedded metadata': ('Embedded track metadata', '&#128209;'),
     'RDS / RadioText': ('RDS / station text', '&#128225;'),
     'Wow and flutter': ('Wow & flutter — speed instability', '&#8767;'),
-    'Spectral fingerprints': ('Other spectral fingerprints', '&#8766;'),
+    'Spectral fingerprints': ('Recurring tones and dips', '&#8766;'),
     'Broadcast fingerprints': ('Additional broadcast fingerprints', '&#9836;'),
 }
 
@@ -717,7 +717,7 @@ def why(key, item):
                     + (f', using {votes} candidate peaks' if isinstance(votes,int) else '') + f'. That is {direction}. '
                     'A cent is one hundredth of a semitone, so 100 cents would equal one full semitone. '
                     'In plain language, a negative value means the whole recording sits slightly lower in pitch than expected, and a positive value means it sits slightly higher. '
-                    + speed_note + ' The playback-speed card uses this as a tentative fallback if no technical reference is available.')
+                    + speed_note + ' The playback-speed card uses this only as a tentative fallback when no qualifying physical reference is available; otherwise it is comparison-only.')
         return 'The music did not contain a sufficiently consistent group of steady notes to estimate its overall tuning. Vocals, harmonics and instruments moving between notes make this uncertain.'
 
     if key == 'Playback speed':
@@ -1234,7 +1234,17 @@ def sorted_findings(rows):
 
 
 # Complete frozen reports and live reports use identical measured cards.
-RESULT_GROUPS = [('Origins',['Likely audio source']),('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),('Mechanical repetition',['Vinyl rotation']),('Playback speed',['Playback speed','Wow and flutter']),('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),('Electrical fingerprints',['Likely power system']),('Stereo characteristics',['Stereo / phase']),('Other spectral fingerprints',['Spectral fingerprints','Signal quality checks']),('Digital file history',['Digital file history','Embedded metadata'])]
+RESULT_GROUPS = [
+    ('Origins',['Likely audio source']),
+    ('Mechanical repetition',['Vinyl rotation']),
+    ('Electrical fingerprints',['Likely power system']),
+    ('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),
+    ('Playback speed',['Playback speed','Wow and flutter']),
+    ('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),
+    ('Stereo characteristics',['Stereo / phase']),
+    ('Other findings',['Signal quality checks','Spectral fingerprints']),
+    ('Digital file history',['Digital file history','Embedded metadata']),
+]
 
 
 def result_sections(report, *, public=False):
@@ -1254,8 +1264,17 @@ def result_sections(report, *, public=False):
         lookup[key]={**lookup[key],'_origin_test_scores':[dict(e,source=name) for name,entries in (source.get('score_contributions') or {}).items() for e in entries if e.get('test') in tests and e.get('points')]}
     sections=[]
     for title,keys in RESULT_GROUPS:
-        markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
+        if title=='Other findings':
+            from evidence_ui import other_findings_html
+            markup='<div class="ac-grid">'+other_findings_html(lookup.get('Signal quality checks'),lookup.get('Spectral fingerprints'))+'</div>'
+        else:
+            markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
         sections.append({'title':title,'html':markup})
+        if title=='Origins':
+            from evidence_ui import disc_material_card
+            disc=disc_material_card(source)
+            if disc:
+                sections.append({'title':'Vinyl / acetate tests (BETA)','html':'<div class="ac-grid">'+disc+'</div>'})
     sections.extend(report_detail_sections(report))
     return sections
 
