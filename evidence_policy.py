@@ -106,6 +106,8 @@ def stage_groups(selected, scores, confidence, certainty, evidence, metadata, po
     for name,unknown in (('Recording medium','Undetermined: no sufficiently specific medium evidence.'),('Broadcast history','Undetermined: no sufficiently specific radio evidence.'),('Electrical / equipment interference','No sufficiently specific equipment fingerprint established.')):
         found=[v for v in stages if v['stage']==name]
         notes=[]
+        if name=='Recording medium' and any(v['source']=='Cassette / Tape' for v in found):
+            notes.append('Analogue magnetic-tape-compatible evidence; cassette, open reel, cartridge and microcassette are not individually identified. DAT stores digital audio, not analogue audio on tape.')
         if name=='Electrical / equipment interference':
             if found:notes.append('TV scan-frequency evidence can arise from nearby equipment; a TV broadcast is not established.')
             if power and power.get('certainty') in ('High','Strong','Possible','Tentative') and power.get('result'):notes.append(str(power['result'])+' (mains reference; does not identify the medium).')

@@ -257,7 +257,7 @@ def cassette_mechanism_html(item):
     dia=60*47.625/(math.pi*rpm)
     same_rate=bool(mech.get('measured_rpm') and abs(rpm/mech['measured_rpm']-1)<=.02)
     drift=(mech.get('drift') or {}) if same_rate else {}
-    notes=[]
+    notes=['This illustration assumes a standard compact cassette. Microcassette, 8-track and reel-to-reel speeds and component dimensions differ; the physical format and component are not established.']
     if candidate.get('harmonic_alternative'):notes.append(f"Measured alternative is harmonically related to {candidate['related_to_rpm']:.2f} RPM; not independent proof.")
     if (item.get('rotation_agreement') or {}).get('conflicting_pairs') or mech.get('tape_noise_conflict'):notes.append('Competing RPM fits; component is illustrative only.')
     kind='generic'; title='Possible cassette mechanism'
@@ -464,16 +464,73 @@ def rumble_summary(item):
     from low_rotation import explain
     return '<div class="ac-rpm-plot"><strong>'+('Stereo rumble' if q.get('selected') else 'Additional stereo rumble clue')+'</strong><p>'+explain(q)+'</p>'+table(('Waveform correlation','First half','Second half'),[('5–18 Hz',f(q['wave_first'],3),f(q['wave_last'],3))])+'<p>Correlations measure repetition. They do not give the probability of vinyl or establish a speed correction.</p></div>'
 
+def groove_headline(item):
+    data=item.get('groove_diagnostics') or {}
+    notes=[]
+    for key,label in [('pre_echo','Pre-echo'),('swish','Rotational noise')]:
+        q=data.get(key) or {}
+        if q.get('status')!='tentative':continue
+        text=f"{label}: tentative {q['period_s']:.4f} s repeat ({q['rpm']:.2f} RPM equivalent)"
+        primary=rotation_assessment(item).get('rpm')
+        if primary:
+            text+=' — agrees with shown timing' if abs(q['rpm']/primary-1)<=.02 else ' — differs from shown timing'
+        if q.get('processing_warning'):text+=' — fixed-delay processing possible'
+        notes.append('<p>'+esc(text)+'</p>')
+    return ''.join(notes)
+
+
+def groove_html(item):
+    data=item.get('groove_diagnostics') or {}
+    if not data:return ''
+    if data.get('status')=='unavailable':
+        return heading('Groove echo and rotational noise',data.get('reason','Optional test unavailable.'))
+    out=''
+    q=data.get('pre_echo') or {}
+    if q.get('status') in ('tentative','ambiguous'):
+        status='Tentative earlier waveform copy' if q['status']=='tentative' else 'Competing earlier-copy delays'
+        rows=[('Delay',f(q.get('period_s'),5)+' s'),('Equivalent rotation',f(q.get('rpm'),3)+' RPM'),
+              ('Separated matches',q.get('independent_matches')),('Median waveform correlation',f(q.get('median_correlation'),3)),
+              ('Estimated copy level',f(q.get('echo_level_db'),1)+' dB relative to later sound'),
+              ('Polarity agreement',f(100*q.get('polarity_agreement',0),0)+'%'),
+              ('Identical sample-delay matches',f(100*q.get('exact_sample_fraction',0),0)+'%')]
+        reason='A quieter copy preceding the louder sound can be consistent with adjacent-groove echo. Tape print-through, editing or processing can also cause copies.'
+        if q.get('processing_warning'):reason='Warning: unusually exact delay across separated passages; digital processing could explain this. '+reason
+        out+=heading('Groove pre-echo — '+status,'',table(('Measurement','Value'),rows))+'<p>'+esc(reason)+'</p>'
+        out+='<details><summary>Matched waveform locations</summary>'+table(('Later sound','Earlier copy','Delay (s)','Correlation','Relative copy (dB)'),[(timestamp(r['main_time_s']),timestamp(r['main_time_s']-r['delay_s']),f(r['delay_s'],5),f(r['correlation'],3),f(r['copy_db'],1)) for r in q.get('matches',[])])+'</details>'
+    else:
+        out+=heading('Groove pre-echo',q.get('reason','No qualifying earlier waveform copies.'),table(('Broadband windows screened','Individual weak-copy matches'),[(q.get('tested_windows',0),q.get('screened_matches',0))]) if 'tested_windows' in q else '')
+    q=data.get('swish') or {}
+    if q.get('status')=='tentative':
+        out+=heading('Rotational noise / swish — tentative','',table(('Measurement','Value'),[
+            ('Period',f(q.get('period_s'),5)+' s'),('Equivalent rotation',f(q.get('rpm'),3)+' RPM'),
+            ('Phase agreement (0–1)',f(q.get('phase_agreement'),3)),
+            ('Noise bands','3.9–5.2 and 5.6–7.1 kHz'),('Peak-to-peak depth (first half)',', '.join(f(v,2) for v in q['modulation_db'][:2])+' dB'),
+            ('Peak-to-peak depth (second half)',', '.join(f(v,2) for v in q['modulation_db'][2:])+' dB')]))+'<p>Both noise bands repeat at the same phase in the later half. Music, periodic gain processing or other machinery may still imitate this effect.</p>'
+    else:
+        out+=heading('Rotational noise / swish',q.get('reason','No reproducible noise-floor modulation at a standard-disc-like rate.'))
+    profile=data.get('surface_profile') or {}
+    if profile:
+        out+=heading('Surface noise distribution','',table(('Measurement','Value'),[
+            ('Scope',profile.get('scope')),('Short impulses per second',f(profile.get('events_per_second'))),
+            ('Quiet-passage impulses per second',f(profile.get('quiet_events_per_second'))),
+            ('Granular half-second frames',profile.get('granular_frames')),
+            ('Quiet passage coverage (s)',f(profile.get('quiet_seconds')))]))
+        out+='<details><summary>Impulse distribution by section</summary>'+table(('Start','Seconds','Impulses','Granular frames','Quiet impulses'),[(timestamp(r['start_s']),f(r['seconds']),r['events'],r['granular_frames'],r['quiet_events']) for r in profile['sections']])+'</details>'
+        out+='<p>These are the existing broadband impulse measurements summarized by section; they help distinguish isolated impulses from dense crackle, not the disc material.</p>'
+    return '<div class="ac-data-section"><div class="ac-measure-head">Experimental groove diagnostics (not scored)</div>'+out+'<p>These tests do not identify acetate versus pressed vinyl. Absence does not rule out a disc. No click-chance percentage or speed correction is based on these tests.</p></div>'
+
+
 def rotation_html(item, compact=False, show_graph=True):
     q=item.get('low_rotation') or {}
     if q.get('selected'):
         prior=dict(item)
         prior.pop('low_rotation')
+        prior.pop('groove_diagnostics',None)
         prior['result']=q['prior_result']
         other=legacy_rotation_html(prior,compact,True) if q.get('alternative') else ''
         other=other.replace('The ring above shows','The separate click test measures')
-        return rumble_summary(item)+('<details><summary>Other timing evidence</summary>'+other+'</details>' if other and not compact else '')
-    return rumble_summary(item)+legacy_rotation_html(item,compact,show_graph)
+        return rumble_summary(item)+groove_html(item)+('<details><summary>Other timing evidence</summary>'+other+'</details>' if other and not compact else '')
+    return rumble_summary(item)+groove_html(item)+legacy_rotation_html(item,compact,show_graph)
 
 def legacy_rotation_html(item, compact=False, show_graph=True):
     """Explain RPM, graph the strongest click sequence, and collapse raw data."""

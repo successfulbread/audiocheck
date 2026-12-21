@@ -1,4 +1,4 @@
-"""AudioCheQ v3.7.3 BETA: measured origin evidence.
+"""AudioCheQ v3.7.7 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.7.3 BETA"
+ANALYZER_VERSION = "3.7.7 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2835,6 +2835,16 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
     tuning_summary=shared_tuning(analyzed,tuning_summary)
     guarded('Rumble comparison',lambda:select_low(rotation,source),None)
     guarded("Rumble speed comparison",lambda:compare_speed(rotation,speed),None)
+    # Experimental groove diagnostics are retained in both the RPM card and
+    # saved origin evidence, but do not change established origin/RPM scores.
+    from groove_evidence import scan as scan_groove, surface_profile
+    rotation['groove_diagnostics']=guarded('Groove echo and swish',lambda:scan_groove(path,metadata['input_rate']),
+        {'status':'unavailable','reason':'Optional groove scan did not complete.'})
+    existing_surface=(analog_data.get('surface_scan') or {}).get('sections') or []
+    rotation['groove_diagnostics']['surface_profile']=guarded('Surface noise profile',lambda:surface_profile(
+        existing_surface or [dict(w.get('granular_disc') or {},start=start,duration_seconds=length)
+            for w,(start,length) in zip(analyzed,analyzed_intervals) if w.get('granular_disc')],
+        'Full-recording blocks' if existing_surface else 'Selected excerpts'),{})
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
     # The frequency response supports the source guess, not an independent origin.

@@ -1,3 +1,19 @@
+# v3.7.7 BETA — tape, radio and digital specificity
+
+Reweights fixed electronic channel skew, sample-rate-limited impulses, narrow mono and codec-shaped radio clues, and clean-floor-only digital clues. Adds a measured, tentative upper-band programme route for digital-compatible audio. Clarifies analogue tape versus DAT and cassette mechanism assumptions. See CALIBRATION_V377.md and CSV. No new decoding or RPM algorithms. Install the complete update over v3.7.6.
+
+# v3.7.6 BETA — tentative origin recovery
+
+Recovers evidence of sparse, off-onset disc-surface impulses and corroborated clean/wideband digital-compatible recordings. New marginal findings remain tentative. No new decoding, RPM tests, or broadened radio filters. See CALIBRATION_V376.md and the sample-level CSV. Install the complete update over v3.7.5.
+
+# v3.7.5 BETA — calibrated origin specificity
+
+Reweights ambiguous codec filters, musical precision, isolated transport-like defects and tempo-locked noise after a 73-recording calibration. No changes to RPM or groove diagnostic algorithms. See CALIBRATION_V375.md for results, limitations, and source manifest. Install all update files over v3.7.4.
+
+# v3.7.4 BETA — groove diagnostics
+
+Adds tentative groove pre-echo and phase-validated rotational noise, plus descriptive surface-noise distribution using existing measurements. See CALIBRATION_V374.md for calibration and limitations. No source scoring or RPM correction changes. Install the complete update including groove_evidence.py.
+
 # v3.7.3 BETA — stereo rumble and transport checks
 
 Install the complete update including low_rotation.py. See CALIBRATION_V373.md for measured examples and limitations.
