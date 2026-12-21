@@ -1,3 +1,7 @@
+# AudioCheQ 3.8.1 BETA — disc wear patterns without RPM
+
+Report acetate-like wear or vinyl-like treble resemblance even without eligible RPM, explicitly leaving the material unconfirmed. Independent disc evidence and other safeguards remain required. See CALIBRATION_V381.md. Install all update files over 3.8.0, restart and reanalyse.
+
 # AudioCheQ 3.8.0 BETA — physical-first playback speed and clearer results
 
 Physical references take precedence over musical tuning (fallback only). A conditional Vinyl / acetate tests BETA section follows Origins, Mechanical repetition precedes Electrical and Broadcast fingerprints, and Other findings combines descriptive measurements and spectral features. See CALIBRATION_V380.md. Install all update files over 3.7.9 and reanalyse.

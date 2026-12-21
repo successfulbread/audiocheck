@@ -68,17 +68,35 @@ def assess(p,stages,rpm=None):
     if 'Vinyl / Record' not in names:
         return {}
     result='unclear'
+    label=None
     disc=next(s for s in stages if s.get('source')=='Vinyl / Record')
     if (disc.get('score') or 0)<4 or disc.get('certainty') not in ('Likely','Clear'):
         reason='The record evidence is too weak for a material estimate.'
     elif rpm and rpm>=65:
         reason='At this speed shellac and other disc materials are plausible.'
-    elif not rpm or not (30<=rpm<=36 or 41<=rpm<=49):
-        reason='A consistent speed near 33⅓ or 45 RPM is needed to reduce confusion with shellac and other sources.'
     elif names.intersection({'Cassette / Tape','AM radio','FM radio','TV / Video signal'}):
         reason='Another possible recording stage can change treble and add noise.'
     elif not p or p['mid']<5 or p['floor'] < -58 or p['tilt'] < -52:
         reason='Too little usable treble, playing time or loudness variation for this comparison.'
+    elif not rpm or not (30<=rpm<=36 or 41<=rpm<=49):
+        # A spectral resemblance is still useful without a usable rotation,
+        # but is not a material identification: shellac and filtering overlap.
+        pattern=lean(p)
+        if pattern=='acetate':
+            strong=(p['delta']<=-10 and p['lower']<=-10 and max(p['thirds'])<=-10)
+            result='acetate_like'
+            label=('Strong acetate-like wear pattern' if strong else 'Acetate-like wear pattern')+' — material unconfirmed'
+            reason=('Treble varies much less than the music in repeated sections, with noise-like quiet treble. '
+                    'This resembles worn lacquer / acetate, but without an eligible 33⅓ or 45 RPM estimate, '
+                    'shellac, worn vinyl, hiss and filtering cannot be excluded. '
+                    'Pattern strength describes the measured contrast, not the probability of acetate.')
+        elif pattern=='vinyl':
+            result='vinyl_like'
+            label='Vinyl-like treble response — material unconfirmed'
+            reason=('Treble follows the music in repeated sections, as in many pressed vinyl transfers. '
+                    'Without an eligible 33⅓ or 45 RPM estimate, clean lacquer, shellac or other transfer conditions cannot be excluded.')
+        else:
+            reason='The acoustic pattern overlaps between disc materials, and no eligible 33⅓ or 45 RPM estimate is available.'
     else:
         result=lean(p)
         reason={
@@ -87,4 +105,4 @@ def assess(p,stages,rpm=None):
           'unclear':'The treble and noise measurements overlap between lacquer and vinyl, or the pattern varies across sections.'
         }[result]
     return dict(status=result,reason=reason,measurements=p or {},rpm=rpm,
-        label={'acetate':'Tentative acetate / lacquer','vinyl':'Tentative pressed vinyl','unclear':'Disc material unresolved'}[result])
+        label=label or {'acetate':'Tentative acetate / lacquer','vinyl':'Tentative pressed vinyl','unclear':'Disc material unresolved'}[result])

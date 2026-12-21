@@ -739,7 +739,7 @@ def material_html(item,compact=False):
     if q.get('rpm'):
         body+='<p><strong>Measured rotation:</strong> '+f(q['rpm'],2)+' RPM. Speed does not identify disc material.</p>'
     else:
-        body+='<p><strong>Measured rotation:</strong> No suitable RPM established for this comparison.</p>'
+        body+='<p><strong>Measured rotation:</strong> No reliable RPM established. Acoustic resemblance can still be reported, but disc material cannot be confirmed.</p>'
     if p:
         # Keep actual readings next to the comparators; these are calibrated
         # pattern gates, not independently weighted votes or probabilities.
@@ -748,7 +748,7 @@ def material_html(item,compact=False):
         body+=table(('Measurement','This recording','Interpretation'),[
             ('Midrange level change (0.3–4 kHz)',db(mid),'At least 5 dB of variation needed for any comparison'),
             ('Treble level change (6–7.5 kHz)',db(mid+delta if mid is not None and delta is not None else None),'How much high-frequency energy changes with the music'),
-            ('Treble minus midrange change',db(delta),'≤ −6.5 dB favours lacquer-like wear; ≥ −3.5 dB favours vinyl-like response'),
+            ('Treble minus midrange change',db(delta),'≤ −6.5 dB favours lacquer-like wear; ≥ −3.5 dB favours vinyl-like response. Strong wear-pattern contrast without eligible RPM requires ≤ −10 dB in both treble bands and every measured section.'),
             ('Treble minus midrange by section',', '.join(db(v) for v in p.get('thirds',[])) or 'Unavailable','Checks whether the trend repeats, rather than occurring only in one passage'),
             ('4–6 kHz minus midrange change',db(p.get('lower')),'≤ −5 dB supports lacquer-like wear; ≥ −4 dB supports vinyl-like response'),
             ('Quiet treble flatness (0–1)',f(p.get('flat'),2),'≥ 0.43 in the lacquer-like pattern; higher values mean more noise-like treble'),
@@ -764,7 +764,7 @@ def disc_material_card(item):
     from disc_material import suspected_stages
     if not suspected_stages(item):return ''
     q=item.get('disc_material') or {}
-    positive=q.get('status') in ('acetate','vinyl')
+    positive=q.get('status') in ('acetate','vinyl','acetate_like','vinyl_like')
     title=q.get('label') or 'Disc material unresolved'
     reason=q.get('reason') or 'Material measurements are not available in this report. Reanalyse the recording to attempt the BETA comparison.'
     # Headline and reason are visible even when the numeric details are folded.
