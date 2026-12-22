@@ -1,4 +1,4 @@
-"""AudioCheQ v3.8.3 BETA - upload-only interface; extended spectral persistence evidence."""
+"""AudioCheQ v3.8.4 BETA - upload-only interface; extended spectral persistence evidence."""
 from __future__ import annotations
 
 import html
@@ -10,7 +10,7 @@ import gc
 
 import streamlit as st
 
-APP_VERSION = "3.8.3 BETA"
+APP_VERSION = "3.8.4 BETA"
 REQUIRED_ENGINE_VERSION = APP_VERSION
 st.set_page_config(page_title="AudioCheQ | Audio Source, Recording Origin & Spectrogram Analyzer", page_icon=":material/graphic_eq:", layout="wide", initial_sidebar_state="collapsed")
 
@@ -402,7 +402,7 @@ st.markdown('''<div class="ac-hero">
 </svg>
 <h1 class="ac-brand">Audio<span>CheQ</span></h1>
 <p class="ac-tagline">Audio source &amp; recording origin analyzer</p>
-<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.8.3 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
+<p class="ac-intro">AudioCheQ is a free online audio analysis and audio forensics tool for identifying possible recording origins: vinyl records, cassette and reel-to-reel tape, AM/FM radio, television and digital audio.</p><p class="ac-intro">Upload a song or recording to examine its spectrogram, frequency response, noise, playback speed, RPM, pitch and tempo. Designed for Lostwave research, music identification and audio restoration; results are evidence-based estimates.</p><div class="ac-build">v3.8.4 BETA &middot; by Successful-Bread</div></div>''', unsafe_allow_html=True)
 
 if "report" not in st.session_state:
     st.session_state.report = None
@@ -1022,6 +1022,8 @@ def card(label, item, key=None, evidence_plots=None):
     if key=='Likely audio source' and any(v.get('test')=='phase' and v.get('points',0)<0 for v in (item.get('score_contributions') or {}).get('AM radio',[])):
         origin_summary += '<div class="ac-origin-summary">Distinct stereo modestly weakens conventional mono AM reception; AM stereo and later mixing remain possible.</div>'
     rpm_graph=''
+    if key=='Likely power system':
+        rpm_graph='<p class="ac-timing-warning"><strong>Important:</strong> Electrical hum may have been introduced at any stage of recording, copying, playback or digitization. It does not necessarily identify the original recording location or original playback speed.</p>'
     detail_html = ''
     # Expert measurements are shown inside the SAME Why disclosure, below
     # the plain-language explanation. Never turn them into another tab.
@@ -1152,6 +1154,10 @@ def card(label, item, key=None, evidence_plots=None):
                 detail_html+='<p><strong>Applied weight:</strong> 0 points.</p>'
     if key=='Playback speed' and item.get('agreement_summary'):
         rpm_graph='<p class="ac-speed-summary"><strong>Agreement check:</strong> '+html.escape(item['agreement_summary'])+'</p>'
+    if key=='Playback speed' and item.get('shifted_disc_candidate'):
+        q=item['shifted_disc_candidate']
+        rpm_graph+='<p class="ac-timing-warning"><strong>Conditional disc speed:</strong> '+html.escape(f"{q['rpm']:.2f} measured RPM ≈ {q['nominal']:.2f} RPM at {q['speed_error_percent']:+.2f}% speed; correction {q['correction_percent']:+.2f}%. Tuning agrees modulo semitones. Not a confirmed physical reference.")+'</p>'
+
     if key=='Musical tempo' and item.get('main_note'):
         rpm_graph='<p>'+html.escape(item['main_note'])+'</p>'
         if m.get('rpm_tempo_relation'):rpm_graph+='<p>'+html.escape(m['rpm_tempo_relation'])+'; check for rhythmic interference.</p>'
@@ -1258,7 +1264,7 @@ RESULT_GROUPS = [
     ('Broadcast fingerprints',['FM stereo pilot','Radio / TV signals','NDR-style 10 kHz dip','RDS / RadioText','Broadcast fingerprints']),
     ('Playback speed',['Playback speed','Wow and flutter']),
     ('Musical characteristics',['Musical tempo','Musical key','Pitch / musical tuning']),
-    ('Stereo & recording provenance',['Stereo / phase']),
+    ('Stereo characteristics',['Stereo / phase']),
     ('Digital file history',['Digital file history','Embedded metadata']),
     ('Other findings',['Signal quality checks','Spectral fingerprints']),
 ]
@@ -1286,7 +1292,7 @@ def result_sections(report, *, public=False):
             markup='<div class="ac-grid">'+other_findings_html(lookup.get('Signal quality checks'),lookup.get('Spectral fingerprints'))+'</div>'
         else:
             markup='<div class="ac-grid">'+''.join(card(LABELS[key][0],lookup.get(key,{}),key,evidence_plots=(plots.get('Stereo phase / delay',[]) if key=='Stereo / phase' else plots.get(key,[]))) for key in keys)+'</div>'
-        if title=='Stereo & recording provenance':
+        if title=='Other findings':
             from evidence_ui import provenance_html
             markup=markup[:-6]+provenance_html(report.get('rows',[]))+'</div>'
         sections.append({'title':title,'html':markup})
@@ -1375,9 +1381,9 @@ def provenance_compare_controls(code):
     from provenance import decode,compare,MAX_CODE
     with st.expander('Copy or compare provenance fingerprint', expanded=False):
         st.code(code,language=None)
-        st.caption('Copy the ACF1 code from another AudioCheQ report. The code contains technical readings only. Compare the measurements, not the characters in the code.')
+        st.caption('Copy the ACF1 or ACF2 code from another AudioCheQ report. The code contains technical readings only. Compare the measurements, not the characters in the code.')
         with st.form('provenance_compare_'+code[-12:]):
-            other=st.text_area('Other recording fingerprint',max_chars=MAX_CODE+20,placeholder='ACF1-…')
+            other=st.text_area('Other recording fingerprint',max_chars=MAX_CODE+20,placeholder='ACF2-…')
             submitted=st.form_submit_button('Compare recording origins')
         if not submitted:return
         try:
@@ -1416,7 +1422,7 @@ def render_shared_report(config, report_id):
         # st.html sanitizes stored HTML and does not run JavaScript. Never
         # pass remote HTML to unsafe_allow_html=True.
         st.html(sec['html'],unsafe_allow_javascript=False)
-        if sec['title']=='Stereo & recording provenance' and report.get('provenance_code'):
+        if sec['title'] in ('Other findings','Stereo & recording provenance') and report.get('provenance_code'):
             provenance_compare_controls(report['provenance_code'])
     st.link_button('Open AudioCheQ — analyze your own audio',config.app_url)
 
@@ -1554,7 +1560,7 @@ if report:
     for sec in result_sections(report):
         st.markdown(f'<div class="ac-heading">{html.escape(sec["title"])}</div>',unsafe_allow_html=True)
         st.markdown(sec['html'],unsafe_allow_html=True)
-        if sec['title']=='Stereo & recording provenance':
+        if sec['title']=='Other findings':
             provenance_compare_controls(recording_provenance_code(report))
     st.markdown('<div class="ac-foot">Source assessments are estimates based on measured audio properties. Multiple origins may be supported; evidence weights are not probabilities.</div>',
                 unsafe_allow_html=True)

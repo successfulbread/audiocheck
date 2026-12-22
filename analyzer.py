@@ -1,4 +1,4 @@
-"""AudioCheQ v3.8.3 BETA: measured origin evidence.
+"""AudioCheQ v3.8.4 BETA: measured origin evidence.
 
 Measures evidence, not proof of an original recording medium or location.
 Uses FFmpeg/FFprobe to decode bounded, distributed windows from a file.
@@ -38,7 +38,7 @@ from analog_evidence import measure_window, consolidate as consolidate_analog
 from forensics import (stereo_phase, pitch_tuning, track_reference_tone,
                        reference_candidates, speed_assessment, track_musical_wow, power_assessment)
 
-ANALYZER_VERSION = "3.8.3 BETA"
+ANALYZER_VERSION = "3.8.4 BETA"
 NOTCH_DETECTOR_VERSION = "2.9-whole-file-persistent-dip"
 LOGGER = logging.getLogger("audiocheq.analyzer")
 
@@ -2815,6 +2815,7 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
                          metadata=metadata, stereo=stereo, phase=phase_summary,
                          wow=wow_summary, power=electrical, speed=speed,
                          rds=metadata["rds"], hiss=hiss, analog=analog_data, fingerprints=fingerprints)
+    speed['shifted_disc_candidate']=(source.get('metrics') or {}).get('shifted_disc_candidate') or {}
     shifted_support=(source.get('metrics') or {}).get('shifted_pilot_support') or {}
     if shifted_support:
         pilot['metrics']['shifted_origin_support']=shifted_support
@@ -2868,6 +2869,17 @@ def _analyze_path(path, file_name=None, *, charts=False, plot_dir, mode="adaptiv
         'Full-recording blocks' if existing_surface else 'Selected excerpts'),{})
     from analog_evidence import analog_card
     wear=analog_card(analog_data,source,surface,hiss,wow_summary,dropout)
+    # Comparison-only: recover scattered matching timing candidates in strongly
+    # separated music when the strict fit could not be established. No origin points.
+    from provenance import sparse_phase_summary, scan_sparse_alignment
+    phase_q=phase_summary.get('coherent_delay') or {}
+    legacy_frames=(analog_data.get('alignment') or {}).get('frames',[])
+    if metadata['channels']==2 and phase_q.get('status') not in ('stable','varying','aligned'):
+        candidate=sparse_phase_summary(legacy_frames)
+        if not candidate and mode=='adaptive' and any(abs(f.get('delay_ms',0))>=.10 and f.get('high_corr',0)-f.get('high_zero_corr',0)>=.10 for f in legacy_frames):
+            candidate=guarded('Sparse provenance phase scan',lambda:scan_sparse_alignment(path,metadata['duration'],metadata['input_rate']),{})
+        if candidate:wear['provenance_alignment']=candidate
+
     # The frequency response supports the source guess, not an independent origin.
     source["rotation_evidence"] = rotation
     source["frequency_clue"] = bandwidth

@@ -1,4 +1,4 @@
-"""ACF1 technical-chain fingerprint, not a cryptographic or song-ID hash.
+"""ACF1/ACF2 technical-chain fingerprint, not a cryptographic or song-ID hash.
 
 Only bounded quantized measurements; no audio, titles or embedded tags.
 Comparison describes shared measured properties, not a probability of
@@ -12,6 +12,7 @@ import re
 import zlib
 
 PREFIX="ACF1-"
+EXT_PREFIX="ACF2-"
 MAX_CODE=650
 # Inclusive integer ranges; values are quantized in documented units.
 SCHEMA={
@@ -27,13 +28,19 @@ SCHEMA={
     's':((0,1000),(1000,15000),(1000,18000)), # quiet hiss flatness x1000, band endpoints
     'i':tuple((18000,220000) for _ in range(4)), # unusual persistent tone frequencies x10
 }
+LEGACY_ORDER=tuple(SCHEMA)
+SCHEMA.update({'a':((-800,800),(0,1600),(1,2)), # fallback two-band delay/span µs, sparse/dense
+               'e':((50,60),(0,61000),(1,4095),(0,4)), # measured fundamental mHz, recurrence mask, channel
+               'c':((2000,15000),(0,1000))}) # repeated inner filter Hz, depth dB x10
 ORDER=tuple(SCHEMA)
 LABELS={'p':'Shared-channel phase delay','h':'Electrical hum','f':'FM pilot','t':'TV scan line','r':'Decoded RDS station PI',
         'b':'Bandwidth / filter','n':'Persistent 10 kHz notch','w':'Technical wow / flutter',
         'm':'Qualified rotation/repetition','s':'Quiet noise texture','i':'Unidentified stable tones'}
 GROUP={'p':'Phase','h':'Power','f':'Broadcast','t':'Broadcast','r':'Broadcast','b':'Filtering','n':'Filtering','w':'Mechanical','m':'Mechanical','s':'Noise','i':'Other tones'}
 CAP={'Phase':24,'Power':18,'Broadcast':20,'Filtering':10,'Mechanical':14,'Noise':4,'Other tones':10}
-WEIGHT={'p':24,'h':18,'f':8,'t':9,'r':14,'b':6,'n':5,'w':7,'m':7,'s':4,'i':10}
+LABELS.update(a='Tentative two-band channel timing',e='Electrical harmonic pattern',c='Repeated inner filter')
+GROUP.update(a='Phase',e='Power',c='Filtering')
+WEIGHT={'a':24,'e':4,'c':3,'p':24,'h':18,'f':8,'t':9,'r':14,'b':6,'n':5,'w':7,'m':7,'s':4,'i':10}
 
 
 def num(x):
@@ -50,6 +57,7 @@ def _valid(key,values):
     if not all(type(v) is int and lo<=v<=hi for v,(lo,hi) in zip(values,schema)):return False
     if key=='p' and (values[2] not in (-1,1)):return False
     if key=='h' and (values[0] not in (50,60) or (values[1] and abs(values[1]-1000*values[0])>1000)):return False
+    if key=='e' and (values[0] not in (50,60) or (values[1] and abs(values[1]-1000*values[0])>1000)):return False
     if key=='s' and values[1]>=values[2]:return False
     if key=='i' and sorted(set(values))!=values:return False
     return True
@@ -74,6 +82,11 @@ def extract(rows):
         a,b=num(ph.get('median_ms')),num(ph.get('span_ms'))
         if a is not None and b is not None:
             _put(out,'p',a*1000,b*1000,ph.get('polarity'),2 if ph['qualified_sections']>=2 else 1)
+    if 'p' not in out:
+        wear=d.get('Analog wear / transport') or {}
+        alignment=(wear.get('analog_measurements') or {}).get('alignment') or {}
+        q=wear.get('provenance_alignment') or sparse_phase_summary(alignment.get('frames',[]))
+        if q:_put(out,'a',q['median_us'],q['span_us'],q['quality'])
     power=d.get('Likely power system') or {}; pm=power.get('metrics') or {}
     base=power.get('selected_hum_hz')
     fam=next((x for x in pm.get('families',[]) if x.get('base_hz')==base),{})
@@ -82,6 +95,13 @@ def extract(rows):
         root=num(fam.get('fundamental_hz'))
         mask=sum(1<<(k-1) for k in {v.get('harmonic') for v in fam.get('harmonics',[]) if v.get('strong')} if type(k) is int and 1<=k<=10)
         _put(out,'h',base,root*1000 if root is not None else 0,mask,q)
+        harmonics=[v for v in fam.get('harmonics',[]) if type(v.get('harmonic')) is int and 1<=v['harmonic']<=12
+                   and (v.get('strong') or (v.get('prominence_db',0)>=1.3 and v.get('matching_blocks',0)>=.38*fam.get('tested_blocks',999)))]
+        if len(harmonics)>=2 and fam.get('tested_blocks',0)>=3:
+            rec=sum(1<<(k-1) for k in {v['harmonic'] for v in harmonics})
+            fundamental=next((num(v.get('frequency_hz')) for v in harmonics if v['harmonic']==1),None)
+            ch={'Left':1,'Right':2,'Mid':3,'Side':4}.get(fam.get('channel'),0)
+            _put(out,'e',base,fundamental*1000 if fundamental else 0,rec,ch)
     pilot=d.get('FM stereo pilot') or {}; fm=pilot.get('metrics') or {}
     hz=num(fm.get('measured_hz'))
     if hz is not None and (pilot.get('certainty') in ('High','Strong','Possible') or (pilot.get('certainty')=='Tentative' and ((num(fm.get('strong_sections')) or 0)+(num(fm.get('possible_sections')) or 0)>=2 or fm.get('shifted_origin_support')))) and fm.get('pilot_tier') not in ('unqualified_trace','persistent_faint_trace'):
@@ -96,6 +116,25 @@ def extract(rows):
     if reach is not None and bm.get('tested_sections',0)>=1:
         sharp=max(bm.get('sharp_sections',0) or 0,bm.get('am_sharp_sections',0) or 0)>=2
         _put(out,'b',reach*1000,int(sharp))
+    # Compare earlier steps only when repeated in separate excerpts and
+    # below the outer measured response. Never treat a lone step as provenance.
+    steps=bm.get('excerpt_measurements',[])
+    candidates=[]
+    for x in steps:
+        for v in x.get('filter_steps',[]):
+            h=num(v.get('edge_khz')); depth=num(v.get('drop_db'))
+            if h is not None and depth is not None and 2<=h<=15 and depth>=18 and (num(x.get('raw_reach_khz')) or num(x.get('range_khz')) or 0)>=h+1.5:
+                candidates.append(h)
+    from statistics import median
+    best=[]
+    for center in sorted(set(candidates)):
+        hits=[]
+        for x in steps:
+            opts=[v for v in x.get('filter_steps',[]) if num(v.get('edge_khz')) is not None and abs(v['edge_khz']-center)<=.4 and v.get('drop_db',0)>=18 and (num(x.get('raw_reach_khz')) or num(x.get('range_khz')) or 0)>=v['edge_khz']+1.5]
+            if opts:hits.append(max(opts,key=lambda v:v['drop_db']))
+        if len(hits)>len(best):best=hits
+    if len(best)>=max(2,math.ceil(len(steps)*2/3)):
+        _put(out,'c',median(v['edge_khz'] for v in best)*1000,median(v['drop_db'] for v in best)*10)
     notch=d.get('NDR-style 10 kHz dip') or {}; nm=notch.get('metrics') or {}; wh=nm.get('whole_file_notch') or {}
     if wh.get('qualified') or (notch.get('certainty') in ('High','Strong','Possible','Tentative') and nm.get('notch_sections',0)>=2):
         hz=num(wh.get('frequency_hz') if wh.get('qualified') else nm.get('notch_median_hz'))
@@ -127,27 +166,31 @@ def encode(profile):
     if not isinstance(profile,dict) or any(k not in SCHEMA or not _valid(k,v) for k,v in profile.items()):
         raise ValueError('Invalid fingerprint measurements.')
     # A compact, deterministic versioned payload plus error-detection CRC.
-    raw=json.dumps([profile.get(k) for k in ORDER],separators=(',',':')).encode('ascii')
+    extended=any(k not in LEGACY_ORDER for k in profile)
+    order=ORDER if extended else LEGACY_ORDER
+    raw=json.dumps([profile.get(k) for k in order],separators=(',',':')).encode('ascii')
     check=zlib.crc32(raw).to_bytes(4,'big')
-    return PREFIX+base64.urlsafe_b64encode(raw+check).decode('ascii').rstrip('=')
+    return (EXT_PREFIX if extended else PREFIX)+base64.urlsafe_b64encode(raw+check).decode('ascii').rstrip('=')
 
 
 def decode(code):
     code=str(code or '').strip()
-    if not code.startswith(PREFIX):raise ValueError('Enter an AudioCheQ ACF1 fingerprint code. Other versions cannot be compared.')
-    if len(code)>MAX_CODE or not re.fullmatch(r'[A-Za-z0-9_-]+',code[len(PREFIX):]):raise ValueError('Invalid fingerprint code.')
+    prefix=EXT_PREFIX if code.startswith(EXT_PREFIX) else PREFIX
+    order=ORDER if prefix==EXT_PREFIX else LEGACY_ORDER
+    if not code.startswith(prefix):raise ValueError('Enter an AudioCheQ ACF1 or ACF2 fingerprint code.')
+    if len(code)>MAX_CODE or not re.fullmatch(r'[A-Za-z0-9_-]+',code[len(prefix):]):raise ValueError('Invalid fingerprint code.')
     try:
-        body=code[len(PREFIX):]; blob=base64.b64decode(body+'='*(-len(body)%4),altchars=b'-_',validate=True)
+        body=code[len(prefix):]; blob=base64.b64decode(body+'='*(-len(body)%4),altchars=b'-_',validate=True)
         raw,check=blob[:-4],blob[-4:]
         if zlib.crc32(raw).to_bytes(4,'big')!=check:raise ValueError
         data=json.loads(raw)
-        if not isinstance(data,list) or len(data)!=len(ORDER):raise ValueError
-        profile={k:v for k,v in zip(ORDER,data) if v is not None}
+        if not isinstance(data,list) or len(data)!=len(order):raise ValueError
+        profile={k:v for k,v in zip(order,data) if v is not None}
         if any(not _valid(k,v) for k,v in profile.items()):raise ValueError
         if encode(profile)!=code:raise ValueError
         return profile
     except (ValueError,TypeError,UnicodeError,binascii.Error,RecursionError):
-        raise ValueError('Invalid or damaged fingerprint code. Copy the complete ACF1 code.') from None
+        raise ValueError('Invalid or damaged fingerprint code. Copy the complete ACF1 or ACF2 code.') from None
 
 
 def _close(x,y,full,zero):
@@ -155,8 +198,11 @@ def _close(x,y,full,zero):
 
 
 def describe(k,v):
+    if k=='a':return f'{v[0]/1000:+.3f} ms; span {v[1]/1000:.3f} ms; '+('repeated two-band candidates' if v[2]==2 else 'sparse two-band candidates')
+    if k=='e':return f'{v[0]} Hz; '+(f'{v[1]/1000:.3f} Hz measured; ' if v[1] else '')+'harmonics '+','.join(str(k+1) for k in range(12) if v[2]&(1<<k))+'; '+('unspecified','Left','Right','Mid','Side')[v[3]]
+    if k=='c':return f'{v[0]/1000:.2f} kHz; {v[1]/10:.1f} dB step'
     if k=='p':return f'{v[0]/1000:+.3f} ms; span {v[1]/1000:.3f} ms; '+('normal' if v[2]==1 else 'opposite')+' polarity; '+('repeated' if v[3]==2 else 'local')
-    if k=='h':return f'{v[0]} Hz'+(f' ({v[1]/1000:.3f} Hz measured)' if v[1] else '')+('; confirmed family' if v[3]==2 else '; tentative family')
+    if k=='h':return f'{v[0]} Hz'+(f' ({v[1]/1000:.3f} Hz fitted root)' if v[1] else '')+('; confirmed family' if v[3]==2 else '; tentative family')
     if k in ('f','t'):return f'{v[0]/100:.2f} Hz'
     if k=='r':return f'0x{v[0]:04X}'
     if k=='b':return f'{v[0]/1000:.2f} kHz'+('; repeated sharp edge' if v[1] else '; estimated reach')
@@ -170,6 +216,14 @@ def describe(k,v):
 
 def _feature(k,a,b):
     """Similarity, usable weight multiplier and distinctive compatible clue."""
+    if k=='a':
+        return .85*_close(a[0],b[0],15,85)+.15*_close(a[1],b[1],25,150),.5 if a[2]==b[2]==2 else .25,False
+    if k=='e':
+        if a[0]!=b[0]:return 0.,.75,False
+        j=(a[2]&b[2]).bit_count()/(a[2]|b[2]).bit_count()
+        s=.65*j+.20*(1. if a[3]==b[3] else .5)+.15*(_close(a[1],b[1],25,250) if a[1] and b[1] else .5)
+        return s,1.,False
+    if k=='c':return .8*_close(a[0],b[0],250,1400)+.2*_close(a[1],b[1],50,200),.8,False
     if k=='p':
         scale=max(80,.30*max(abs(a[0]),abs(b[0])))
         q=min(a[3],b[3])/2
@@ -220,6 +274,7 @@ def compare(a,b):
     results=[];allgroups={}
     anchors=[]
     for k in ORDER:
+        if k=='a' and 'p' in a and 'p' in b:continue
         if k not in a or k not in b:continue
         sim,quality,anchor=_feature(k,a[k],b[k]);w=WEIGHT[k]*quality
         if w<=0:continue
@@ -243,3 +298,36 @@ def compare(a,b):
     else:label='Compatible measured characteristics; common origin unconfirmed'
     return dict(similarity=value,coverage=coverage,groups=len(allgroups),distinctive_groups=distinct,label=label,measurements=results,
                 only_a=[LABELS[k] for k in a if k not in b],only_b=[LABELS[k] for k in b if k not in a])
+
+
+def sparse_phase_summary(frames):
+    """Positive two-band candidates only; no phase result from a single passage."""
+    from statistics import median
+    rows=[f for f in frames if abs(f.get('delay_ms',0))>=.10 and f.get('high_corr',0)>=.85
+          and f.get('mid_corr',0)>=.85 and f.get('high_corr',0)-f.get('high_zero_corr',0)>=.10]
+    if len(rows)<5:return {}
+    md=median(f['delay_ms'] for f in rows)
+    good=[f for f in rows if abs(f['delay_ms']-md)<=.045]
+    if len(good)<5 or len(good)<.8*len(rows):return {}
+    blocks={int(f.get('time',0)//15) for f in good}
+    if len(blocks)<3 and not (len(blocks)>=2 and len(good)>=12):return {}
+    vals=sorted(f['delay_ms'] for f in good)
+    span=vals[int(.9*(len(vals)-1))]-vals[int(.1*(len(vals)-1))]
+    return dict(median_us=round(median(vals)*1000),span_us=round(span*1000),
+                quality=2 if len(good)>=12 else 1,matched=len(good),blocks=len(blocks))
+
+
+def scan_sparse_alignment(path, duration, rate):
+    """Bounded whole-file phase fallback; run only after a shifted candidate."""
+    import subprocess
+    import numpy as np
+    from analog_evidence import alignment
+    frames=[]
+    for start in range(0,min(300,math.ceil(duration)),15):
+        secs=min(15,duration-start)
+        if secs<4:break
+        raw=subprocess.run(['ffmpeg','-nostdin','-v','error','-ss',str(start),'-i',str(path),'-t',str(secs),'-map','0:a:0','-vn','-ac','2','-ar','44100','-f','f32le','-'],capture_output=True,check=True,timeout=20).stdout
+        x=np.frombuffer(raw,'<f4'); x=x[:len(x)//2*2].reshape(-1,2)
+        q=alignment(x,2,rate)
+        frames.extend(dict(f,time=f['time']+start) for f in q.get('frames',[]))
+    return sparse_phase_summary(frames)

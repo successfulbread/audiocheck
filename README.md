@@ -1,3 +1,7 @@
+# AudioCheQ 3.8.4 BETA — AM false-lead screening and extended provenance
+
+Single narrow edges in wider recordings no longer establish an AM lead. Conditional shifted-disc hypotheses are tentative only; independent physical references have priority. Other findings houses ACF1/ACF2 comparison; electrical hum warnings are explicit. See CALIBRATION_V384.md. Install all update files over 3.8.3, restart and reanalyse.
+
 # AudioCheQ 3.8.3 BETA — recording provenance fingerprint and phase weight
 
 Qualified phase delays contribute modest tape-compatible weight within the existing shared alignment budget. FM and tape may coexist. The ACF1 fingerprint and comparator appear in Stereo & recording provenance; Other findings follows Digital file history. See CALIBRATION_V383.md and two calibration CSVs. Install complete update over 3.8.2, restart and reanalyse.
